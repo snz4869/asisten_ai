@@ -4,10 +4,11 @@ Aplikasi **Desktop Companion Anime** mandiri berbasis **Electron** (tanpa browse
 
 Aplikasi ini **tidak menggantikan AGY CLI** (tidak ada kolom chat Miku)—melainkan memantau aktivitas AGY CLI Anda secara real-time di background:
 - Saat Anda submit prompt di **AGY CLI**, ekspresi anime Miku otomatis berubah ke mode **berpikir** (*thinking*) + menampilkan status proses.
+- Saat **AGY CLI** menanyakan sesuatu atau meminta konfirmasi (`ask_question`, izin, atau pertanyaan teks), Miku berubah ke mode **bertanya / konfirmasi** (*asking*) dengan badge `? ASK` dan menunggu jawaban Anda.
 - Saat **AGY CLI** selesai menjawab, Miku berubah ke ekspresi **ceria/berbicara** (*speaking*) dan memunculkan **bubble chat response** bergaya anime langsung di sampingnya!
 
 ## Fitur Utama
-- **3 Ekspresi Anime HD Transparan** (`assets/anime/miku_idle.png`, `miku_thinking.png`, `miku_speaking.png`) dengan animasi mengambang & pixel-accurate click-through di area kosong.
+- **4 Ekspresi Anime HD Transparan** (`assets/anime/miku_idle.png`, `miku_thinking.png`, `miku_asking.png`, `miku_speaking.png`) dengan animasi mengambang & pixel-accurate click-through di area kosong.
 - **Auto-Sync dengan AGY CLI (Zero Setup):** Otomatis memantau transcript percakapan AGY CLI di `%USERPROFILE%\.gemini\antigravity-cli\brain` (juga mendukung `antigravity` & `antigravity-ide`), serta bisa diubah foldernya lewat **Pengaturan** saat pindah perangkat.
 - **Bubble Chat Response Bergaya Anime:** Menampilkan kutipan prompt Anda, isi jawaban AGY (format Markdown + tombol Copy kode & teks), serta navigasi riwayat (`‹ ›`) untuk melihat beberapa jawaban terakhir.
 - **Interaksi Desktop Mudah:**

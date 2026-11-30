@@ -51,11 +51,70 @@ function readFullStepContent(transcriptPath, stepIndex) {
   return null;
 }
 
+const QUESTION_TOOLS = new Set([
+  'ask_question',
+  'ask_permission',
+  'ask_custom_permission',
+]);
+
+function looksLikeQuestion(text) {
+  if (!text || typeof text !== 'string') return false;
+  // Remove fenced code blocks so `?` inside code doesn't trigger false positives
+  const cleaned = text.replace(/```[\s\S]*?```/g, '').trim();
+  if (!cleaned) return false;
+
+  const lines = cleaned
+    .split(/\r?\n/)
+    .map((l) => l.trim().replace(/^[-*>\d.)\s]+/, '').replace(/[*_`~]+/g, '').trim())
+    .filter(Boolean);
+
+  if (lines.length === 0) return false;
+  const tailLines = lines.slice(-2);
+  return tailLines.some((line) => /\?\s*[)"'\]”’]*$/.test(line));
+}
+
+function formatQuestionToolText(toolCall) {
+  if (!toolCall) return '';
+  const name = toolCall.name || '';
+  const args = toolCall.args || {};
+
+  if (name === 'ask_question' && args.questions) {
+    try {
+      const rawQ = typeof args.questions === 'string' ? JSON.parse(args.questions) : args.questions;
+      if (Array.isArray(rawQ) && rawQ.length > 0) {
+        return rawQ
+          .map((q, idx) => {
+            const header = rawQ.length > 1 ? `**${idx + 1}. ${q.question || 'Pertanyaan'}**` : `**${q.question || 'Pertanyaan'}**`;
+            const opts = Array.isArray(q.options)
+              ? q.options.map((o) => `- ${o}`).join('\n')
+              : '';
+            return opts ? `${header}\n${opts}` : header;
+          })
+          .join('\n\n');
+      }
+    } catch (_) {
+      // fallback below
+    }
+    return 'AGY mengajukan pertanyaan pilihan di terminal. Silakan pilih jawaban kamu.';
+  }
+
+  if (name === 'ask_permission' || name === 'ask_custom_permission') {
+    const summary = args.reason || args.description || args.prompt || args.CommandLine || '';
+    const cleanSummary = typeof summary === 'string' ? summary.replace(/^"|"$/g, '').trim() : '';
+    return cleanSummary
+      ? `AGY membutuhkan konfirmasi izin:\n${cleanSummary}`
+      : 'AGY membutuhkan konfirmasi izin kamu di terminal sebelum melanjutkan.';
+  }
+
+  return '';
+}
+
 class AgyTranscriptWatcher {
-  constructor({ dirs, onPromptSubmitted, onToolActivity, onResponseReceived, onStatus }) {
+  constructor({ dirs, onPromptSubmitted, onToolActivity, onQuestionAsked, onResponseReceived, onStatus }) {
     this.dirs = dirs || [];
     this.onPromptSubmitted = onPromptSubmitted || (() => {});
     this.onToolActivity = onToolActivity || (() => {});
+    this.onQuestionAsked = onQuestionAsked || (() => {});
     this.onResponseReceived = onResponseReceived || (() => {});
     this.onStatus = onStatus || (() => {});
 
@@ -269,14 +328,39 @@ class AgyTranscriptWatcher {
       }
 
       const toolCalls = Array.isArray(entry.tool_calls) ? entry.tool_calls : [];
+      const questionTool = toolCalls.find((tc) => tc && QUESTION_TOOLS.has(tc.name));
+
+      if (questionTool) {
+        const toolText = formatQuestionToolText(questionTool);
+        const combined = [content, toolText].filter(Boolean).join('\n\n');
+        const isPermission = questionTool.name !== 'ask_question';
+        const item = {
+          id: `${convId}:${entry.step_index}`,
+          conversationId: convId,
+          prompt: this.lastPrompts.get(convId) || '',
+          response: combined || 'AGY menunggu konfirmasi kamu di terminal.',
+          isQuestion: true,
+          isPermission,
+          timestamp: entry.created_at || new Date().toISOString(),
+        };
+        if (!this.history.length || this.history[0].id !== item.id) {
+          this.history.unshift(item);
+          if (this.history.length > 15) this.history.pop();
+        }
+        this.onQuestionAsked(item);
+        return;
+      }
 
       if (content) {
+        const isTextQuestion = toolCalls.length === 0 && looksLikeQuestion(content);
         const item = {
           id: `${convId}:${entry.step_index}`,
           conversationId: convId,
           prompt: this.lastPrompts.get(convId) || '',
           response: content,
           hasToolCalls: toolCalls.length > 0,
+          isQuestion: isTextQuestion,
+          isPermission: false,
           timestamp: entry.created_at || new Date().toISOString(),
         };
         // Avoid duplicates
@@ -284,7 +368,11 @@ class AgyTranscriptWatcher {
           this.history.unshift(item);
           if (this.history.length > 15) this.history.pop();
         }
-        this.onResponseReceived(item);
+        if (isTextQuestion) {
+          this.onQuestionAsked(item);
+        } else {
+          this.onResponseReceived(item);
+        }
       } else if (toolCalls.length > 0) {
         const firstTool = toolCalls[0].name || 'tool';
         const label = TOOL_LABELS[firstTool] || `Memproses (${firstTool})...`;

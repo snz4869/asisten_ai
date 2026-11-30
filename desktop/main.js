@@ -137,11 +137,14 @@ function getSpriteUrls() {
   const idle = path.join(animeDir, 'miku_idle.png');
   const thinking = path.join(animeDir, 'miku_thinking.png');
   const speaking = path.join(animeDir, 'miku_speaking.png');
+  const asking = path.join(animeDir, 'miku_asking.png');
+  const fallbackIdle = fs.existsSync(idle) ? pathToFileURL(idle).href : '';
 
   return {
-    idle: fs.existsSync(idle) ? pathToFileURL(idle).href : '',
-    thinking: fs.existsSync(thinking) ? pathToFileURL(thinking).href : (fs.existsSync(idle) ? pathToFileURL(idle).href : ''),
-    speaking: fs.existsSync(speaking) ? pathToFileURL(speaking).href : (fs.existsSync(idle) ? pathToFileURL(idle).href : ''),
+    idle: fallbackIdle,
+    thinking: fs.existsSync(thinking) ? pathToFileURL(thinking).href : fallbackIdle,
+    speaking: fs.existsSync(speaking) ? pathToFileURL(speaking).href : fallbackIdle,
+    asking: fs.existsSync(asking) ? pathToFileURL(asking).href : fallbackIdle,
   };
 }
 
@@ -420,6 +423,23 @@ function startAgyWatcher() {
         }
       }
     },
+    onQuestionAsked: (item) => {
+      if (speakReturnTimer) {
+        clearTimeout(speakReturnTimer);
+        speakReturnTimer = null;
+      }
+      setMascotState('asking', item.isPermission ? 'Butuh konfirmasi!' : 'Ada pertanyaan!');
+      showBubble(
+        {
+          mode: 'asking',
+          title: item.isPermission ? 'MIKU // BUTUH KONFIRMASI' : 'MIKU // PERTANYAAN AGY',
+          prompt: item.prompt,
+          response: item.response,
+          timestamp: item.timestamp,
+        },
+        { compact: false, autoHideMs: 0 }
+      );
+    },
     onResponseReceived: (item) => {
       setMascotState('speaking', 'Respon baru!');
       showBubble(
@@ -560,13 +580,17 @@ function setupIPC() {
   ipcMain.on('miku:toggle-bubble', () => toggleBubbleWindow());
   ipcMain.on('miku:hide-bubble', () => {
     if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
+    if (currentState === 'asking') {
+      setMascotState('idle', '');
+    }
   });
 
   ipcMain.on('miku:move-mascot', (_, { x, y }) => {
     if (!mascotWin || mascotWin.isDestroyed()) return;
     mascotWin.setPosition(Math.round(x), Math.round(y));
     if (bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()) {
-      positionBubbleNearMascot(latestBubblePayload && latestBubblePayload.mode !== 'response');
+      const isCompact = latestBubblePayload && (latestBubblePayload.mode === 'thinking' || latestBubblePayload.mode === 'info');
+      positionBubbleNearMascot(Boolean(isCompact));
     }
   });
 
@@ -661,31 +685,47 @@ function setupIPC() {
   });
 
   ipcMain.on('settings:demo-bubble', () => {
+    if (speakReturnTimer) {
+      clearTimeout(speakReturnTimer);
+      speakReturnTimer = null;
+    }
     setMascotState('thinking', 'Tes mode berpikir...');
     showBubble(
       {
         mode: 'thinking',
         title: 'AGY CLI sedang memproses...',
-        prompt: 'Halo Miku, tes bubble response!',
+        prompt: 'Halo Miku, tes semua 4 mode ekspresi!',
         text: 'Mengecek respon AGY CLI...',
       },
       { compact: true, autoHideMs: 0 }
     );
     setTimeout(() => {
+      setMascotState('asking', 'Ada pertanyaan!');
+      showBubble(
+        {
+          mode: 'asking',
+          title: 'MIKU // PERTANYAAN & KONFIRMASI',
+          prompt: 'Halo Miku, tes semua 4 mode ekspresi!',
+          response: 'Mode ke-4 (**Konfirmasi / Pertanyaan**) aktif!\n\nApakah gaya ekspresi bertanyaku yang ini sudah pas menurut kamu?',
+          timestamp: new Date().toISOString(),
+        },
+        { compact: false, autoHideMs: 0 }
+      );
+    }, 1700);
+    setTimeout(() => {
       setMascotState('speaking', 'Respon baru!');
       showBubble(
         {
           mode: 'response',
-          prompt: 'Halo Miku, tes bubble response!',
+          prompt: 'Halo Miku, tes semua 4 mode ekspresi!',
           response:
-            'Yeay! **MIKU Anime Companion** aktif dan terhubung ke **AGY CLI** kamu!\n\nSetiap kali kamu submit prompt di terminal AGY CLI, ekspresiku akan berubah jadi berpikir lalu memunculkan jawaban AGY langsung di bubble ini~',
+            'Yeay! Semua 4 mode (**Idle**, **Memproses**, **Pertanyaan/Konfirmasi**, dan **Hasil Akhir**) sudah aktif untuk menemani **AGY CLI** kamu~',
           timestamp: new Date().toISOString(),
         },
         { compact: false }
       );
-      if (speakReturnTimer) clearTimeout(speakReturnTimer);
-      speakReturnTimer = setTimeout(() => setMascotState('idle', ''), 5000);
-    }, 1800);
+      speakReturnTimer = setTimeout(() => setMascotState('idle', ''), 4500);
+    }, 4400);
   });
 
   ipcMain.on('settings:close', () => {
