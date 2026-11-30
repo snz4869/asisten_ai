@@ -278,6 +278,16 @@ function showBubble(payload, { compact = false, sizeMode = null, autoHideMs = nu
 }
 
 function showBubbleWithLatest() {
+  // Preserve active live thinking or asking bubble if user hid and reopened it
+  if (currentState === 'thinking' && latestBubblePayload && latestBubblePayload.mode === 'thinking') {
+    showBubble(latestBubblePayload, { compact: true, autoHideMs: 0 });
+    return;
+  }
+  if (currentState === 'asking' && latestBubblePayload && latestBubblePayload.mode === 'asking') {
+    showBubble(latestBubblePayload, { sizeMode: 'asking', autoHideMs: 0 });
+    return;
+  }
+
   const latest = watcher ? watcher.getLatestResponse() : null;
   if (latest) {
     const isAsk = Boolean(latest.isQuestion);
@@ -434,15 +444,13 @@ function startAgyWatcher() {
     },
     onToolActivity: ({ label }) => {
       setMascotState('thinking', label);
-      if (config.showToolStatus && bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()) {
-        if (latestBubblePayload && latestBubblePayload.mode === 'thinking') {
-          showBubble(
-            {
-              ...latestBubblePayload,
-              text: label,
-            },
-            { compact: true, autoHideMs: 0 }
-          );
+      if (config.showToolStatus && latestBubblePayload && latestBubblePayload.mode === 'thinking') {
+        latestBubblePayload = {
+          ...latestBubblePayload,
+          text: label,
+        };
+        if (bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()) {
+          showBubble(latestBubblePayload, { compact: true, autoHideMs: 0 });
         }
       }
     },
