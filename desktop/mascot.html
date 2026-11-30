@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <title>MIKU Anime Companion</title>
+  <title>MIKU VTuber Companion</title>
   <style>
     * {
       box-sizing: border-box;
@@ -25,7 +25,6 @@
       display: flex;
       align-items: flex-end;
       justify-content: center;
-      padding: 8px 4px 4px;
     }
 
     .char-wrap {
@@ -34,31 +33,62 @@
       position: relative;
       cursor: grab;
       transform-origin: bottom center;
-      animation: idleFloat 3.6s ease-in-out infinite;
       transition: filter 0.25s ease;
-      filter: drop-shadow(0 6px 14px rgba(0, 220, 255, 0.22));
-    }
-    .char-wrap:hover {
-      filter: drop-shadow(0 6px 18px rgba(0, 245, 255, 0.45));
     }
     .char-wrap.dragging {
       cursor: grabbing;
-      animation: none;
-      transform: scale(1.03);
-      filter: drop-shadow(0 8px 20px rgba(255, 65, 175, 0.5));
+      filter: drop-shadow(0 8px 20px rgba(255, 65, 175, 0.5)) !important;
     }
 
-    .char-wrap[data-state="thinking"] {
+    /* Live2D Canvas Mode */
+    #live2d-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      pointer-events: none;
+    }
+    .char-wrap.mode-live2d {
+      filter: drop-shadow(0 6px 14px rgba(0, 215, 255, 0.16));
+    }
+    .char-wrap.mode-live2d[data-state="thinking"] {
+      filter: drop-shadow(0 6px 16px rgba(255, 184, 0, 0.3));
+    }
+    .char-wrap.mode-live2d[data-state="asking"] {
+      filter: drop-shadow(0 6px 18px rgba(217, 70, 239, 0.38));
+    }
+    .char-wrap.mode-live2d[data-state="speaking"] {
+      filter: drop-shadow(0 6px 18px rgba(0, 232, 255, 0.34));
+    }
+    .char-wrap.mode-live2d .anime-layer {
+      display: none;
+    }
+    .char-wrap.mode-anime2d #live2d-canvas {
+      display: none;
+    }
+
+    /* Anime 2D 4-Sprite Mode */
+    .anime-layer {
+      position: absolute;
+      inset: 8px 4px 4px;
+      animation: idleFloat 3.6s ease-in-out infinite;
+    }
+    .char-wrap.mode-anime2d {
+      filter: drop-shadow(0 6px 14px rgba(0, 220, 255, 0.22));
+    }
+    .char-wrap.mode-anime2d[data-state="thinking"] .anime-layer {
       animation: thinkSway 2.4s ease-in-out infinite;
-      filter: drop-shadow(0 6px 16px rgba(255, 184, 0, 0.35));
     }
-    .char-wrap[data-state="speaking"] {
+    .char-wrap.mode-anime2d[data-state="speaking"] .anime-layer {
       animation: speakBounce 0.65s ease-in-out infinite;
-      filter: drop-shadow(0 6px 18px rgba(255, 75, 185, 0.42));
     }
-    .char-wrap[data-state="asking"] {
+    .char-wrap.mode-anime2d[data-state="asking"] .anime-layer {
       animation: askTilt 2.2s ease-in-out infinite;
-      filter: drop-shadow(0 6px 18px rgba(217, 70, 239, 0.48));
+    }
+    .char-wrap.dragging .anime-layer {
+      animation: none;
+      transform: scale(1.03);
     }
 
     .sprite {
@@ -73,15 +103,13 @@
       transition: opacity 0.2s ease;
       -webkit-user-drag: none;
     }
-    .sprite.active {
-      opacity: 1;
-    }
+    .sprite.active { opacity: 1; }
 
-    /* Cute anime thinking dots badge */
+    /* Floating state badges */
     .think-badge {
       position: absolute;
-      top: 6px;
-      right: 10px;
+      top: 10px;
+      right: 12px;
       display: flex;
       align-items: center;
       gap: 4px;
@@ -94,6 +122,7 @@
       transform: scale(0.8);
       transition: opacity 0.2s ease, transform 0.2s ease;
       pointer-events: none;
+      z-index: 10;
     }
     .char-wrap[data-state="thinking"] .think-badge {
       opacity: 1;
@@ -109,11 +138,10 @@
     .think-dot:nth-child(2) { animation-delay: 0.18s; }
     .think-dot:nth-child(3) { animation-delay: 0.36s; }
 
-    /* Cute sparkle pill when speaking / new response */
     .speak-badge {
       position: absolute;
-      top: 6px;
-      right: 10px;
+      top: 10px;
+      right: 12px;
       background: linear-gradient(135deg, #00E5FF, #FF3DAA);
       color: #FFF;
       font-size: 10px;
@@ -126,17 +154,17 @@
       transform: translateY(4px) scale(0.85);
       transition: opacity 0.2s ease, transform 0.2s ease;
       pointer-events: none;
+      z-index: 10;
     }
     .char-wrap[data-state="speaking"] .speak-badge {
       opacity: 1;
       transform: translateY(0) scale(1);
     }
 
-    /* Cute anime question / confirmation ? badge */
     .ask-badge {
       position: absolute;
-      top: 4px;
-      right: 10px;
+      top: 8px;
+      right: 12px;
       display: flex;
       align-items: center;
       gap: 4px;
@@ -152,6 +180,7 @@
       transform: translateY(4px) scale(0.85);
       transition: opacity 0.2s ease, transform 0.2s ease;
       pointer-events: none;
+      z-index: 10;
     }
     .char-wrap[data-state="asking"] .ask-badge {
       opacity: 1;
@@ -187,11 +216,15 @@
 </head>
 <body>
   <div class="stage">
-    <div id="char-wrap" class="char-wrap" data-state="idle" title="Klik: Lihat Response AGY | Drag: Pindah | Klik Kanan: Menu">
-      <img id="spr-idle" class="sprite active" alt="Miku Idle" />
-      <img id="spr-thinking" class="sprite" alt="Miku Thinking" />
-      <img id="spr-speaking" class="sprite" alt="Miku Speaking" />
-      <img id="spr-asking" class="sprite" alt="Miku Asking" />
+    <div id="char-wrap" class="char-wrap mode-live2d" data-state="idle" title="Klik: Lihat Response AGY | Drag: Pindah | Klik Kanan: Menu">
+      <canvas id="live2d-canvas"></canvas>
+
+      <div class="anime-layer">
+        <img id="spr-idle" class="sprite active" alt="Miku Idle" />
+        <img id="spr-thinking" class="sprite" alt="Miku Thinking" />
+        <img id="spr-speaking" class="sprite" alt="Miku Speaking" />
+        <img id="spr-asking" class="sprite" alt="Miku Asking" />
+      </div>
 
       <div class="think-badge">
         <span class="think-dot"></span>
@@ -203,26 +236,37 @@
     </div>
   </div>
 
+  <!-- Local Live2D Cubism 4 Core + PixiJS + pixi-live2d-display (100% Offline) -->
+  <script src="./vendor/live2dcubismcore.min.js"></script>
+  <script src="../node_modules/pixi.js/dist/browser/pixi.min.js"></script>
+  <script>window.PIXI = PIXI;</script>
+  <script src="../node_modules/pixi-live2d-display/dist/cubism4.min.js"></script>
+
   <script>
     const charWrap = document.getElementById('char-wrap');
-    const sprIdle = document.getElementById('spr-idle');
-    const sprThinking = document.getElementById('spr-thinking');
-    const sprSpeaking = document.getElementById('spr-speaking');
-    const sprAsking = document.getElementById('spr-asking');
-
+    const canvasEl = document.getElementById('live2d-canvas');
     const sprites = {
-      idle: sprIdle,
-      thinking: sprThinking,
-      speaking: sprSpeaking,
-      asking: sprAsking,
+      idle: document.getElementById('spr-idle'),
+      thinking: document.getElementById('spr-thinking'),
+      speaking: document.getElementById('spr-speaking'),
+      asking: document.getElementById('spr-asking'),
     };
 
-    // Pixel-accurate alpha hitmap so transparent corners click straight through to desktop
+    let activeMode = 'live2d';
+    let currentState = 'idle';
+    let eyeTrackingEnabled = true;
+    let loadedModelUrl = '';
+    let pixiApp = null;
+    let live2dModel = null;
+    let lipSyncPhase = 0;
+
+    // Anime2D offscreen hitmap
     const hitCanvas = document.createElement('canvas');
     const hitCtx = hitCanvas.getContext('2d', { willReadFrequently: true });
     let hitReady = false;
+    const glPixelBuf = new Uint8Array(4);
 
-    function buildHitMap(imgEl) {
+    function buildAnimeHitMap(imgEl) {
       if (!imgEl.naturalWidth || !imgEl.naturalHeight) return;
       hitCanvas.width = imgEl.naturalWidth;
       hitCanvas.height = imgEl.naturalHeight;
@@ -231,13 +275,212 @@
       hitReady = true;
     }
 
+    function ensurePixi() {
+      if (pixiApp) return pixiApp;
+      pixiApp = new PIXI.Application({
+        view: canvasEl,
+        width: window.innerWidth,
+        height: window.innerHeight,
+        backgroundAlpha: 0,
+        antialias: true,
+        autoDensity: true,
+        resolution: Math.min(window.devicePixelRatio || 1, 2),
+        preserveDrawingBuffer: true,
+      });
+
+      pixiApp.ticker.add((delta) => {
+        if (!live2dModel || activeMode !== 'live2d') return;
+        const core = live2dModel.internalModel && live2dModel.internalModel.coreModel;
+        if (!core) return;
+
+        if (currentState === 'speaking') {
+          lipSyncPhase += delta * 0.24;
+          const mouth = Math.min(
+            1,
+            0.22 +
+              0.38 * Math.abs(Math.sin(lipSyncPhase * 1.35)) +
+              0.32 * Math.abs(Math.sin(lipSyncPhase * 2.4))
+          );
+          try { core.setParameterValueById('ParamA', mouth); } catch (_) {}
+          try { core.setParameterValueById('ParamMouthOpenY', mouth); } catch (_) {}
+        } else if (lipSyncPhase !== 0) {
+          lipSyncPhase = 0;
+          try { core.setParameterValueById('ParamA', 0); } catch (_) {}
+          try { core.setParameterValueById('ParamMouthOpenY', 0); } catch (_) {}
+        }
+      });
+
+      return pixiApp;
+    }
+
+    function fitLive2dModel() {
+      if (!pixiApp || !live2dModel) return;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      pixiApp.renderer.resize(w, h);
+
+      const baseW = live2dModel.internalModel.originalWidth || 1000;
+      const baseH = live2dModel.internalModel.originalHeight || 1000;
+
+      // VTuber waist-up / three-quarter framing so face, eyes, and hands are super expressive
+      const targetScaleH = (h * 1.48) / baseH;
+      const maxScaleW = (w * 1.55) / baseW;
+      const scale = Math.min(targetScaleH, maxScaleW);
+
+      live2dModel.scale.set(scale);
+      live2dModel.anchor.set(0.5, 0.06);
+      live2dModel.position.set(w * 0.5, 6);
+    }
+
+    function applyLive2dState(state) {
+      if (!live2dModel || activeMode !== 'live2d') return;
+      const defs = (live2dModel.internalModel && live2dModel.internalModel.settings) || {};
+      const exprs = Array.isArray(defs.expressions) ? defs.expressions : [];
+      const exprNames = new Set(exprs.map((e) => e.Name || e.name));
+      const motionGroups = (defs.motions && Object.keys(defs.motions)) || [];
+      const tapGroup = motionGroups.find((g) => /tap|body|react/i.test(g)) || motionGroups.find((g) => !/idle/i.test(g)) || 'Idle';
+      const tapCount = (defs.motions && defs.motions[tapGroup] && defs.motions[tapGroup].length) || 0;
+
+      const pickExpr = (preferredName, fallbackIdx) => {
+        if (exprNames.has(preferredName)) {
+          live2dModel.expression(preferredName);
+        } else if (exprs.length > 0) {
+          live2dModel.expression(fallbackIdx % exprs.length);
+        }
+      };
+
+      const playMotion = (group, idx) => {
+        try {
+          if (group === 'Idle') {
+            live2dModel.motion('Idle', 0, PIXI.live2d.MotionPriority.IDLE);
+          } else if (tapCount > 0) {
+            live2dModel.motion(group, idx % tapCount, PIXI.live2d.MotionPriority.FORCE);
+          }
+        } catch (_) {}
+      };
+
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+
+      if (state === 'thinking') {
+        pickExpr('exp_06', 5);
+        playMotion(tapGroup, 0);
+        live2dModel.focus(w * 0.85, h * 0.14);
+      } else if (state === 'asking') {
+        pickExpr('exp_07', 6);
+        playMotion(tapGroup, 1);
+        live2dModel.focus(w * 0.5, h * 0.42);
+      } else if (state === 'speaking') {
+        pickExpr('exp_04', 3);
+        playMotion(tapGroup, 3);
+        live2dModel.focus(w * 0.5, h * 0.45);
+      } else {
+        pickExpr('exp_01', 0);
+        playMotion('Idle', 0);
+      }
+    }
+
+    async function loadLive2dModel(url) {
+      if (!url) {
+        fallbackToAnime2d();
+        return;
+      }
+      if (loadedModelUrl === url && live2dModel) {
+        fitLive2dModel();
+        applyLive2dState(currentState);
+        return;
+      }
+
+      try {
+        const app = ensurePixi();
+        if (live2dModel) {
+          app.stage.removeChild(live2dModel);
+          live2dModel.destroy();
+          live2dModel = null;
+        }
+        const model = await PIXI.live2d.Live2DModel.from(url, {
+          autoInteract: false,
+          autoUpdate: true,
+        });
+        live2dModel = model;
+        loadedModelUrl = url;
+        app.stage.addChild(model);
+        fitLive2dModel();
+        applyLive2dState(currentState);
+        console.log('[Live2D] Loaded OK:', model.internalModel.originalWidth, 'x', model.internalModel.originalHeight);
+      } catch (err) {
+        console.error('[Live2D] Failed to load model:', err);
+        fallbackToAnime2d();
+      }
+    }
+
+    function fallbackToAnime2d() {
+      activeMode = 'anime2d';
+      charWrap.classList.remove('mode-live2d');
+      charWrap.classList.add('mode-anime2d');
+    }
+
+    function applyAvatarConfig(cfg) {
+      if (!cfg) return;
+      eyeTrackingEnabled = cfg.eyeTracking !== false;
+
+      if (cfg.sprites) {
+        if (cfg.sprites.idle && sprites.idle.src !== cfg.sprites.idle) {
+          sprites.idle.onload = () => buildAnimeHitMap(sprites.idle);
+          sprites.idle.src = cfg.sprites.idle;
+        }
+        if (cfg.sprites.thinking) sprites.thinking.src = cfg.sprites.thinking;
+        if (cfg.sprites.speaking) sprites.speaking.src = cfg.sprites.speaking;
+        if (cfg.sprites.asking) sprites.asking.src = cfg.sprites.asking;
+      }
+
+      if (cfg.avatarMode === 'live2d' && cfg.live2dModelUrl && cfg.live2dModelExists) {
+        activeMode = 'live2d';
+        charWrap.classList.remove('mode-anime2d');
+        charWrap.classList.add('mode-live2d');
+        loadLive2dModel(cfg.live2dModelUrl);
+      } else {
+        fallbackToAnime2d();
+      }
+    }
+
+    function setState(state) {
+      const normalized = sprites[state] ? state : 'idle';
+      currentState = normalized;
+      charWrap.setAttribute('data-state', normalized);
+      Object.entries(sprites).forEach(([key, img]) => {
+        img.classList.toggle('active', key === normalized);
+      });
+      if (activeMode === 'live2d') {
+        applyLive2dState(normalized);
+      }
+    }
+
     function isOpaqueAtPoint(clientX, clientY) {
+      if (activeMode === 'live2d' && pixiApp && live2dModel) {
+        const gl = pixiApp.renderer && pixiApp.renderer.gl;
+        if (!gl) return true;
+        const rect = canvasEl.getBoundingClientRect();
+        if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) {
+          return false;
+        }
+        const scaleX = gl.drawingBufferWidth / rect.width;
+        const scaleY = gl.drawingBufferHeight / rect.height;
+        const px = Math.min(gl.drawingBufferWidth - 1, Math.max(0, Math.floor((clientX - rect.left) * scaleX)));
+        const py = Math.min(gl.drawingBufferHeight - 1, Math.max(0, Math.floor((clientY - rect.top) * scaleY)));
+        try {
+          gl.readPixels(px, gl.drawingBufferHeight - 1 - py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, glPixelBuf);
+          return glPixelBuf[3] > 16;
+        } catch (_) {
+          return true;
+        }
+      }
+
       if (!hitReady) return true;
-      const rect = sprIdle.getBoundingClientRect();
+      const rect = sprites.idle.getBoundingClientRect();
       if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) {
         return false;
       }
-      // Compute object-fit: contain; object-position: bottom center
       const imgAspect = hitCanvas.width / hitCanvas.height;
       const boxAspect = rect.width / rect.height;
       let drawW, drawH, drawX, drawY;
@@ -257,29 +500,22 @@
       if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return false;
       const px = Math.min(hitCanvas.width - 1, Math.max(0, Math.floor(nx * hitCanvas.width)));
       const py = Math.min(hitCanvas.height - 1, Math.max(0, Math.floor(ny * hitCanvas.height)));
-      const alpha = hitCtx.getImageData(px, py, 1, 1).data[3];
-      return alpha > 18;
+      return hitCtx.getImageData(px, py, 1, 1).data[3] > 18;
     }
 
-    window.mikuAPI.getSpritePaths().then((urls) => {
-      if (urls.idle) {
-        sprIdle.onload = () => buildHitMap(sprIdle);
-        sprIdle.src = urls.idle;
-      }
-      if (urls.thinking) sprThinking.src = urls.thinking;
-      if (urls.speaking) sprSpeaking.src = urls.speaking;
-      if (urls.asking) sprAsking.src = urls.asking;
+    window.addEventListener('resize', () => {
+      if (activeMode === 'live2d') fitLive2dModel();
     });
 
-    function setState(state) {
-      const normalized = sprites[state] ? state : 'idle';
-      charWrap.setAttribute('data-state', normalized);
-      Object.entries(sprites).forEach(([key, img]) => {
-        img.classList.toggle('active', key === normalized);
-      });
-    }
-
     window.mikuAPI.onStateChange(({ state }) => setState(state));
+    window.mikuAPI.onAvatarConfigChange((cfg) => applyAvatarConfig(cfg));
+    window.mikuAPI.onCursorTrack(({ x, y }) => {
+      if (!eyeTrackingEnabled || activeMode !== 'live2d' || !live2dModel) return;
+      if (currentState === 'thinking') return; // Keep thoughtful upward gaze while thinking
+      try {
+        live2dModel.focus(x, y);
+      } catch (_) {}
+    });
 
     // Smooth click-through + drag vs click handling
     let pointerDown = false;
@@ -290,6 +526,7 @@
     let startWinX = 0;
     let startWinY = 0;
     let ignoringMouse = false;
+    let lastHitCheckMs = 0;
 
     window.addEventListener('mousemove', (e) => {
       if (pointerDown) {
@@ -308,6 +545,10 @@
         }
         return;
       }
+
+      const now = performance.now();
+      if (now - lastHitCheckMs < 28) return;
+      lastHitCheckMs = now;
 
       const overChar = isOpaqueAtPoint(e.clientX, e.clientY);
       const shouldIgnore = !overChar;
@@ -341,6 +582,9 @@
         charWrap.classList.remove('dragging');
         window.mikuAPI.saveMascotPos();
       } else if (e.button === 0) {
+        if (activeMode === 'live2d' && live2dModel && currentState === 'idle') {
+          try { live2dModel.tap(e.clientX, e.clientY); } catch (_) {}
+        }
         window.mikuAPI.toggleBubble();
       }
     });
@@ -349,6 +593,8 @@
       e.preventDefault();
       window.mikuAPI.showMascotMenu();
     });
+
+    window.mikuAPI.getAvatarConfig().then((cfg) => applyAvatarConfig(cfg));
   </script>
 </body>
 </html>

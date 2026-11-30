@@ -186,6 +186,29 @@
       </div>
 
       <div class="field">
+        <label>Mode Tampilan Karakter</label>
+        <select id="sel-avatar-mode">
+          <option value="live2d">Live2D VTuber (Bergerak penuh: kedip, napas, rambut, lip-sync, eye-tracking)</option>
+          <option value="anime2d">Anime Miku 2D (4 Ekspresi PNG, super ringan)</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label>Model Live2D Cubism 4 (`.model3.json`)</label>
+        <div class="row">
+          <input type="text" id="inp-live2d-path" placeholder="Kosongkan untuk model gratis bawaan (Mao VTuber)" />
+          <button type="button" class="btn" id="btn-browse-live2d">Pilih...</button>
+          <button type="button" class="btn" id="btn-reset-live2d">Default</button>
+        </div>
+        <div class="hint" id="live2d-hint"></div>
+      </div>
+
+      <label class="check-row">
+        <input type="checkbox" id="chk-eyetrack" />
+        <span>Mata & kepala Live2D mengikuti kursor (Eye Tracking)</span>
+      </label>
+
+      <div class="field">
         <label>Ukuran Karakter Anime</label>
         <select id="sel-size">
           <option value="small">Kecil (Ringkas)</option>
@@ -227,6 +250,10 @@
     const inpAgyPath = document.getElementById('inp-agy-path');
     const agyHint = document.getElementById('agy-hint');
     const hookHint = document.getElementById('hook-hint');
+    const selAvatarMode = document.getElementById('sel-avatar-mode');
+    const inpLive2dPath = document.getElementById('inp-live2d-path');
+    const live2dHint = document.getElementById('live2d-hint');
+    const chkEyeTrack = document.getElementById('chk-eyetrack');
     const selSize = document.getElementById('sel-size');
     const selAutoHide = document.getElementById('sel-autohide');
     const chkTools = document.getElementById('chk-tools');
@@ -237,6 +264,9 @@
       const cfg = await window.mikuAPI.getSettings();
       inpBrain.value = cfg.agyBrainDir || '';
       inpAgyPath.value = cfg.agyPath || '';
+      selAvatarMode.value = cfg.avatarMode || 'live2d';
+      inpLive2dPath.value = cfg.live2dModelPath || '';
+      chkEyeTrack.checked = cfg.eyeTracking !== false;
       selSize.value = cfg.mascotSize || 'normal';
       selAutoHide.value = String(cfg.autoHideBubbleSec || 0);
       chkTools.checked = Boolean(cfg.showToolStatus);
@@ -249,6 +279,10 @@
       const agySrc = cfg.resolvedAgySource === 'custom' ? 'Custom' : 'Auto-detect';
       const agyStatus = cfg.resolvedAgyExists ? 'Siap' : 'Belum ditemukan';
       agyHint.textContent = `${agyStatus} (${agySrc}): ${cfg.resolvedAgyPath || '-'}`;
+
+      const modelSrc = cfg.resolvedModelSource === 'custom' ? 'Custom' : 'Bawaan (Mao)';
+      const modelStatus = cfg.resolvedModelExists ? 'Siap' : 'File tidak ditemukan';
+      live2dHint.textContent = `${modelStatus} (${modelSrc}): ${cfg.resolvedModelPath || '-'}`;
 
       renderHookStatus(cfg.hookStatus);
     }
@@ -305,6 +339,16 @@
         : `Belum ditemukan di lokasi standar: ${res.path}`;
     });
 
+    document.getElementById('btn-browse-live2d').addEventListener('click', async () => {
+      const file = await window.mikuAPI.browseLive2dModel();
+      if (file) inpLive2dPath.value = file;
+    });
+
+    document.getElementById('btn-reset-live2d').addEventListener('click', () => {
+      inpLive2dPath.value = '';
+      live2dHint.textContent = 'Akan memakai model Live2D gratis bawaan (Mao) setelah disimpan.';
+    });
+
     document.getElementById('btn-demo').addEventListener('click', () => {
       window.mikuAPI.triggerDemoBubble();
     });
@@ -313,6 +357,9 @@
       await window.mikuAPI.saveSettings({
         agyBrainDir: inpBrain.value.trim(),
         agyPath: inpAgyPath.value.trim(),
+        avatarMode: selAvatarMode.value,
+        live2dModelPath: inpLive2dPath.value.trim(),
+        eyeTracking: chkEyeTrack.checked,
         mascotSize: selSize.value,
         autoHideBubbleSec: Number(selAutoHide.value) || 0,
         showToolStatus: chkTools.checked,

@@ -53,6 +53,9 @@ function getDefaultConfig() {
   return {
     agyBrainDir: '', // Empty = auto-detect (~/.gemini/antigravity-cli/brain)
     agyPath: '', // Empty = auto-detect agy.exe for replying to questions/confirmations
+    avatarMode: 'live2d', // 'live2d' | 'anime2d'
+    live2dModelPath: '', // Empty = built-in free VTuber model (assets/live2d/Mao/Mao.model3.json)
+    eyeTracking: true,
     alwaysOnTop: true,
     mascotSize: 'normal', // 'small' | 'normal' | 'large'
     mascotPos: null, // { x, y }

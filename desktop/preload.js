@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('mikuAPI', {
   // Mascot controls
   getSpritePaths: () => ipcRenderer.invoke('miku:get-sprites'),
+  getAvatarConfig: () => ipcRenderer.invoke('miku:get-avatar-config'),
   toggleBubble: () => ipcRenderer.send('miku:toggle-bubble'),
   hideBubble: () => ipcRenderer.send('miku:hide-bubble'),
   moveMascot: (pos) => ipcRenderer.send('miku:move-mascot', pos),
@@ -22,6 +23,7 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   detectBrainDir: () => ipcRenderer.invoke('settings:detect-brain'),
   browseAgyPath: () => ipcRenderer.invoke('settings:browse-agy'),
   detectAgyPath: () => ipcRenderer.invoke('settings:detect-agy'),
+  browseLive2dModel: () => ipcRenderer.invoke('settings:browse-live2d'),
   installHook: () => ipcRenderer.invoke('settings:install-hook'),
   uninstallHook: () => ipcRenderer.invoke('settings:uninstall-hook'),
   triggerDemoBubble: () => ipcRenderer.send('settings:demo-bubble'),
@@ -32,6 +34,16 @@ contextBridge.exposeInMainWorld('mikuAPI', {
     const handler = (_, payload) => cb(payload);
     ipcRenderer.on('miku:state', handler);
     return () => ipcRenderer.removeListener('miku:state', handler);
+  },
+  onAvatarConfigChange: (cb) => {
+    const handler = (_, payload) => cb(payload);
+    ipcRenderer.on('miku:avatar-config', handler);
+    return () => ipcRenderer.removeListener('miku:avatar-config', handler);
+  },
+  onCursorTrack: (cb) => {
+    const handler = (_, payload) => cb(payload);
+    ipcRenderer.on('miku:cursor', handler);
+    return () => ipcRenderer.removeListener('miku:cursor', handler);
   },
   onBubbleUpdate: (cb) => {
     const handler = (_, payload) => cb(payload);

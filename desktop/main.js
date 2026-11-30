@@ -10,6 +10,8 @@ const {
   nativeImage,
   shell,
   clipboard,
+  protocol,
+  net,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -28,10 +30,28 @@ const {
 const { AgyTranscriptWatcher } = require('./agy-watcher');
 const { MikuHookBridge, getHookStatus, installHook, uninstallHook } = require('./hook-manager');
 
+// Register custom asset protocol before app ready so Live2D Cubism 4 loads local models cleanly
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'miku-asset',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
+
+const ALLOWED_ASSET_EXTS = new Set([
+  '.json', '.moc3', '.png', '.jpg', '.jpeg', '.webp', '.wav', '.mp3', '.ogg', '.svg',
+]);
+
 const MASCOT_SIZES = {
-  small: { width: 175, height: 195 },
-  normal: { width: 225, height: 245 },
-  large: { width: 285, height: 305 },
+  small: { width: 215, height: 265 },
+  normal: { width: 275, height: 340 },
+  large: { width: 345, height: 425 },
 };
 
 const BUBBLE_WIDTH = 405;
@@ -51,6 +71,7 @@ let isQuitting = false;
 let currentState = 'idle';
 let speakReturnTimer = null;
 let autoHideTimer = null;
+let cursorTrackTimer = null;
 let latestBubblePayload = null;
 let trayIcon = null;
 
@@ -143,6 +164,93 @@ function createMikuTrayIcon() {
   ]);
 
   return nativeImage.createFromBuffer(png);
+}
+
+function toMikuAssetUrl(absFilePath) {
+  const normalized = path.resolve(absFilePath).replace(/\\/g, '/');
+  const encoded = normalized.split('/').map((seg, i) => (i === 0 && /^[a-zA-Z]:$/.test(seg) ? seg : encodeURIComponent(seg))).join('/');
+  return `miku-asset://local/${encoded}`;
+}
+
+function getDefaultLive2dModelPath() {
+  return path.join(__dirname, '..', 'assets', 'live2d', 'Mao', 'Mao.model3.json');
+}
+
+function resolveLive2dModel() {
+  const custom = (config && config.live2dModelPath || '').trim();
+  if (custom && fs.existsSync(custom)) {
+    return { path: custom, source: 'custom', exists: true, url: toMikuAssetUrl(custom) };
+  }
+  const builtIn = getDefaultLive2dModelPath();
+  const exists = fs.existsSync(builtIn);
+  return {
+    path: builtIn,
+    source: 'builtin',
+    exists,
+    url: exists ? toMikuAssetUrl(builtIn) : '',
+  };
+}
+
+function getAvatarConfigPayload() {
+  const model = resolveLive2dModel();
+  return {
+    avatarMode: config.avatarMode === 'anime2d' ? 'anime2d' : 'live2d',
+    live2dModelUrl: model.url,
+    live2dModelPath: model.path,
+    live2dModelExists: model.exists,
+    eyeTracking: config.eyeTracking !== false,
+    sprites: getSpriteUrls(),
+  };
+}
+
+function broadcastAvatarConfig() {
+  if (mascotWin && !mascotWin.isDestroyed()) {
+    mascotWin.webContents.send('miku:avatar-config', getAvatarConfigPayload());
+  }
+}
+
+function startCursorTracking() {
+  if (cursorTrackTimer) clearInterval(cursorTrackTimer);
+  let lastX = -9999;
+  let lastY = -9999;
+
+  cursorTrackTimer = setInterval(() => {
+    if (!config || config.avatarMode !== 'live2d' || config.eyeTracking === false) return;
+    if (!mascotWin || mascotWin.isDestroyed() || !mascotWin.isVisible()) return;
+
+    const pt = screen.getCursorScreenPoint();
+    if (Math.abs(pt.x - lastX) < 3 && Math.abs(pt.y - lastY) < 3) return;
+    lastX = pt.x;
+    lastY = pt.y;
+
+    const mb = mascotWin.getBounds();
+    // Relative cursor coordinates inside mascot window space (can extend outside bounds)
+    mascotWin.webContents.send('miku:cursor', {
+      x: pt.x - mb.x,
+      y: pt.y - mb.y,
+      winW: mb.width,
+      winH: mb.height,
+    });
+  }, 45);
+}
+
+function registerAssetProtocol() {
+  protocol.handle('miku-asset', (request) => {
+    try {
+      const u = new URL(request.url);
+      let filePath = decodeURIComponent(u.pathname);
+      if (process.platform === 'win32' && /^\/[a-zA-Z]:/.test(filePath)) {
+        filePath = filePath.slice(1);
+      }
+      const ext = path.extname(filePath).toLowerCase();
+      if (!ALLOWED_ASSET_EXTS.has(ext) || !fs.existsSync(filePath)) {
+        return new Response('Not Found', { status: 404 });
+      }
+      return net.fetch(pathToFileURL(filePath).href);
+    } catch (_) {
+      return new Response('Bad Request', { status: 400 });
+    }
+  });
 }
 
 function getSpriteUrls() {
@@ -401,9 +509,9 @@ function openSettingsWindow() {
   }
 
   settingsWin = new BrowserWindow({
-    width: 450,
-    height: 565,
-    resizable: false,
+    width: 465,
+    height: 675,
+    resizable: true,
     frame: false,
     backgroundColor: '#0A1022',
     icon: trayIcon,
@@ -628,6 +736,33 @@ function buildMenuTemplate() {
     },
     { type: 'separator' },
     {
+      label: 'Mode Karakter',
+      submenu: [
+        {
+          label: 'Live2D VTuber (Bergerak Penuh)',
+          type: 'radio',
+          checked: (config.avatarMode || 'live2d') === 'live2d',
+          click: () => {
+            config.avatarMode = 'live2d';
+            saveConfig(app.getPath('userData'), config);
+            broadcastAvatarConfig();
+            refreshTrayMenu();
+          },
+        },
+        {
+          label: 'Anime Miku 2D (4 Ekspresi)',
+          type: 'radio',
+          checked: config.avatarMode === 'anime2d',
+          click: () => {
+            config.avatarMode = 'anime2d';
+            saveConfig(app.getPath('userData'), config);
+            broadcastAvatarConfig();
+            refreshTrayMenu();
+          },
+        },
+      ],
+    },
+    {
       label: 'Selalu di Atas (Always on Top)',
       type: 'checkbox',
       checked: Boolean(config.alwaysOnTop),
@@ -684,6 +819,7 @@ function createTray(icon) {
 
 function setupIPC() {
   ipcMain.handle('miku:get-sprites', () => getSpriteUrls());
+  ipcMain.handle('miku:get-avatar-config', () => getAvatarConfigPayload());
 
   ipcMain.on('miku:toggle-bubble', () => toggleBubbleWindow());
   ipcMain.on('miku:hide-bubble', () => {
@@ -841,6 +977,7 @@ function setupIPC() {
   ipcMain.handle('settings:get', () => {
     const resolved = resolveBrainDirs(config);
     const resolvedAgy = resolveAgyBinary(config);
+    const resolvedModel = resolveLive2dModel();
     return {
       ...config,
       resolvedDirs: resolved.dirs,
@@ -849,6 +986,9 @@ function setupIPC() {
       resolvedAgyPath: resolvedAgy.path,
       resolvedAgySource: resolvedAgy.source,
       resolvedAgyExists: resolvedAgy.exists,
+      resolvedModelPath: resolvedModel.path,
+      resolvedModelSource: resolvedModel.source,
+      resolvedModelExists: resolvedModel.exists,
       hookStatus: getHookStatus(),
       currentState,
     };
@@ -858,6 +998,9 @@ function setupIPC() {
     const prevAlwaysOnTop = config.alwaysOnTop;
     const prevSize = config.mascotSize;
     const prevBrainDir = config.agyBrainDir;
+    const prevAvatarMode = config.avatarMode;
+    const prevLive2dPath = config.live2dModelPath;
+    const prevEyeTracking = config.eyeTracking;
     config = { ...config, ...partial };
     saveConfig(app.getPath('userData'), config);
 
@@ -871,9 +1014,18 @@ function setupIPC() {
       const resolved = resolveBrainDirs(config);
       watcher.setDirs(resolved.dirs);
     }
+    if (
+      partial.avatarMode !== prevAvatarMode ||
+      partial.live2dModelPath !== prevLive2dPath ||
+      partial.eyeTracking !== prevEyeTracking
+    ) {
+      broadcastAvatarConfig();
+      refreshTrayMenu();
+    }
 
     const resolved = resolveBrainDirs(config);
     const resolvedAgy = resolveAgyBinary(config);
+    const resolvedModel = resolveLive2dModel();
     return {
       ...config,
       resolvedDirs: resolved.dirs,
@@ -882,6 +1034,10 @@ function setupIPC() {
       resolvedAgyPath: resolvedAgy.path,
       resolvedAgySource: resolvedAgy.source,
       resolvedAgyExists: resolvedAgy.exists,
+      resolvedModelPath: resolvedModel.path,
+      resolvedModelSource: resolvedModel.source,
+      resolvedModelExists: resolvedModel.exists,
+      hookStatus: getHookStatus(),
     };
   });
 
@@ -915,6 +1071,16 @@ function setupIPC() {
   ipcMain.handle('settings:detect-agy', () => {
     const detected = detectAgyBinary();
     return { path: detected, exists: fs.existsSync(detected) };
+  });
+
+  ipcMain.handle('settings:browse-live2d', async () => {
+    const result = await dialog.showOpenDialog(settingsWin || mascotWin, {
+      title: 'Pilih file model Live2D Cubism 4 (.model3.json)',
+      properties: ['openFile'],
+      filters: [{ name: 'Live2D Model', extensions: ['json'] }, { name: 'All Files', extensions: ['*'] }],
+    });
+    if (result.canceled || !result.filePaths.length) return null;
+    return result.filePaths[0];
   });
 
   ipcMain.handle('settings:install-hook', () => installHook());
@@ -1014,12 +1180,14 @@ app.whenReady().then(() => {
   config = loadConfig(app.getPath('userData'));
   trayIcon = createMikuTrayIcon();
 
+  registerAssetProtocol();
   setupIPC();
   createMascotWindow();
   createBubbleWindow();
   createTray(trayIcon);
   startAgyWatcher();
   startHookBridge();
+  startCursorTracking();
 
   try {
     globalShortcut.register('CommandOrControl+Shift+M', () => {
@@ -1044,6 +1212,7 @@ app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  if (cursorTrackTimer) clearInterval(cursorTrackTimer);
   if (watcher) watcher.stop();
   if (hookBridge) hookBridge.stop();
 });
