@@ -177,6 +177,15 @@
       </div>
 
       <div class="field">
+        <label>Konfirmasi "Run this command" di Miku (AGY PreToolUse Hook)</label>
+        <div class="row">
+          <button type="button" class="btn" id="btn-install-hook">Aktifkan Hook AGY</button>
+          <button type="button" class="btn" id="btn-uninstall-hook">Nonaktifkan Hook</button>
+        </div>
+        <div class="hint" id="hook-hint"></div>
+      </div>
+
+      <div class="field">
         <label>Ukuran Karakter Anime</label>
         <select id="sel-size">
           <option value="small">Kecil (Ringkas)</option>
@@ -217,6 +226,7 @@
     const brainHint = document.getElementById('brain-hint');
     const inpAgyPath = document.getElementById('inp-agy-path');
     const agyHint = document.getElementById('agy-hint');
+    const hookHint = document.getElementById('hook-hint');
     const selSize = document.getElementById('sel-size');
     const selAutoHide = document.getElementById('sel-autohide');
     const chkTools = document.getElementById('chk-tools');
@@ -239,7 +249,35 @@
       const agySrc = cfg.resolvedAgySource === 'custom' ? 'Custom' : 'Auto-detect';
       const agyStatus = cfg.resolvedAgyExists ? 'Siap' : 'Belum ditemukan';
       agyHint.textContent = `${agyStatus} (${agySrc}): ${cfg.resolvedAgyPath || '-'}`;
+
+      renderHookStatus(cfg.hookStatus);
     }
+
+    function renderHookStatus(st) {
+      if (!st || !st.installed) {
+        hookHint.textContent = 'Status: Belum aktif — klik "Aktifkan Hook AGY" supaya konfirmasi run_command muncul dengan tombol Izinkan/Tolak di Miku.';
+      } else if (!st.pathMatches) {
+        hookHint.textContent = 'Status: Terpasang untuk folder/device lain — klik "Aktifkan Hook AGY" untuk memperbarui path perangkat ini.';
+      } else {
+        hookHint.textContent = `Status: AKTIF di ${st.hooksPath} (berlaku untuk sesi AGY CLI baru; jika Miku tidak jalan, otomatis kembali ke CLI).`;
+      }
+    }
+
+    document.getElementById('btn-install-hook').addEventListener('click', async () => {
+      const st = await window.mikuAPI.installHook();
+      renderHookStatus(st);
+      toast.textContent = 'Hook AGY diaktifkan!';
+      toast.classList.add('show');
+      setTimeout(() => { toast.classList.remove('show'); toast.textContent = 'Tersimpan!'; }, 2400);
+    });
+
+    document.getElementById('btn-uninstall-hook').addEventListener('click', async () => {
+      const st = await window.mikuAPI.uninstallHook();
+      renderHookStatus(st);
+      toast.textContent = 'Hook AGY dinonaktifkan.';
+      toast.classList.add('show');
+      setTimeout(() => { toast.classList.remove('show'); toast.textContent = 'Tersimpan!'; }, 2400);
+    });
 
     document.getElementById('btn-browse').addEventListener('click', async () => {
       const dir = await window.mikuAPI.browseBrainDir();

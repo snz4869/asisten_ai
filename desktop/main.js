@@ -26,6 +26,7 @@ const {
   detectAgyBinary,
 } = require('./config');
 const { AgyTranscriptWatcher } = require('./agy-watcher');
+const { MikuHookBridge, getHookStatus, installHook, uninstallHook } = require('./hook-manager');
 
 const MASCOT_SIZES = {
   small: { width: 175, height: 195 },
@@ -44,6 +45,8 @@ let bubbleWin = null;
 let settingsWin = null;
 let tray = null;
 let watcher = null;
+let hookBridge = null;
+let activeHookRequestId = null;
 let isQuitting = false;
 let currentState = 'idle';
 let speakReturnTimer = null;
@@ -677,6 +680,10 @@ function setupIPC() {
   ipcMain.on('miku:toggle-bubble', () => toggleBubbleWindow());
   ipcMain.on('miku:hide-bubble', () => {
     if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
+    if (activeHookRequestId && hookBridge) {
+      hookBridge.resolveRequest(activeHookRequestId, 'ask');
+      activeHookRequestId = null;
+    }
     if (currentState === 'asking') {
       setMascotState('idle', '');
     }
@@ -733,9 +740,50 @@ function setupIPC() {
     };
   });
 
-  ipcMain.handle('bubble:submit-reply', (_, { conversationId, text, sourceType }) => {
+  ipcMain.handle('bubble:submit-reply', (_, { conversationId, text, sourceType, requestId }) => {
     const cleanText = String(text || '').trim();
     if (!cleanText) return { ok: false, action: 'empty' };
+
+    if (sourceType === 'hook_permission') {
+      const targetId = requestId || activeHookRequestId;
+      if (targetId && hookBridge) {
+        const decision = ['allow', 'deny', 'ask'].includes(cleanText) ? cleanText : 'ask';
+        hookBridge.resolveRequest(
+          targetId,
+          decision,
+          decision === 'deny' ? 'Ditolak oleh pengguna melalui MIKU Desktop.' : ''
+        );
+        if (activeHookRequestId === targetId) activeHookRequestId = null;
+
+        if (decision === 'allow') {
+          setMascotState('thinking', 'Menjalankan perintah...');
+          showBubble(
+            {
+              mode: 'thinking',
+              title: 'Diizinkan — Menjalankan perintah...',
+              prompt: latestBubblePayload?.prompt || '',
+              text: 'AGY CLI sedang mengeksekusi perintah yang kamu setujui...',
+            },
+            { compact: true, autoHideMs: 0 }
+          );
+        } else if (decision === 'deny') {
+          setMascotState('idle', '');
+          showBubble(
+            {
+              mode: 'info',
+              title: 'Perintah Ditolak',
+              text: 'Perintah dibatalkan sesuai pilihan kamu di Miku.',
+            },
+            { compact: true, autoHideMs: 2800 }
+          );
+        } else {
+          setMascotState('idle', '');
+          if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
+        }
+        return { ok: true, action: 'resolved' };
+      }
+      return { ok: false, action: 'expired', message: 'Permintaan konfirmasi sudah kedaluwarsa.' };
+    }
 
     if (sourceType === 'tool_ask_question' || sourceType === 'tool_permission') {
       clipboard.writeText(cleanText);
@@ -793,6 +841,7 @@ function setupIPC() {
       resolvedAgyPath: resolvedAgy.path,
       resolvedAgySource: resolvedAgy.source,
       resolvedAgyExists: resolvedAgy.exists,
+      hookStatus: getHookStatus(),
       currentState,
     };
   });
@@ -860,6 +909,9 @@ function setupIPC() {
     return { path: detected, exists: fs.existsSync(detected) };
   });
 
+  ipcMain.handle('settings:install-hook', () => installHook());
+  ipcMain.handle('settings:uninstall-hook', () => uninstallHook());
+
   ipcMain.on('settings:demo-bubble', () => {
     if (speakReturnTimer) {
       clearTimeout(speakReturnTimer);
@@ -907,6 +959,49 @@ function setupIPC() {
   });
 }
 
+function startHookBridge() {
+  hookBridge = new MikuHookBridge({
+    onPermissionRequest: ({ requestId, payload }) => {
+      if (speakReturnTimer) {
+        clearTimeout(speakReturnTimer);
+        speakReturnTimer = null;
+      }
+      activeHookRequestId = requestId;
+
+      const toolName = payload?.toolCall?.name || 'run_command';
+      const args = payload?.toolCall?.args || {};
+      const cmdLine = args.CommandLine || args.command || JSON.stringify(args, null, 2);
+      const summary = args.toolSummary ? `**${args.toolSummary}**\n\n` : '';
+      const cwdLine = payload?.cwd ? `\nFolder: \`${payload.cwd}\`` : '';
+      const bodyMd = `${summary}AGY CLI ingin menjalankan perintah (\`${toolName}\`):\n\`\`\`powershell\n${cmdLine}\n\`\`\`${cwdLine}`;
+
+      setMascotState('asking', 'Konfirmasi perintah!');
+      showBubble(
+        {
+          mode: 'asking',
+          title: 'MIKU // KONFIRMASI RUN COMMAND',
+          conversationId: payload?.conversationId || '',
+          requestId,
+          prompt: payload?.lastUserInput || '',
+          response: bodyMd,
+          sourceType: 'hook_permission',
+          choices: [
+            { label: '✓ Izinkan (Run)', value: 'allow', variant: 'allow' },
+            { label: '✕ Tolak', value: 'deny', variant: 'deny' },
+            { label: '⌨ Pilih di CLI', value: 'ask', variant: 'neutral' },
+          ],
+          timestamp: new Date().toISOString(),
+        },
+        { sizeMode: 'asking', autoHideMs: 0 }
+      );
+    },
+  });
+
+  hookBridge.start().catch((err) => {
+    console.error('[HookBridge] Failed to start:', err.message);
+  });
+}
+
 app.whenReady().then(() => {
   config = loadConfig(app.getPath('userData'));
   trayIcon = createMikuTrayIcon();
@@ -916,6 +1011,7 @@ app.whenReady().then(() => {
   createBubbleWindow();
   createTray(trayIcon);
   startAgyWatcher();
+  startHookBridge();
 
   try {
     globalShortcut.register('CommandOrControl+Shift+M', () => {
@@ -941,6 +1037,7 @@ app.whenReady().then(() => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   if (watcher) watcher.stop();
+  if (hookBridge) hookBridge.stop();
 });
 
 app.on('window-all-closed', () => {

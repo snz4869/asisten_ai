@@ -345,6 +345,33 @@
       opacity: 0.5;
       cursor: wait;
     }
+    .choice-btn.variant-allow {
+      background: rgba(16, 185, 129, 0.2);
+      border-color: rgba(52, 211, 153, 0.72);
+      color: #D1FAE5;
+      text-align: center;
+    }
+    .choice-btn.variant-allow:hover:not(:disabled) {
+      background: linear-gradient(135deg, #10B981, #06B6D4);
+      border-color: #6EE7B7;
+      color: #031510;
+      box-shadow: 0 0 14px rgba(16, 185, 129, 0.45);
+    }
+    .choice-btn.variant-deny {
+      background: rgba(244, 63, 94, 0.18);
+      border-color: rgba(251, 113, 133, 0.72);
+      color: #FFE4E6;
+      text-align: center;
+    }
+    .choice-btn.variant-deny:hover:not(:disabled) {
+      background: linear-gradient(135deg, #F43F5E, #E11D48);
+      border-color: #FDA4AF;
+      color: #FFF;
+      box-shadow: 0 0 14px rgba(244, 63, 94, 0.45);
+    }
+    .choice-btn.variant-neutral {
+      text-align: center;
+    }
 
     .custom-reply-row {
       display: flex;
@@ -551,6 +578,7 @@
 
       const res = await window.mikuAPI.submitReply({
         conversationId: activeAskContext.conversationId,
+        requestId: activeAskContext.requestId || '',
         text: clean,
         sourceType: activeAskContext.sourceType,
       });
@@ -574,14 +602,15 @@
       }
     }
 
-    function renderChoicesPanel({ conversationId, sourceType, choices }) {
+    function renderChoicesPanel({ conversationId, requestId, sourceType, choices }) {
       replyBusy = false;
-      activeAskContext = { conversationId, sourceType };
+      activeAskContext = { conversationId, requestId, sourceType };
       choicesGrid.innerHTML = '';
       customReplyInput.disabled = false;
       customReplySend.disabled = false;
       customReplyInput.value = '';
 
+      const isHookPermission = sourceType === 'hook_permission';
       const isTerminalBlockingTool = sourceType === 'tool_ask_question' || sourceType === 'tool_permission';
       const list = Array.isArray(choices) && choices.length > 0
         ? choices
@@ -595,15 +624,18 @@
       list.forEach((ch) => {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'choice-btn';
+        btn.className = 'choice-btn' + (ch.variant ? ` variant-${ch.variant}` : '');
         btn.textContent = ch.label;
         btn.addEventListener('click', () => handleChoiceSubmit(ch.value));
         choicesGrid.appendChild(btn);
       });
 
-      customReplyForm.style.display = isTerminalBlockingTool ? 'none' : 'flex';
+      customReplyForm.style.display = (isTerminalBlockingTool || isHookPermission) ? 'none' : 'flex';
 
-      if (isTerminalBlockingTool) {
+      if (isHookPermission) {
+        choiceNote.textContent = 'Klik Izinkan / Tolak langsung di sini, atau klik Pilih di CLI (tutup bubble juga otomatis kembali ke CLI).';
+        choiceNote.classList.add('visible');
+      } else if (isTerminalBlockingTool) {
         choiceNote.textContent = sourceType === 'tool_permission'
           ? 'Konfirmasi izin tool sedang menunggu persetujuan langsung di terminal AGY CLI.'
           : 'Pertanyaan pilihan interaktif TUI — klik opsi untuk salin, lalu konfirmasi di terminal AGY CLI.';
@@ -616,7 +648,7 @@
       choicesPanel.classList.add('visible');
     }
 
-    function renderResponseView(prompt, response, { isAsking = false, title = '', conversationId = '', sourceType = '', choices = [] } = {}) {
+    function renderResponseView(prompt, response, { isAsking = false, title = '', conversationId = '', requestId = '', sourceType = '', choices = [] } = {}) {
       card.classList.remove('thinking');
       wrapper.classList.remove('thinking');
       card.classList.toggle('asking', isAsking);
@@ -639,7 +671,7 @@
       updateHistoryNav(true);
 
       if (isAsking) {
-        renderChoicesPanel({ conversationId, sourceType, choices });
+        renderChoicesPanel({ conversationId, requestId, sourceType, choices });
       } else {
         hideChoicesPanel();
       }
@@ -692,6 +724,7 @@
         isAsking: data.mode === 'asking',
         title: data.title || '',
         conversationId: data.conversationId || '',
+        requestId: data.requestId || '',
         sourceType: data.sourceType || '',
         choices: data.choices || [],
       });

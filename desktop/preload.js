@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   detectBrainDir: () => ipcRenderer.invoke('settings:detect-brain'),
   browseAgyPath: () => ipcRenderer.invoke('settings:browse-agy'),
   detectAgyPath: () => ipcRenderer.invoke('settings:detect-agy'),
+  installHook: () => ipcRenderer.invoke('settings:install-hook'),
+  uninstallHook: () => ipcRenderer.invoke('settings:uninstall-hook'),
   triggerDemoBubble: () => ipcRenderer.send('settings:demo-bubble'),
   closeSettings: () => ipcRenderer.send('settings:close'),
 

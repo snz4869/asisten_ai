@@ -11,6 +11,7 @@ Aplikasi ini **tidak menggantikan AGY CLI** (tidak ada kolom chat Miku)—melain
 - **4 Ekspresi Anime HD Transparan** (`assets/anime/miku_idle.png`, `miku_thinking.png`, `miku_asking.png`, `miku_speaking.png`) dengan animasi mengambang & pixel-accurate click-through di area kosong.
 - **Auto-Sync dengan AGY CLI (Zero Setup):** Otomatis memantau transcript percakapan AGY CLI di `%USERPROFILE%\.gemini\antigravity-cli\brain` (juga mendukung `antigravity` & `antigravity-ide`), serta bisa diubah foldernya lewat **Pengaturan** saat pindah perangkat.
 - **Bubble Chat Response Bergaya Anime:** Menampilkan kutipan prompt Anda, isi jawaban AGY (format Markdown + tombol Copy kode & teks), serta navigasi riwayat (`‹ ›`) untuk melihat beberapa jawaban terakhir.
+- **Konfirmasi `run_command` langsung di Miku (AGY `PreToolUse` Hook):** Aktifkan lewat klik kanan Miku → **Pengaturan** → **Aktifkan Hook AGY**. Saat AGY CLI hendak menjalankan perintah terminal, Miku otomatis masuk ke mode bertanya (`? ASK`) menampilkan isi perintah dengan tombol **✓ Izinkan (Run)**, **✕ Tolak**, atau **⌨ Pilih di CLI**. Jika Miku sedang tidak jalan, otomatis kembali normal ke CLI.
 - **Interaksi Desktop Mudah:**
   - **Klik Miku** atau tekan **`Ctrl + Shift + M`** → Tampilkan / sembunyikan bubble response AGY terakhir.
   - **Drag (seret) Miku** → Pindahkan ke posisi mana saja di layar (bubble ikut mengikuti & posisi tersimpan).
