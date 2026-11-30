@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { execFileSync } = require('child_process');
 
 const CONFIG_FILENAME = 'miku-companion-config.json';
 
@@ -19,13 +20,43 @@ function detectAgyBrainDirs() {
   return existing.length > 0 ? existing : [candidates[0]];
 }
 
+function detectAgyBinary() {
+  const candidates = [];
+  if (process.env.AGY_PATH) candidates.push(process.env.AGY_PATH);
+
+  if (process.platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    candidates.push(path.join(localAppData, 'agy', 'bin', 'agy.exe'));
+    candidates.push(path.join(localAppData, 'Programs', 'agy', 'agy.exe'));
+  } else {
+    candidates.push(path.join(os.homedir(), '.local', 'bin', 'agy'));
+    candidates.push('/usr/local/bin/agy');
+  }
+
+  for (const c of candidates) {
+    if (c && fs.existsSync(c)) return c;
+  }
+
+  try {
+    const locator = process.platform === 'win32' ? 'where.exe' : 'which';
+    const out = execFileSync(locator, ['agy'], { encoding: 'utf8', timeout: 3000, windowsHide: true });
+    const first = out.split(/\r?\n/).map((l) => l.trim()).find(Boolean);
+    if (first && fs.existsSync(first)) return first;
+  } catch (_) {
+    // ignore
+  }
+
+  return process.platform === 'win32' ? 'agy.exe' : 'agy';
+}
+
 function getDefaultConfig() {
   return {
-    agyBrainDir: '', // Empty = auto-detect (~/.gemini/antigravity-cli/brain) for any device
+    agyBrainDir: '', // Empty = auto-detect (~/.gemini/antigravity-cli/brain)
+    agyPath: '', // Empty = auto-detect agy.exe for replying to questions/confirmations
     alwaysOnTop: true,
     mascotSize: 'normal', // 'small' | 'normal' | 'large'
     mascotPos: null, // { x, y }
-    autoHideBubbleSec: 0, // 0 = stay open until dismissed/clicked, or seconds (e.g. 15, 30)
+    autoHideBubbleSec: 0,
     showToolStatus: true,
   };
 }
@@ -71,10 +102,21 @@ function resolveBrainDirs(config) {
   };
 }
 
+function resolveAgyBinary(config) {
+  const custom = (config && config.agyPath || '').trim();
+  if (custom) {
+    return { path: custom, source: 'custom', exists: fs.existsSync(custom) };
+  }
+  const detected = detectAgyBinary();
+  return { path: detected, source: 'auto', exists: fs.existsSync(detected) };
+}
+
 module.exports = {
   detectAgyBrainDirs,
+  detectAgyBinary,
   getDefaultConfig,
   loadConfig,
   saveConfig,
   resolveBrainDirs,
+  resolveAgyBinary,
 };

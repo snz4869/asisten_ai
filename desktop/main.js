@@ -9,13 +9,22 @@ const {
   globalShortcut,
   nativeImage,
   shell,
+  clipboard,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const zlib = require('zlib');
+const { spawn } = require('child_process');
 const { pathToFileURL } = require('url');
 
-const { loadConfig, saveConfig, resolveBrainDirs, detectAgyBrainDirs } = require('./config');
+const {
+  loadConfig,
+  saveConfig,
+  resolveBrainDirs,
+  detectAgyBrainDirs,
+  resolveAgyBinary,
+  detectAgyBinary,
+} = require('./config');
 const { AgyTranscriptWatcher } = require('./agy-watcher');
 
 const MASCOT_SIZES = {
@@ -24,9 +33,10 @@ const MASCOT_SIZES = {
   large: { width: 285, height: 305 },
 };
 
-const BUBBLE_WIDTH = 390;
-const BUBBLE_MAX_HEIGHT = 420;
-const BUBBLE_COMPACT_HEIGHT = 148;
+const BUBBLE_WIDTH = 405;
+const BUBBLE_MAX_HEIGHT = 430;
+const BUBBLE_ASK_HEIGHT = 485;
+const BUBBLE_COMPACT_HEIGHT = 152;
 
 let config = null;
 let mascotWin = null;
@@ -196,9 +206,13 @@ function scheduleAutoHide(overrideMs) {
   }
 }
 
-function positionBubbleNearMascot(isCompact = false) {
+function positionBubbleNearMascot(sizeMode = 'normal') {
   if (!bubbleWin || bubbleWin.isDestroyed()) return;
-  const targetHeight = isCompact ? BUBBLE_COMPACT_HEIGHT : BUBBLE_MAX_HEIGHT;
+  const targetHeight = sizeMode === 'compact'
+    ? BUBBLE_COMPACT_HEIGHT
+    : sizeMode === 'asking'
+      ? BUBBLE_ASK_HEIGHT
+      : BUBBLE_MAX_HEIGHT;
   const targetWidth = BUBBLE_WIDTH;
 
   if (mascotWin && !mascotWin.isDestroyed() && mascotWin.isVisible()) {
@@ -239,9 +253,10 @@ function positionBubbleNearMascot(isCompact = false) {
   return 'left';
 }
 
-function showBubble(payload, { compact = false, autoHideMs = null } = {}) {
+function showBubble(payload, { compact = false, sizeMode = null, autoHideMs = null } = {}) {
   if (!bubbleWin || bubbleWin.isDestroyed()) return;
-  const side = positionBubbleNearMascot(compact);
+  const resolvedSize = sizeMode || (compact ? 'compact' : payload.mode === 'asking' ? 'asking' : 'normal');
+  const side = positionBubbleNearMascot(resolvedSize);
   const fullPayload = {
     ...payload,
     side,
@@ -262,14 +277,19 @@ function showBubble(payload, { compact = false, autoHideMs = null } = {}) {
 function showBubbleWithLatest() {
   const latest = watcher ? watcher.getLatestResponse() : null;
   if (latest) {
+    const isAsk = Boolean(latest.isQuestion);
     showBubble(
       {
-        mode: 'response',
+        mode: isAsk ? 'asking' : 'response',
+        title: isAsk ? 'MIKU // PERTANYAAN & KONFIRMASI' : 'MIKU // AGY RESPONSE',
+        conversationId: latest.conversationId,
         prompt: latest.prompt,
         response: latest.response,
+        sourceType: latest.sourceType || (isAsk ? 'text_question' : 'response'),
+        choices: latest.choices || [],
         timestamp: latest.timestamp,
       },
-      { compact: false }
+      { sizeMode: isAsk ? 'asking' : 'normal', autoHideMs: isAsk ? 0 : null }
     );
   } else {
     showBubble(
@@ -368,8 +388,8 @@ function openSettingsWindow() {
   }
 
   settingsWin = new BrowserWindow({
-    width: 440,
-    height: 490,
+    width: 450,
+    height: 565,
     resizable: false,
     frame: false,
     backgroundColor: '#0A1022',
@@ -433,11 +453,14 @@ function startAgyWatcher() {
         {
           mode: 'asking',
           title: item.isPermission ? 'MIKU // BUTUH KONFIRMASI' : 'MIKU // PERTANYAAN AGY',
+          conversationId: item.conversationId,
           prompt: item.prompt,
           response: item.response,
+          sourceType: item.sourceType || 'text_question',
+          choices: item.choices || [],
           timestamp: item.timestamp,
         },
-        { compact: false, autoHideMs: 0 }
+        { sizeMode: 'asking', autoHideMs: 0 }
       );
     },
     onResponseReceived: (item) => {
@@ -485,7 +508,7 @@ function applyMascotSize(sizeKey) {
     config.mascotPos = clamped;
     saveConfig(app.getPath('userData'), config);
     if (bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()) {
-      positionBubbleNearMascot(latestBubblePayload && latestBubblePayload.mode !== 'response');
+      positionBubbleNearMascot(currentBubbleSizeMode());
     }
   }
   refreshTrayMenu();
@@ -500,9 +523,83 @@ function resetMascotPosition() {
     mascotWin.setPosition(pos.x, pos.y);
     mascotWin.show();
     if (bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()) {
-      positionBubbleNearMascot(latestBubblePayload && latestBubblePayload.mode !== 'response');
+      positionBubbleNearMascot(currentBubbleSizeMode());
     }
   }
+}
+
+function currentBubbleSizeMode() {
+  if (!latestBubblePayload) return 'normal';
+  if (latestBubblePayload.mode === 'thinking' || latestBubblePayload.mode === 'info') return 'compact';
+  if (latestBubblePayload.mode === 'asking') return 'asking';
+  return 'normal';
+}
+
+function sendReplyToAgy({ conversationId, text }) {
+  const resolvedAgy = resolveAgyBinary(config);
+  setMascotState('thinking', 'Mengirim pilihan...');
+  showBubble(
+    {
+      mode: 'thinking',
+      title: 'Mengirim jawaban ke AGY CLI...',
+      prompt: text,
+      text: 'Melanjutkan percakapan AGY CLI dengan pilihan kamu...',
+      timestamp: new Date().toISOString(),
+    },
+    { compact: true, autoHideMs: 0 }
+  );
+
+  const args = ['--conversation', conversationId, '-p', text, '--output-format', 'stream-json'];
+  let child;
+  try {
+    child = spawn(resolvedAgy.path, args, {
+      shell: false,
+      windowsHide: true,
+      env: { ...process.env },
+    });
+  } catch (err) {
+    setMascotState('idle', '');
+    showBubble(
+      {
+        mode: 'info',
+        title: 'Gagal mengirim ke AGY CLI',
+        text: `Tidak bisa menjalankan "${resolvedAgy.path}": ${err.message}. Atur path agy.exe lewat Pengaturan.`,
+      },
+      { compact: true, autoHideMs: 7000 }
+    );
+    return;
+  }
+
+  let stderrBuf = '';
+  child.stderr.on('data', (c) => {
+    stderrBuf += c.toString('utf8');
+  });
+
+  child.on('error', (err) => {
+    setMascotState('idle', '');
+    showBubble(
+      {
+        mode: 'info',
+        title: 'AGY CLI tidak ditemukan',
+        text: `File "${resolvedAgy.path}" tidak ditemukan (${err.message}). Buka Pengaturan untuk memilih path agy.exe.`,
+      },
+      { compact: true, autoHideMs: 7000 }
+    );
+  });
+
+  child.on('close', (code) => {
+    if (code !== 0 && currentState === 'thinking') {
+      setMascotState('idle', '');
+      showBubble(
+        {
+          mode: 'info',
+          title: `AGY berhenti (kode ${code})`,
+          text: stderrBuf.trim() || 'Gagal melanjutkan percakapan AGY CLI.',
+        },
+        { compact: true, autoHideMs: 7000 }
+      );
+    }
+  });
 }
 
 function buildMenuTemplate() {
@@ -589,8 +686,7 @@ function setupIPC() {
     if (!mascotWin || mascotWin.isDestroyed()) return;
     mascotWin.setPosition(Math.round(x), Math.round(y));
     if (bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()) {
-      const isCompact = latestBubblePayload && (latestBubblePayload.mode === 'thinking' || latestBubblePayload.mode === 'info');
-      positionBubbleNearMascot(Boolean(isCompact));
+      positionBubbleNearMascot(currentBubbleSizeMode());
     }
   });
 
@@ -616,10 +712,15 @@ function setupIPC() {
     if (latestBubblePayload) return latestBubblePayload;
     const latest = watcher ? watcher.getLatestResponse() : null;
     if (latest) {
+      const isAsk = Boolean(latest.isQuestion);
       return {
-        mode: 'response',
+        mode: isAsk ? 'asking' : 'response',
+        title: isAsk ? 'MIKU // PERTANYAAN & KONFIRMASI' : 'MIKU // AGY RESPONSE',
+        conversationId: latest.conversationId,
         prompt: latest.prompt,
         response: latest.response,
+        sourceType: latest.sourceType || (isAsk ? 'text_question' : 'response'),
+        choices: latest.choices || [],
         timestamp: latest.timestamp,
         history: watcher.getHistory(),
       };
@@ -632,13 +733,66 @@ function setupIPC() {
     };
   });
 
+  ipcMain.handle('bubble:submit-reply', (_, { conversationId, text, sourceType }) => {
+    const cleanText = String(text || '').trim();
+    if (!cleanText) return { ok: false, action: 'empty' };
+
+    if (sourceType === 'tool_ask_question' || sourceType === 'tool_permission') {
+      clipboard.writeText(cleanText);
+      return {
+        ok: true,
+        action: 'copied',
+        message: 'Pilihan disalin ke clipboard — silakan pilih/konfirmasi di terminal AGY CLI.',
+      };
+    }
+
+    if (conversationId === '__demo__') {
+      setMascotState('thinking', 'Memproses pilihan demo...');
+      showBubble(
+        {
+          mode: 'thinking',
+          title: 'Mengirim pilihan ke AGY CLI...',
+          prompt: cleanText,
+          text: 'Memproses jawaban demo kamu...',
+        },
+        { compact: true, autoHideMs: 0 }
+      );
+      setTimeout(() => {
+        setMascotState('speaking', 'Respon baru!');
+        showBubble(
+          {
+            mode: 'response',
+            prompt: cleanText,
+            response: `Pilihan kamu (**"${cleanText}"**) berhasil diterima langsung dari Miku! Saat AGY asli bertanya atau minta konfirmasi, pilihanmu akan langsung dikirim ke percakapan AGY CLI yang sama~`,
+            timestamp: new Date().toISOString(),
+          },
+          { sizeMode: 'normal' }
+        );
+        if (speakReturnTimer) clearTimeout(speakReturnTimer);
+        speakReturnTimer = setTimeout(() => setMascotState('idle', ''), 4500);
+      }, 1200);
+      return { ok: true, action: 'sent' };
+    }
+
+    if (!conversationId) {
+      return { ok: false, action: 'no_conversation', message: 'ID percakapan AGY tidak tersedia.' };
+    }
+
+    sendReplyToAgy({ conversationId, text: cleanText });
+    return { ok: true, action: 'sent' };
+  });
+
   ipcMain.handle('settings:get', () => {
     const resolved = resolveBrainDirs(config);
+    const resolvedAgy = resolveAgyBinary(config);
     return {
       ...config,
       resolvedDirs: resolved.dirs,
       resolvedSource: resolved.source,
       resolvedExists: resolved.exists,
+      resolvedAgyPath: resolvedAgy.path,
+      resolvedAgySource: resolvedAgy.source,
+      resolvedAgyExists: resolvedAgy.exists,
       currentState,
     };
   });
@@ -662,11 +816,15 @@ function setupIPC() {
     }
 
     const resolved = resolveBrainDirs(config);
+    const resolvedAgy = resolveAgyBinary(config);
     return {
       ...config,
       resolvedDirs: resolved.dirs,
       resolvedSource: resolved.source,
       resolvedExists: resolved.exists,
+      resolvedAgyPath: resolvedAgy.path,
+      resolvedAgySource: resolvedAgy.source,
+      resolvedAgyExists: resolvedAgy.exists,
     };
   });
 
@@ -684,6 +842,24 @@ function setupIPC() {
     return { dirs, exists: dirs.some((d) => fs.existsSync(d)) };
   });
 
+  ipcMain.handle('settings:browse-agy', async () => {
+    const filters = process.platform === 'win32'
+      ? [{ name: 'Executable', extensions: ['exe', 'cmd', 'bat'] }, { name: 'All Files', extensions: ['*'] }]
+      : [{ name: 'All Files', extensions: ['*'] }];
+    const result = await dialog.showOpenDialog(settingsWin || mascotWin, {
+      title: 'Pilih file executable AGY CLI (agy.exe)',
+      properties: ['openFile'],
+      filters,
+    });
+    if (result.canceled || !result.filePaths.length) return null;
+    return result.filePaths[0];
+  });
+
+  ipcMain.handle('settings:detect-agy', () => {
+    const detected = detectAgyBinary();
+    return { path: detected, exists: fs.existsSync(detected) };
+  });
+
   ipcMain.on('settings:demo-bubble', () => {
     if (speakReturnTimer) {
       clearTimeout(speakReturnTimer);
@@ -694,7 +870,7 @@ function setupIPC() {
       {
         mode: 'thinking',
         title: 'AGY CLI sedang memproses...',
-        prompt: 'Halo Miku, tes semua 4 mode ekspresi!',
+        prompt: 'Halo Miku, tes pilih konfirmasi langsung di bubble!',
         text: 'Mengecek respon AGY CLI...',
       },
       { compact: true, autoHideMs: 0 }
@@ -705,27 +881,19 @@ function setupIPC() {
         {
           mode: 'asking',
           title: 'MIKU // PERTANYAAN & KONFIRMASI',
-          prompt: 'Halo Miku, tes semua 4 mode ekspresi!',
-          response: 'Mode ke-4 (**Konfirmasi / Pertanyaan**) aktif!\n\nApakah gaya ekspresi bertanyaku yang ini sudah pas menurut kamu?',
+          conversationId: '__demo__',
+          prompt: 'Halo Miku, tes pilih konfirmasi langsung di bubble!',
+          response: 'Sekarang kamu bisa **langsung klik pilihan jawaban** di bawah ini tanpa harus pindah ke terminal!\n\nApakah gaya mode konfirmasi interaktif ini sudah cocok menurut kamu?',
+          sourceType: 'text_question',
+          choices: [
+            { label: '1. Sudah cocok & keren!', value: 'Sudah cocok & keren!' },
+            { label: '2. Bagus, lanjutkan!', value: 'Bagus, lanjutkan!' },
+          ],
           timestamp: new Date().toISOString(),
         },
-        { compact: false, autoHideMs: 0 }
+        { sizeMode: 'asking', autoHideMs: 0 }
       );
-    }, 1700);
-    setTimeout(() => {
-      setMascotState('speaking', 'Respon baru!');
-      showBubble(
-        {
-          mode: 'response',
-          prompt: 'Halo Miku, tes semua 4 mode ekspresi!',
-          response:
-            'Yeay! Semua 4 mode (**Idle**, **Memproses**, **Pertanyaan/Konfirmasi**, dan **Hasil Akhir**) sudah aktif untuk menemani **AGY CLI** kamu~',
-          timestamp: new Date().toISOString(),
-        },
-        { compact: false }
-      );
-      speakReturnTimer = setTimeout(() => setMascotState('idle', ''), 4500);
-    }, 4400);
+    }, 1500);
   });
 
   ipcMain.on('settings:close', () => {

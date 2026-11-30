@@ -73,6 +73,60 @@ function looksLikeQuestion(text) {
   return tailLines.some((line) => /\?\s*[)"'\]”’]*$/.test(line));
 }
 
+function extractTextChoices(text) {
+  if (!text || typeof text !== 'string') return [];
+  const cleaned = text.replace(/```[\s\S]*?```/g, '');
+  const lines = cleaned.split(/\r?\n/);
+
+  // 1. Detect numbered list options (e.g. "1. **Tetap pakai Electron** ...")
+  const numbered = [];
+  for (const raw of lines) {
+    const m = raw.match(/^\s*(\d+)\s*[.)]\s+(.+)$/);
+    if (m) {
+      const num = m[1];
+      const body = m[2].replace(/\*\*/g, '').replace(/`/g, '').trim();
+      // Keep concise label up to first sentence / parenthesis / em-dash
+      const shortLabel = body.split(/\s+[—–-]\s+|\s+\(/)[0].trim();
+      const label = shortLabel.length > 52 ? shortLabel.slice(0, 50) + '…' : shortLabel;
+      numbered.push({
+        label: `${num}. ${label}`,
+        value: `Opsi ${num}: ${shortLabel}`,
+      });
+    }
+  }
+  if (numbered.length >= 2 && numbered.length <= 6) {
+    return numbered;
+  }
+
+  // 2. Default confirmation quick-choices for yes/no & general confirmation questions
+  return [
+    { label: 'Ya, lanjutkan', value: 'Ya, lanjutkan' },
+    { label: 'Sudah cocok', value: 'Sudah cocok' },
+    { label: 'Tidak / Ubah', value: 'Tidak, tolong ubah' },
+  ];
+}
+
+function extractToolChoices(toolCall) {
+  if (!toolCall) return [];
+  const name = toolCall.name || '';
+  const args = toolCall.args || {};
+
+  if (name === 'ask_question' && args.questions) {
+    try {
+      const rawQ = typeof args.questions === 'string' ? JSON.parse(args.questions) : args.questions;
+      if (Array.isArray(rawQ) && rawQ.length === 1 && Array.isArray(rawQ[0].options)) {
+        return rawQ[0].options.map((opt, idx) => ({
+          label: `${idx + 1}. ${String(opt).slice(0, 56)}`,
+          value: String(opt),
+        }));
+      }
+    } catch (_) {
+      // ignore
+    }
+  }
+  return [];
+}
+
 function formatQuestionToolText(toolCall) {
   if (!toolCall) return '';
   const name = toolCall.name || '';
@@ -251,11 +305,15 @@ class AgyTranscriptWatcher {
             const full = readFullStepContent(fileInfo.filePath, obj.step_index);
             if (full) content = full;
           }
+          const isTextQuestion = looksLikeQuestion(content);
           latestResponse = {
             id: `${fileInfo.conversationId}:${obj.step_index}`,
             conversationId: fileInfo.conversationId,
             prompt: latestPrompt,
             response: content.trim(),
+            isQuestion: isTextQuestion,
+            sourceType: isTextQuestion ? 'text_question' : 'response',
+            choices: isTextQuestion ? extractTextChoices(content) : [],
             timestamp: obj.created_at || new Date().toISOString(),
           };
         }
@@ -334,6 +392,7 @@ class AgyTranscriptWatcher {
         const toolText = formatQuestionToolText(questionTool);
         const combined = [content, toolText].filter(Boolean).join('\n\n');
         const isPermission = questionTool.name !== 'ask_question';
+        const choices = extractToolChoices(questionTool);
         const item = {
           id: `${convId}:${entry.step_index}`,
           conversationId: convId,
@@ -341,6 +400,8 @@ class AgyTranscriptWatcher {
           response: combined || 'AGY menunggu konfirmasi kamu di terminal.',
           isQuestion: true,
           isPermission,
+          sourceType: isPermission ? 'tool_permission' : 'tool_ask_question',
+          choices,
           timestamp: entry.created_at || new Date().toISOString(),
         };
         if (!this.history.length || this.history[0].id !== item.id) {
@@ -361,6 +422,8 @@ class AgyTranscriptWatcher {
           hasToolCalls: toolCalls.length > 0,
           isQuestion: isTextQuestion,
           isPermission: false,
+          sourceType: isTextQuestion ? 'text_question' : 'response',
+          choices: isTextQuestion ? extractTextChoices(content) : [],
           timestamp: entry.created_at || new Date().toISOString(),
         };
         // Avoid duplicates

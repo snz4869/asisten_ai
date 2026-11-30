@@ -167,6 +167,16 @@
       </div>
 
       <div class="field">
+        <label>Path Executable AGY (`agy.exe`) untuk Kirim Jawaban Konfirmasi</label>
+        <div class="row">
+          <input type="text" id="inp-agy-path" placeholder="Kosongkan untuk auto-detect di perangkat ini" />
+          <button type="button" class="btn" id="btn-browse-agy">Pilih...</button>
+          <button type="button" class="btn" id="btn-detect-agy">Auto</button>
+        </div>
+        <div class="hint" id="agy-hint"></div>
+      </div>
+
+      <div class="field">
         <label>Ukuran Karakter Anime</label>
         <select id="sel-size">
           <option value="small">Kecil (Ringkas)</option>
@@ -205,6 +215,8 @@
   <script>
     const inpBrain = document.getElementById('inp-brain');
     const brainHint = document.getElementById('brain-hint');
+    const inpAgyPath = document.getElementById('inp-agy-path');
+    const agyHint = document.getElementById('agy-hint');
     const selSize = document.getElementById('sel-size');
     const selAutoHide = document.getElementById('sel-autohide');
     const chkTools = document.getElementById('chk-tools');
@@ -214,6 +226,7 @@
     async function load() {
       const cfg = await window.mikuAPI.getSettings();
       inpBrain.value = cfg.agyBrainDir || '';
+      inpAgyPath.value = cfg.agyPath || '';
       selSize.value = cfg.mascotSize || 'normal';
       selAutoHide.value = String(cfg.autoHideBubbleSec || 0);
       chkTools.checked = Boolean(cfg.showToolStatus);
@@ -222,6 +235,10 @@
       const src = cfg.resolvedSource === 'custom' ? 'Custom' : 'Auto-detect';
       const status = cfg.resolvedExists ? 'Terhubung' : 'Folder belum ditemukan';
       brainHint.textContent = `${status} (${src}): ${(cfg.resolvedDirs || []).join(' ; ')}`;
+
+      const agySrc = cfg.resolvedAgySource === 'custom' ? 'Custom' : 'Auto-detect';
+      const agyStatus = cfg.resolvedAgyExists ? 'Siap' : 'Belum ditemukan';
+      agyHint.textContent = `${agyStatus} (${agySrc}): ${cfg.resolvedAgyPath || '-'}`;
     }
 
     document.getElementById('btn-browse').addEventListener('click', async () => {
@@ -237,6 +254,19 @@
         : `Folder standar belum ditemukan: ${res.dirs.join(' ; ')}`;
     });
 
+    document.getElementById('btn-browse-agy').addEventListener('click', async () => {
+      const file = await window.mikuAPI.browseAgyPath();
+      if (file) inpAgyPath.value = file;
+    });
+
+    document.getElementById('btn-detect-agy').addEventListener('click', async () => {
+      const res = await window.mikuAPI.detectAgyPath();
+      inpAgyPath.value = '';
+      agyHint.textContent = res.exists
+        ? `Auto-detect menemukan: ${res.path}`
+        : `Belum ditemukan di lokasi standar: ${res.path}`;
+    });
+
     document.getElementById('btn-demo').addEventListener('click', () => {
       window.mikuAPI.triggerDemoBubble();
     });
@@ -244,6 +274,7 @@
     document.getElementById('btn-save').addEventListener('click', async () => {
       await window.mikuAPI.saveSettings({
         agyBrainDir: inpBrain.value.trim(),
+        agyPath: inpAgyPath.value.trim(),
         mascotSize: selSize.value,
         autoHideBubbleSec: Number(selAutoHide.value) || 0,
         showToolStatus: chkTools.checked,

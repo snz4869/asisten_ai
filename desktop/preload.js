@@ -10,8 +10,9 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   showMascotMenu: () => ipcRenderer.send('miku:show-mascot-menu'),
   setIgnoreMouseEvents: (ignore) => ipcRenderer.send('miku:set-ignore-mouse', ignore),
 
-  // Bubble data & navigation
+  // Bubble data & interactive confirmation reply
   getBubbleData: () => ipcRenderer.invoke('bubble:get-data'),
+  submitReply: (payload) => ipcRenderer.invoke('bubble:submit-reply', payload),
   openExternal: (url) => ipcRenderer.send('app:open-external', url),
 
   // Settings
@@ -19,6 +20,8 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   saveSettings: (partial) => ipcRenderer.invoke('settings:save', partial),
   browseBrainDir: () => ipcRenderer.invoke('settings:browse-brain'),
   detectBrainDir: () => ipcRenderer.invoke('settings:detect-brain'),
+  browseAgyPath: () => ipcRenderer.invoke('settings:browse-agy'),
+  detectAgyPath: () => ipcRenderer.invoke('settings:detect-agy'),
   triggerDemoBubble: () => ipcRenderer.send('settings:demo-bubble'),
   closeSettings: () => ipcRenderer.send('settings:close'),
 

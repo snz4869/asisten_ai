@@ -4,7 +4,7 @@ Aplikasi **Desktop Companion Anime** mandiri berbasis **Electron** (tanpa browse
 
 Aplikasi ini **tidak menggantikan AGY CLI** (tidak ada kolom chat Miku)—melainkan memantau aktivitas AGY CLI Anda secara real-time di background:
 - Saat Anda submit prompt di **AGY CLI**, ekspresi anime Miku otomatis berubah ke mode **berpikir** (*thinking*) + menampilkan status proses.
-- Saat **AGY CLI** menanyakan sesuatu atau meminta konfirmasi (`ask_question`, izin, atau pertanyaan teks), Miku berubah ke mode **bertanya / konfirmasi** (*asking*) dengan badge `? ASK` dan menunggu jawaban Anda.
+- Saat **AGY CLI** menanyakan sesuatu atau meminta konfirmasi, Miku berubah ke mode **bertanya / konfirmasi** (*asking*) dengan badge `? ASK` dan menampilkan **tombol pilihan interaktif** (+ input jawaban singkat) langsung di bubble Miku — klik pilihan Anda dan Miku akan langsung mengirimkannya ke percakapan AGY CLI yang sama via `agy --conversation`!
 - Saat **AGY CLI** selesai menjawab, Miku berubah ke ekspresi **ceria/berbicara** (*speaking*) dan memunculkan **bubble chat response** bergaya anime langsung di sampingnya!
 
 ## Fitur Utama

@@ -302,6 +302,92 @@
       flex-shrink: 0;
     }
 
+    /* Interactive choices panel (ONLY shown in asking/confirmation mode) */
+    .choices-panel {
+      display: none;
+      flex-direction: column;
+      gap: 7px;
+      padding: 10px 12px 11px;
+      background: rgba(18, 13, 36, 0.96);
+      border-top: 1px solid rgba(217, 70, 239, 0.32);
+      flex-shrink: 0;
+    }
+    .choices-panel.visible {
+      display: flex;
+    }
+    .choices-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .choice-btn {
+      flex: 1 1 auto;
+      min-width: 105px;
+      background: rgba(168, 85, 247, 0.16);
+      border: 1px solid rgba(217, 70, 239, 0.52);
+      color: #FCE7FF;
+      border-radius: 9px;
+      padding: 7px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+      transition: all 0.15s ease;
+    }
+    .choice-btn:hover:not(:disabled) {
+      background: linear-gradient(135deg, rgba(168, 85, 247, 0.48), rgba(255, 77, 184, 0.42));
+      border-color: #F5A3FF;
+      color: #FFF;
+      box-shadow: 0 0 12px rgba(217, 70, 239, 0.35);
+      transform: translateY(-1px);
+    }
+    .choice-btn:disabled {
+      opacity: 0.5;
+      cursor: wait;
+    }
+
+    .custom-reply-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .custom-reply-input {
+      flex: 1;
+      background: rgba(8, 12, 26, 0.92);
+      border: 1px solid rgba(217, 70, 239, 0.35);
+      border-radius: 8px;
+      padding: 6px 9px;
+      color: #FFF;
+      font-size: 12px;
+      font-family: inherit;
+      outline: none;
+    }
+    .custom-reply-input:focus {
+      border-color: #E879F9;
+      box-shadow: 0 0 10px rgba(217, 70, 239, 0.25);
+    }
+    .custom-reply-send {
+      border: none;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #A855F7, #FF3DAA);
+      color: #FFF;
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 7px 12px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .custom-reply-send:hover:not(:disabled) { filter: brightness(1.1); }
+    .custom-reply-send:disabled { opacity: 0.5; cursor: wait; }
+
+    .choice-note {
+      font-size: 10.8px;
+      color: #D8B4FE;
+      line-height: 1.35;
+      display: none;
+    }
+    .choice-note.visible { display: block; }
+
     @keyframes spin { to { transform: rotate(360deg); } }
     @keyframes pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
     @keyframes popIn {
@@ -332,6 +418,15 @@
       </div>
 
       <div id="bubble-body" class="bubble-body"></div>
+
+      <div id="choices-panel" class="choices-panel">
+        <div id="choices-grid" class="choices-grid"></div>
+        <form id="custom-reply-form" class="custom-reply-row">
+          <input id="custom-reply-input" class="custom-reply-input" type="text" placeholder="Atau tulis jawaban konfirmasi singkat..." autocomplete="off" />
+          <button id="custom-reply-send" class="custom-reply-send" type="submit">Jawab</button>
+        </form>
+        <div id="choice-note" class="choice-note"></div>
+      </div>
     </div>
     <div class="tail"></div>
   </div>
@@ -347,10 +442,18 @@
     const btnNext = document.getElementById('btn-next');
     const navLabel = document.getElementById('nav-label');
     const btnCopy = document.getElementById('btn-copy');
+    const choicesPanel = document.getElementById('choices-panel');
+    const choicesGrid = document.getElementById('choices-grid');
+    const customReplyForm = document.getElementById('custom-reply-form');
+    const customReplyInput = document.getElementById('custom-reply-input');
+    const customReplySend = document.getElementById('custom-reply-send');
+    const choiceNote = document.getElementById('choice-note');
 
     let historyList = [];
     let historyIdx = 0;
     let currentCopyText = '';
+    let activeAskContext = null;
+    let replyBusy = false;
 
     function escapeHtml(str) {
       return str
@@ -427,7 +530,93 @@
       }
     }
 
-    function renderResponseView(prompt, response, { isAsking = false, title = '' } = {}) {
+    function hideChoicesPanel() {
+      choicesPanel.classList.remove('visible');
+      choicesGrid.innerHTML = '';
+      choiceNote.textContent = '';
+      choiceNote.classList.remove('visible');
+      activeAskContext = null;
+      replyBusy = false;
+    }
+
+    async function handleChoiceSubmit(replyText) {
+      if (replyBusy || !activeAskContext) return;
+      const clean = String(replyText || '').trim();
+      if (!clean) return;
+
+      replyBusy = true;
+      Array.from(choicesGrid.querySelectorAll('button')).forEach((b) => (b.disabled = true));
+      customReplySend.disabled = true;
+      customReplyInput.disabled = true;
+
+      const res = await window.mikuAPI.submitReply({
+        conversationId: activeAskContext.conversationId,
+        text: clean,
+        sourceType: activeAskContext.sourceType,
+      });
+
+      if (res && res.action === 'copied') {
+        choiceNote.textContent = res.message || 'Pilihan disalin — silakan pilih di terminal AGY CLI.';
+        choiceNote.classList.add('visible');
+        replyBusy = false;
+        Array.from(choicesGrid.querySelectorAll('button')).forEach((b) => (b.disabled = false));
+        customReplySend.disabled = false;
+        customReplyInput.disabled = false;
+      } else if (!res || !res.ok) {
+        choiceNote.textContent = (res && res.message) || 'Gagal mengirim pilihan ke AGY.';
+        choiceNote.classList.add('visible');
+        replyBusy = false;
+        Array.from(choicesGrid.querySelectorAll('button')).forEach((b) => (b.disabled = false));
+        customReplySend.disabled = false;
+        customReplyInput.disabled = false;
+      } else {
+        customReplyInput.value = '';
+      }
+    }
+
+    function renderChoicesPanel({ conversationId, sourceType, choices }) {
+      replyBusy = false;
+      activeAskContext = { conversationId, sourceType };
+      choicesGrid.innerHTML = '';
+      customReplyInput.disabled = false;
+      customReplySend.disabled = false;
+      customReplyInput.value = '';
+
+      const isTerminalBlockingTool = sourceType === 'tool_ask_question' || sourceType === 'tool_permission';
+      const list = Array.isArray(choices) && choices.length > 0
+        ? choices
+        : isTerminalBlockingTool
+          ? []
+          : [
+              { label: 'Ya, lanjutkan', value: 'Ya, lanjutkan' },
+              { label: 'Tidak / Batal', value: 'Tidak, batalkan' },
+            ];
+
+      list.forEach((ch) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'choice-btn';
+        btn.textContent = ch.label;
+        btn.addEventListener('click', () => handleChoiceSubmit(ch.value));
+        choicesGrid.appendChild(btn);
+      });
+
+      customReplyForm.style.display = isTerminalBlockingTool ? 'none' : 'flex';
+
+      if (isTerminalBlockingTool) {
+        choiceNote.textContent = sourceType === 'tool_permission'
+          ? 'Konfirmasi izin tool sedang menunggu persetujuan langsung di terminal AGY CLI.'
+          : 'Pertanyaan pilihan interaktif TUI — klik opsi untuk salin, lalu konfirmasi di terminal AGY CLI.';
+        choiceNote.classList.add('visible');
+      } else {
+        choiceNote.textContent = '';
+        choiceNote.classList.remove('visible');
+      }
+
+      choicesPanel.classList.add('visible');
+    }
+
+    function renderResponseView(prompt, response, { isAsking = false, title = '', conversationId = '', sourceType = '', choices = [] } = {}) {
       card.classList.remove('thinking');
       wrapper.classList.remove('thinking');
       card.classList.toggle('asking', isAsking);
@@ -448,6 +637,12 @@
       bindBodyLinks(codeBlocks);
       bodyEl.scrollTop = 0;
       updateHistoryNav(true);
+
+      if (isAsking) {
+        renderChoicesPanel({ conversationId, sourceType, choices });
+      } else {
+        hideChoicesPanel();
+      }
     }
 
     function renderPayload(data) {
@@ -459,6 +654,7 @@
       }
 
       if (data.mode === 'thinking') {
+        hideChoicesPanel();
         card.classList.remove('asking');
         wrapper.classList.remove('asking');
         card.classList.add('thinking');
@@ -479,6 +675,7 @@
       }
 
       if (data.mode === 'info') {
+        hideChoicesPanel();
         card.classList.remove('thinking', 'asking');
         wrapper.classList.remove('thinking', 'asking');
         headerTitle.textContent = data.title || 'MIKU Companion';
@@ -494,14 +691,27 @@
       renderResponseView(data.prompt, data.response, {
         isAsking: data.mode === 'asking',
         title: data.title || '',
+        conversationId: data.conversationId || '',
+        sourceType: data.sourceType || '',
+        choices: data.choices || [],
       });
     }
+
+    customReplyForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      handleChoiceSubmit(customReplyInput.value);
+    });
 
     btnPrev.addEventListener('click', () => {
       if (historyIdx < historyList.length - 1) {
         historyIdx++;
         const item = historyList[historyIdx];
-        renderResponseView(item.prompt, item.response, { isAsking: Boolean(item.isQuestion) });
+        renderResponseView(item.prompt, item.response, {
+          isAsking: Boolean(item.isQuestion),
+          conversationId: item.conversationId || '',
+          sourceType: item.sourceType || '',
+          choices: item.choices || [],
+        });
       }
     });
 
@@ -509,7 +719,12 @@
       if (historyIdx > 0) {
         historyIdx--;
         const item = historyList[historyIdx];
-        renderResponseView(item.prompt, item.response, { isAsking: Boolean(item.isQuestion) });
+        renderResponseView(item.prompt, item.response, {
+          isAsking: Boolean(item.isQuestion),
+          conversationId: item.conversationId || '',
+          sourceType: item.sourceType || '',
+          choices: item.choices || [],
+        });
       }
     });
 
