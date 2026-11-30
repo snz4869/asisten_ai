@@ -5,8 +5,23 @@ const http = require('http');
 const crypto = require('crypto');
 
 const AGY_CONFIG_DIR = path.join(os.homedir(), '.gemini', 'config');
-const HOOKS_JSON_PATH = path.join(AGY_CONFIG_DIR, 'hooks.json');
-const BRIDGE_FILE_PATH = path.join(AGY_CONFIG_DIR, 'miku-bridge.json');
+const AGY_CLI_DIR = path.join(os.homedir(), '.gemini', 'antigravity-cli');
+const WORKSPACE_AGENTS_DIR = path.join(__dirname, '..', '.agents');
+
+const HOOKS_JSON_PATHS = [
+  path.join(AGY_CLI_DIR, 'hooks.json'),
+  path.join(AGY_CONFIG_DIR, 'hooks.json'),
+  path.join(WORKSPACE_AGENTS_DIR, 'hooks.json'),
+];
+
+const BRIDGE_FILE_PATHS = [
+  path.join(AGY_CLI_DIR, 'miku-bridge.json'),
+  path.join(AGY_CONFIG_DIR, 'miku-bridge.json'),
+  path.join(__dirname, '.bridge.json'),
+];
+
+const HOOKS_JSON_PATH = HOOKS_JSON_PATHS[0];
+const BRIDGE_FILE_PATH = BRIDGE_FILE_PATHS[0];
 const HOOK_KEY = 'miku-companion';
 
 function getHookScriptPath() {
@@ -17,10 +32,10 @@ function getHookCommand(scriptPath = getHookScriptPath()) {
   return `node "${scriptPath}"`;
 }
 
-function readHooksJson() {
+function readHooksJson(filePath = HOOKS_JSON_PATH) {
   try {
-    if (fs.existsSync(HOOKS_JSON_PATH)) {
-      const parsed = JSON.parse(fs.readFileSync(HOOKS_JSON_PATH, 'utf8'));
+    if (fs.existsSync(filePath)) {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         return parsed;
       }
@@ -33,35 +48,45 @@ function readHooksJson() {
 
 function getHookStatus() {
   const expectedCmd = getHookCommand();
-  const hooks = readHooksJson();
-  const entry = hooks[HOOK_KEY];
-  if (!entry) {
-    return { installed: false, enabled: false, pathMatches: false, hooksPath: HOOKS_JSON_PATH };
-  }
-  const enabled = entry.enabled !== false;
+  let installed = false;
+  let enabled = false;
+  let pathMatches = false;
   let currentCmd = '';
-  try {
-    currentCmd = entry.PreToolUse?.[0]?.hooks?.[0]?.command || '';
-  } catch (_) {
-    currentCmd = '';
+  let activeHooksPath = HOOKS_JSON_PATHS[0];
+
+  for (const hPath of HOOKS_JSON_PATHS) {
+    const hooks = readHooksJson(hPath);
+    const entry = hooks[HOOK_KEY];
+    if (entry) {
+      installed = true;
+      enabled = entry.enabled !== false;
+      activeHooksPath = hPath;
+      try {
+        currentCmd = entry.PreToolUse?.[0]?.hooks?.[0]?.command || '';
+      } catch (_) {
+        currentCmd = '';
+      }
+      pathMatches = currentCmd === expectedCmd;
+      break;
+    }
   }
+
   return {
-    installed: true,
+    installed,
     enabled,
-    pathMatches: currentCmd === expectedCmd,
+    pathMatches,
     currentCmd,
-    hooksPath: HOOKS_JSON_PATH,
+    hooksPath: activeHooksPath,
+    allPaths: HOOKS_JSON_PATHS,
   };
 }
 
 function installHook() {
-  fs.mkdirSync(AGY_CONFIG_DIR, { recursive: true });
-  const hooks = readHooksJson();
-  hooks[HOOK_KEY] = {
+  const hookDef = {
     enabled: true,
     PreToolUse: [
       {
-        matcher: 'run_command',
+        matcher: '*',
         hooks: [
           {
             type: 'command',
@@ -72,25 +97,39 @@ function installHook() {
       },
     ],
   };
-  fs.writeFileSync(HOOKS_JSON_PATH, JSON.stringify(hooks, null, 2) + '\n', 'utf8');
+
+  for (const hPath of HOOKS_JSON_PATHS) {
+    try {
+      fs.mkdirSync(path.dirname(hPath), { recursive: true });
+      const hooks = readHooksJson(hPath);
+      hooks[HOOK_KEY] = hookDef;
+      fs.writeFileSync(hPath, JSON.stringify(hooks, null, 2) + '\n', 'utf8');
+    } catch (_) {
+      // ignore individual directory errors
+    }
+  }
   return getHookStatus();
 }
 
 function uninstallHook() {
-  if (!fs.existsSync(HOOKS_JSON_PATH)) {
-    return getHookStatus();
-  }
-  const hooks = readHooksJson();
-  if (hooks[HOOK_KEY]) {
-    delete hooks[HOOK_KEY];
-    if (Object.keys(hooks).length === 0) {
-      try {
-        fs.unlinkSync(HOOKS_JSON_PATH);
-      } catch (_) {
-        fs.writeFileSync(HOOKS_JSON_PATH, '{}\n', 'utf8');
+  for (const hPath of HOOKS_JSON_PATHS) {
+    try {
+      if (!fs.existsSync(hPath)) continue;
+      const hooks = readHooksJson(hPath);
+      if (hooks[HOOK_KEY]) {
+        delete hooks[HOOK_KEY];
+        if (Object.keys(hooks).length === 0) {
+          try {
+            fs.unlinkSync(hPath);
+          } catch (_) {
+            fs.writeFileSync(hPath, '{}\n', 'utf8');
+          }
+        } else {
+          fs.writeFileSync(hPath, JSON.stringify(hooks, null, 2) + '\n', 'utf8');
+        }
       }
-    } else {
-      fs.writeFileSync(HOOKS_JSON_PATH, JSON.stringify(hooks, null, 2) + '\n', 'utf8');
+    } catch (_) {
+      // ignore
     }
   }
   return getHookStatus();
@@ -215,28 +254,29 @@ class MikuHookBridge {
   }
 
   _writeBridgeFile() {
-    try {
-      fs.mkdirSync(AGY_CONFIG_DIR, { recursive: true });
-      fs.writeFileSync(
-        BRIDGE_FILE_PATH,
-        JSON.stringify({ port: this.port, token: this.token, pid: process.pid }, null, 2),
-        'utf8'
-      );
-    } catch (err) {
-      console.error('[HookBridge] Failed to write bridge file:', err.message);
+    const payload = JSON.stringify({ port: this.port, token: this.token, pid: process.pid }, null, 2);
+    for (const bPath of BRIDGE_FILE_PATHS) {
+      try {
+        fs.mkdirSync(path.dirname(bPath), { recursive: true });
+        fs.writeFileSync(bPath, payload, 'utf8');
+      } catch (err) {
+        console.error(`[HookBridge] Failed to write bridge file ${bPath}:`, err.message);
+      }
     }
   }
 
   _removeBridgeFile() {
-    try {
-      if (fs.existsSync(BRIDGE_FILE_PATH)) {
-        const data = JSON.parse(fs.readFileSync(BRIDGE_FILE_PATH, 'utf8'));
-        if (!data.pid || data.pid === process.pid) {
-          fs.unlinkSync(BRIDGE_FILE_PATH);
+    for (const bPath of BRIDGE_FILE_PATHS) {
+      try {
+        if (fs.existsSync(bPath)) {
+          const data = JSON.parse(fs.readFileSync(bPath, 'utf8'));
+          if (!data.pid || data.pid === process.pid) {
+            fs.unlinkSync(bPath);
+          }
         }
+      } catch (_) {
+        // ignore
       }
-    } catch (_) {
-      // ignore
     }
   }
 }

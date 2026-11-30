@@ -598,6 +598,10 @@ function startAgyWatcher() {
         clearTimeout(speakReturnTimer);
         speakReturnTimer = null;
       }
+      // If live hook bridge is already handling this confirmation, don't overwrite with delayed copy prompt
+      if (activeHookRequestId && item.sourceType === 'pending_command') {
+        return;
+      }
       const { assistantName } = getActiveThemeInfo();
       setMascotState('asking', item.isPermission ? 'Butuh konfirmasi!' : 'Ada pertanyaan!');
       showBubble(
@@ -968,12 +972,37 @@ function setupIPC() {
       return { ok: false, action: 'expired', message: 'Permintaan konfirmasi sudah kedaluwarsa.' };
     }
 
-    if (sourceType === 'tool_ask_question' || sourceType === 'tool_permission') {
+    if (sourceType === 'tool_ask_question' || sourceType === 'tool_permission' || sourceType === 'pending_command') {
+      if (cleanText.startsWith('copy_cmd:')) {
+        const cmd = cleanText.slice('copy_cmd:'.length).trim();
+        clipboard.writeText(cmd);
+        return {
+          ok: true,
+          action: 'copied',
+          message: 'Perintah disalin ke clipboard! Tempel di terminal AGY CLI jika diperlukan.',
+        };
+      }
+      if (cleanText === 'y') {
+        clipboard.writeText('y');
+        return {
+          ok: true,
+          action: 'copied',
+          message: 'Pilihan "y" (Izinkan) disalin ke clipboard — silakan tekan Enter / tempel di terminal AGY CLI.',
+        };
+      }
+      if (cleanText === 'n') {
+        clipboard.writeText('n');
+        return {
+          ok: true,
+          action: 'copied',
+          message: 'Pilihan "n" (Tolak) disalin ke clipboard — silakan tekan Enter / tempel di terminal AGY CLI.',
+        };
+      }
       clipboard.writeText(cleanText);
       return {
         ok: true,
         action: 'copied',
-        message: 'Pilihan disalin ke clipboard — silakan pilih/konfirmasi di terminal AGY CLI.',
+        message: `Pilihan ("${cleanText}") disalin ke clipboard — silakan tempel di terminal AGY CLI.`,
       };
     }
 
@@ -1184,17 +1213,36 @@ function startHookBridge() {
 
       const toolName = payload?.toolCall?.name || 'run_command';
       const args = payload?.toolCall?.args || {};
-      const cmdLine = args.CommandLine || args.command || JSON.stringify(args, null, 2);
       const summary = args.toolSummary ? `**${args.toolSummary}**\n\n` : '';
       const cwdLine = payload?.cwd ? `\nFolder: \`${payload.cwd}\`` : '';
-      const bodyMd = `${summary}AGY CLI ingin menjalankan perintah (\`${toolName}\`):\n\`\`\`powershell\n${cmdLine}\n\`\`\`${cwdLine}`;
 
-      setMascotState('asking', 'Konfirmasi perintah!');
+      let bodyDetail = '';
+      let titleSuffix = 'TOOL';
+      if (toolName === 'run_command' || args.CommandLine) {
+        const cmd = args.CommandLine || args.command || '';
+        titleSuffix = 'RUN COMMAND';
+        bodyDetail = `AGY CLI ingin menjalankan perintah:\n\`\`\`powershell\n${cmd}\n\`\`\``;
+      } else if (toolName === 'write_file' || toolName === 'write_to_file' || args.Path || args.path) {
+        const p = args.Path || args.path || '';
+        titleSuffix = 'TULIS FILE';
+        const preview = typeof args.Content === 'string' ? args.Content.slice(0, 360) : '';
+        bodyDetail = `AGY CLI ingin menulis file: \`${p}\`\n\`\`\`\n${preview}${args.Content && args.Content.length > 360 ? '\n...(truncated)' : ''}\n\`\`\``;
+      } else if (toolName === 'edit_file' || toolName === 'replace_file_content') {
+        const p = args.Path || args.path || '';
+        titleSuffix = 'EDIT FILE';
+        bodyDetail = `AGY CLI ingin mengedit file: \`${p}\``;
+      } else {
+        titleSuffix = toolName.toUpperCase();
+        bodyDetail = `AGY CLI meminta konfirmasi untuk tool (\`${toolName}\`):\n\`\`\`json\n${JSON.stringify(args, null, 2).slice(0, 400)}\n\`\`\``;
+      }
+
+      const bodyMd = `${summary}${bodyDetail}${cwdLine}`;
+      setMascotState('asking', 'Konfirmasi izin!');
       const { assistantName } = getActiveThemeInfo();
       showBubble(
         {
           mode: 'asking',
-          title: `${assistantName} // KONFIRMASI RUN COMMAND`,
+          title: `${assistantName} // KONFIRMASI ${titleSuffix}`,
           conversationId: payload?.conversationId || '',
           requestId,
           prompt: payload?.lastUserInput || '',

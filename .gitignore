@@ -27,3 +27,7 @@ Desktop.ini
 .idea/
 *.swp
 *.swo
+
+# Runtime local bridge
+desktop/.bridge.json
+miku-desktop-config.json

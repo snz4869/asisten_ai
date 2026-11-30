@@ -1,0 +1,17 @@
+{
+  "miku-companion": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"D:\\mini project\\miku\\desktop\\miku-hook.js\"",
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  }
+}

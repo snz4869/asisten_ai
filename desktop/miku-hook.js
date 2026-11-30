@@ -4,7 +4,11 @@ const path = require('path');
 const os = require('os');
 const http = require('http');
 
-const BRIDGE_FILE = path.join(os.homedir(), '.gemini', 'config', 'miku-bridge.json');
+const BRIDGE_LOCATIONS = [
+  path.join(os.homedir(), '.gemini', 'antigravity-cli', 'miku-bridge.json'),
+  path.join(os.homedir(), '.gemini', 'config', 'miku-bridge.json'),
+  path.join(__dirname, '.bridge.json'),
+];
 const TIMEOUT_MS = 115000;
 
 function fallbackAsk() {
@@ -24,24 +28,34 @@ function readStdin() {
   });
 }
 
+function loadBridgeConfig() {
+  for (const loc of BRIDGE_LOCATIONS) {
+    try {
+      if (fs.existsSync(loc)) {
+        const parsed = JSON.parse(fs.readFileSync(loc, 'utf8'));
+        if (parsed && parsed.port && parsed.token) {
+          return parsed;
+        }
+      }
+    } catch (_) {
+      // try next
+    }
+  }
+  return null;
+}
+
 async function main() {
-  let bridge = null;
-  try {
-    if (!fs.existsSync(BRIDGE_FILE)) {
-      return fallbackAsk();
-    }
-    bridge = JSON.parse(fs.readFileSync(BRIDGE_FILE, 'utf8'));
-    if (!bridge || !bridge.port || !bridge.token) {
-      return fallbackAsk();
-    }
-  } catch (_) {
+  const bridge = loadBridgeConfig();
+  if (!bridge) {
     return fallbackAsk();
   }
 
   const rawStdin = await readStdin();
   let payload = {};
   try {
-    payload = rawStdin.trim() ? JSON.parse(rawStdin) : {};
+    // Strip UTF-8 BOM if prepended by PowerShell/cmd pipe
+    const cleanStdin = rawStdin.replace(/^\uFEFF/, '').trim();
+    payload = cleanStdin ? JSON.parse(cleanStdin) : {};
   } catch (_) {
     return fallbackAsk();
   }

@@ -124,6 +124,15 @@ function extractToolChoices(toolCall) {
       // ignore
     }
   }
+
+  if (name === 'ask_permission' || name === 'ask_custom_permission') {
+    return [
+      { label: '✓ Izinkan (Ya)', value: 'y', variant: 'allow' },
+      { label: '✕ Tolak (Tidak)', value: 'n', variant: 'deny' },
+      { label: 'Selalu Izinkan', value: 'always', variant: 'neutral' },
+    ];
+  }
+
   return [];
 }
 
@@ -177,6 +186,7 @@ class AgyTranscriptWatcher {
     this.lastPrompts = new Map();
     this.history = []; // Recent AGY responses { id, prompt, response, timestamp }
     this.timer = null;
+    this.pendingConfirmTimer = null;
     this.initialized = false;
   }
 
@@ -184,6 +194,10 @@ class AgyTranscriptWatcher {
     this.dirs = dirs || [];
     this.fileOffsets.clear();
     this.partialLines.clear();
+    if (this.pendingConfirmTimer) {
+      clearTimeout(this.pendingConfirmTimer);
+      this.pendingConfirmTimer = null;
+    }
     this.initialized = false;
     this._scan(true);
   }
@@ -198,6 +212,10 @@ class AgyTranscriptWatcher {
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
+    }
+    if (this.pendingConfirmTimer) {
+      clearTimeout(this.pendingConfirmTimer);
+      this.pendingConfirmTimer = null;
     }
   }
 
@@ -366,7 +384,20 @@ class AgyTranscriptWatcher {
   _handleEntry(fileInfo, entry) {
     const convId = fileInfo.conversationId;
 
+    if (entry.type === 'GENERIC') {
+      // Tool output received — command execution completed or allowed
+      if (this.pendingConfirmTimer) {
+        clearTimeout(this.pendingConfirmTimer);
+        this.pendingConfirmTimer = null;
+      }
+      return;
+    }
+
     if (entry.type === 'USER_INPUT' && entry.source === 'USER_EXPLICIT') {
+      if (this.pendingConfirmTimer) {
+        clearTimeout(this.pendingConfirmTimer);
+        this.pendingConfirmTimer = null;
+      }
       const prompt = extractUserPrompt(entry.content);
       if (!prompt) return;
       this.lastPrompts.set(convId, prompt);
@@ -379,6 +410,11 @@ class AgyTranscriptWatcher {
     }
 
     if (entry.type === 'PLANNER_RESPONSE') {
+      if (this.pendingConfirmTimer) {
+        clearTimeout(this.pendingConfirmTimer);
+        this.pendingConfirmTimer = null;
+      }
+
       let content = typeof entry.content === 'string' ? entry.content.trim() : '';
       if (content && Array.isArray(entry.truncated_fields) && entry.truncated_fields.includes('content')) {
         const full = readFullStepContent(fileInfo.filePath, entry.step_index);
@@ -444,6 +480,41 @@ class AgyTranscriptWatcher {
           toolName: firstTool,
           label,
         });
+
+        // If the tool is run_command or write/edit tool and AGY might pause on CLI permission prompt,
+        // start a 650ms timer. If no GENERIC line arrives, AGY is paused in CLI waiting for permission.
+        const requiresGate = firstTool === 'run_command' || firstTool === 'write_file' || firstTool === 'edit_file';
+        if (requiresGate) {
+          const args = toolCalls[0].args || {};
+          const cmd = args.CommandLine || args.command || args.Path || '';
+          const summary = args.toolSummary ? `**${args.toolSummary}**\n\n` : '';
+          const prompt = this.lastPrompts.get(convId) || '';
+
+          const item = {
+            id: `${convId}:${entry.step_index}:pending`,
+            conversationId: convId,
+            prompt,
+            response: `${summary}AGY CLI sedang menunggu konfirmasi perintah (\`${firstTool}\`):\n\`\`\`powershell\n${cmd}\n\`\`\`\n*Pilih opsi di bawah untuk menyalin persetujuan ke clipboard, lalu konfirmasi di terminal CLI kamu.*`,
+            isQuestion: true,
+            isPermission: true,
+            sourceType: 'pending_command',
+            choices: [
+              { label: '✓ Izinkan (Salin "y")', value: 'y', variant: 'allow' },
+              { label: '✕ Tolak (Salin "n")', value: 'n', variant: 'deny' },
+              { label: '📋 Salin Perintah', value: `copy_cmd:${cmd}`, variant: 'neutral' },
+            ],
+            timestamp: entry.created_at || new Date().toISOString(),
+          };
+
+          this.pendingConfirmTimer = setTimeout(() => {
+            this.pendingConfirmTimer = null;
+            if (!this.history.length || this.history[0].id !== item.id) {
+              this.history.unshift(item);
+              if (this.history.length > 15) this.history.pop();
+            }
+            this.onQuestionAsked(item);
+          }, 650);
+        }
       }
     }
   }

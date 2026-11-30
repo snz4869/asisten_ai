@@ -711,11 +711,14 @@
       customReplyInput.value = '';
 
       const isHookPermission = sourceType === 'hook_permission';
-      const isTerminalBlockingTool = sourceType === 'tool_ask_question' || sourceType === 'tool_permission';
+      const isTerminalBlockingTool = sourceType === 'tool_ask_question' || sourceType === 'tool_permission' || sourceType === 'pending_command';
       const list = Array.isArray(choices) && choices.length > 0
         ? choices
         : isTerminalBlockingTool
-          ? []
+          ? [
+              { label: '✓ Izinkan (Salin "y")', value: 'y', variant: 'allow' },
+              { label: '✕ Tolak (Salin "n")', value: 'n', variant: 'deny' },
+            ]
           : [
               { label: 'Ya, lanjutkan', value: 'Ya, lanjutkan' },
               { label: 'Tidak / Batal', value: 'Tidak, batalkan' },
@@ -733,12 +736,15 @@
       customReplyForm.style.display = (isTerminalBlockingTool || isHookPermission) ? 'none' : 'flex';
 
       if (isHookPermission) {
-        choiceNote.textContent = 'Klik Izinkan / Tolak langsung di sini, atau klik Pilih di CLI (tutup bubble juga otomatis kembali ke CLI).';
+        choiceNote.textContent = 'Klik Izinkan / Tolak langsung di sini (otomatis dieksekusi tanpa sentuh CLI), atau klik Pilih di CLI.';
+        choiceNote.classList.add('visible');
+      } else if (sourceType === 'pending_command') {
+        choiceNote.textContent = 'Perintah sedang menunggu konfirmasi di terminal CLI kamu ("Run this command?"). Klik opsi di atas untuk salin ke clipboard.';
         choiceNote.classList.add('visible');
       } else if (isTerminalBlockingTool) {
         choiceNote.textContent = sourceType === 'tool_permission'
-          ? 'Konfirmasi izin tool sedang menunggu persetujuan langsung di terminal AGY CLI.'
-          : 'Pertanyaan pilihan interaktif TUI — klik opsi untuk salin, lalu konfirmasi di terminal AGY CLI.';
+          ? 'Konfirmasi izin tool sedang menunggu di terminal AGY CLI. Klik opsi untuk salin persetujuan.'
+          : 'Pertanyaan pilihan interaktif TUI — klik opsi untuk salin, lalu tempel di terminal AGY CLI.';
         choiceNote.classList.add('visible');
       } else {
         choiceNote.textContent = '';
