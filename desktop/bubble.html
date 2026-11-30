@@ -5,14 +5,71 @@
   <title>MIKU Speech Bubble</title>
   <style>
     :root {
-      --cyan: #00E8FF;
-      --pink: #FF4DB8;
+      /* Default: Mao Starry Alchemist Theme (Midnight Indigo + Sunset Gold + Sky Blue + Rose) */
+      --accent: #F4BC66;
+      --accent-2: #57B5F9;
+      --accent-rose: #EA6A8C;
+      --amber: #F8C977;
+      --ask-accent: #F472B6;
+      --bg-card: rgba(23, 25, 56, 0.96);
+      --bg-card-grad-1: rgba(244, 169, 91, 0.13);
+      --bg-card-grad-2: rgba(87, 181, 249, 0.11);
+      --border-main: rgba(244, 188, 102, 0.72);
+      --border-subtle: rgba(244, 188, 102, 0.25);
+      --glow-main: rgba(244, 188, 102, 0.22);
+      --header-bg-1: rgba(244, 169, 91, 0.18);
+      --header-bg-2: rgba(87, 181, 249, 0.12);
+      --prompt-bg: rgba(234, 106, 140, 0.12);
+      --prompt-border: rgba(234, 106, 140, 0.26);
+      --prompt-text: #FFE4EC;
+      --code-bg: rgba(13, 15, 36, 0.94);
+      --code-inline-bg: rgba(87, 181, 249, 0.14);
+      --code-inline-border: rgba(87, 181, 249, 0.28);
+      --code-inline-text: #93DDFF;
+      --choices-bg: rgba(31, 23, 56, 0.97);
+      --choices-border: rgba(244, 188, 102, 0.34);
+      --choice-btn-bg: rgba(244, 188, 102, 0.13);
+      --choice-btn-border: rgba(244, 188, 102, 0.55);
+      --choice-btn-text: #FFF3DC;
+      --choice-btn-hover-1: rgba(244, 169, 91, 0.48);
+      --choice-btn-hover-2: rgba(234, 106, 140, 0.45);
+      --text-main: #FAF6F0;
+      --text-dim: #B5B9DA;
+    }
+
+    /* Miku Cyberpunk Neon Theme (auto-activated when Anime Miku 2D or Miku Live2D model is active) */
+    body[data-theme="miku"] {
+      --accent: #00E8FF;
+      --accent-2: #FF4DB8;
+      --accent-rose: #FF4DB8;
       --amber: #FFC94D;
+      --ask-accent: #E879F9;
       --bg-card: rgba(11, 17, 34, 0.95);
-      --bg-soft: rgba(19, 29, 54, 0.9);
+      --bg-card-grad-1: rgba(0, 232, 255, 0.1);
+      --bg-card-grad-2: rgba(255, 77, 184, 0.08);
+      --border-main: rgba(0, 232, 255, 0.62);
+      --border-subtle: rgba(0, 232, 255, 0.24);
+      --glow-main: rgba(0, 232, 255, 0.18);
+      --header-bg-1: rgba(0, 232, 255, 0.14);
+      --header-bg-2: rgba(255, 77, 184, 0.1);
+      --prompt-bg: rgba(255, 77, 184, 0.08);
+      --prompt-border: rgba(255, 77, 184, 0.2);
+      --prompt-text: #FFD1EC;
+      --code-bg: rgba(4, 8, 18, 0.94);
+      --code-inline-bg: rgba(0, 232, 255, 0.12);
+      --code-inline-border: rgba(0, 232, 255, 0.22);
+      --code-inline-text: #93FAFF;
+      --choices-bg: rgba(18, 13, 36, 0.96);
+      --choices-border: rgba(217, 70, 239, 0.34);
+      --choice-btn-bg: rgba(168, 85, 247, 0.16);
+      --choice-btn-border: rgba(217, 70, 239, 0.52);
+      --choice-btn-text: #FCE7FF;
+      --choice-btn-hover-1: rgba(168, 85, 247, 0.48);
+      --choice-btn-hover-2: rgba(255, 77, 184, 0.42);
       --text-main: #EDF6FF;
       --text-dim: #9AB2D0;
     }
+
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       width: 100%;
@@ -35,37 +92,46 @@
       padding: 8px 8px 10px 14px;
     }
 
-    /* Anime speech bubble container */
+    /* Assistant-matched anime speech bubble container */
     .bubble-card {
       width: 100%;
       max-height: 100%;
       display: flex;
       flex-direction: column;
-      background: var(--bg-card);
-      border: 1.5px solid rgba(0, 232, 255, 0.6);
+      background:
+        radial-gradient(circle at 12% 0%, var(--bg-card-grad-1), transparent 48%),
+        radial-gradient(circle at 92% 100%, var(--bg-card-grad-2), transparent 52%),
+        var(--bg-card);
+      border: 1.5px solid var(--border-main);
       border-radius: 18px;
       box-shadow:
         0 10px 28px rgba(0, 0, 0, 0.55),
-        0 0 18px rgba(0, 232, 255, 0.18),
-        inset 0 1px 0 rgba(255, 255, 255, 0.1);
+        0 0 18px var(--glow-main),
+        inset 0 1px 0 rgba(255, 255, 255, 0.12);
       position: relative;
       overflow: hidden;
       animation: popIn 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.1);
     }
     .bubble-card.thinking {
-      border-color: rgba(255, 201, 77, 0.72);
+      border-color: rgba(248, 201, 119, 0.82);
       box-shadow:
         0 10px 28px rgba(0, 0, 0, 0.55),
-        0 0 18px rgba(255, 201, 77, 0.2);
+        0 0 18px rgba(248, 201, 119, 0.24);
     }
     .bubble-card.asking {
+      border-color: rgba(234, 106, 140, 0.85);
+      box-shadow:
+        0 10px 28px rgba(0, 0, 0, 0.55),
+        0 0 20px rgba(234, 106, 140, 0.28);
+    }
+    body[data-theme="miku"] .bubble-card.asking {
       border-color: rgba(217, 70, 239, 0.8);
       box-shadow:
         0 10px 28px rgba(0, 0, 0, 0.55),
         0 0 20px rgba(217, 70, 239, 0.26);
     }
 
-    /* Speech bubble pointer tail toward Miku */
+    /* Speech bubble pointer tail */
     .tail {
       position: absolute;
       bottom: 28px;
@@ -73,8 +139,8 @@
       width: 14px;
       height: 14px;
       background: var(--bg-card);
-      border-right: 1.5px solid rgba(0, 232, 255, 0.6);
-      border-bottom: 1.5px solid rgba(0, 232, 255, 0.6);
+      border-right: 1.5px solid var(--border-main);
+      border-bottom: 1.5px solid var(--border-main);
       transform: rotate(-45deg);
       z-index: 2;
     }
@@ -83,13 +149,16 @@
       left: 4px;
       border-right: none;
       border-bottom: none;
-      border-left: 1.5px solid rgba(0, 232, 255, 0.6);
-      border-top: 1.5px solid rgba(0, 232, 255, 0.6);
+      border-left: 1.5px solid var(--border-main);
+      border-top: 1.5px solid var(--border-main);
     }
     .wrapper.thinking .tail {
-      border-color: rgba(255, 201, 77, 0.72);
+      border-color: rgba(248, 201, 119, 0.82);
     }
     .wrapper.asking .tail {
+      border-color: rgba(234, 106, 140, 0.85);
+    }
+    body[data-theme="miku"] .wrapper.asking .tail {
       border-color: rgba(217, 70, 239, 0.8);
     }
 
@@ -100,15 +169,19 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      background: linear-gradient(90deg, rgba(0, 232, 255, 0.14), rgba(255, 77, 184, 0.1));
-      border-bottom: 1px solid rgba(0, 232, 255, 0.22);
+      background: linear-gradient(90deg, var(--header-bg-1), var(--header-bg-2));
+      border-bottom: 1px solid var(--border-subtle);
       flex-shrink: 0;
     }
     .bubble-card.thinking .bubble-header {
-      background: linear-gradient(90deg, rgba(255, 201, 77, 0.16), rgba(255, 77, 184, 0.08));
-      border-bottom-color: rgba(255, 201, 77, 0.24);
+      background: linear-gradient(90deg, rgba(248, 201, 119, 0.2), rgba(87, 181, 249, 0.1));
+      border-bottom-color: rgba(248, 201, 119, 0.28);
     }
     .bubble-card.asking .bubble-header {
+      background: linear-gradient(90deg, rgba(234, 106, 140, 0.24), rgba(244, 188, 102, 0.16));
+      border-bottom-color: rgba(234, 106, 140, 0.34);
+    }
+    body[data-theme="miku"] .bubble-card.asking .bubble-header {
       background: linear-gradient(90deg, rgba(168, 85, 247, 0.24), rgba(255, 77, 184, 0.18));
       border-bottom-color: rgba(217, 70, 239, 0.34);
     }
@@ -123,25 +196,43 @@
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background: var(--cyan);
-      box-shadow: 0 0 8px var(--cyan);
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
       flex-shrink: 0;
     }
+    .theme-star {
+      font-size: 12px;
+      color: var(--accent);
+      text-shadow: 0 0 8px var(--accent);
+      line-height: 1;
+      flex-shrink: 0;
+    }
+    body[data-theme="miku"] .theme-star { display: none; }
+    body[data-theme="mao"] .pill-dot { display: none; }
+
     .bubble-card.thinking .pill-dot {
       background: var(--amber);
       box-shadow: 0 0 8px var(--amber);
       animation: pulse 1s infinite;
     }
+    .bubble-card.thinking .theme-star {
+      color: var(--amber);
+      animation: pulse 1s infinite;
+    }
     .bubble-card.asking .pill-dot {
-      background: #E879F9;
-      box-shadow: 0 0 9px #E879F9;
+      background: var(--ask-accent);
+      box-shadow: 0 0 9px var(--ask-accent);
+      animation: pulse 1.1s infinite;
+    }
+    .bubble-card.asking .theme-star {
+      color: var(--ask-accent);
       animation: pulse 1.1s infinite;
     }
     .header-title {
       font-size: 11.5px;
       font-weight: 700;
       letter-spacing: 0.5px;
-      color: var(--cyan);
+      color: var(--accent);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -150,7 +241,7 @@
       color: var(--amber);
     }
     .bubble-card.asking .header-title {
-      color: #F5A3FF;
+      color: #FFD1E3;
     }
 
     .header-actions {
@@ -170,8 +261,8 @@
       min-width: 24px;
       padding: 0 6px;
       border-radius: 6px;
-      border: 1px solid rgba(0, 232, 255, 0.25);
-      background: rgba(10, 17, 34, 0.7);
+      border: 1px solid var(--border-subtle);
+      background: rgba(14, 17, 40, 0.72);
       color: var(--text-dim);
       font-size: 11px;
       font-weight: 600;
@@ -182,8 +273,11 @@
       transition: all 0.15s;
     }
     .mini-btn:hover:not(:disabled) {
-      border-color: var(--cyan);
-      color: var(--cyan);
+      border-color: var(--accent);
+      color: var(--accent);
+      background: rgba(244, 188, 102, 0.14);
+    }
+    body[data-theme="miku"] .mini-btn:hover:not(:disabled) {
       background: rgba(0, 232, 255, 0.14);
     }
     .mini-btn:disabled {
@@ -191,18 +285,18 @@
       cursor: default;
     }
     .mini-btn.close:hover {
-      border-color: #FF4D7D;
-      color: #FF8AA8;
-      background: rgba(255, 45, 100, 0.2);
+      border-color: #FF6B8E;
+      color: #FFB3C6;
+      background: rgba(255, 65, 110, 0.22);
     }
 
     /* Prompt quote strip */
     .prompt-strip {
       padding: 7px 13px;
-      background: rgba(255, 77, 184, 0.08);
-      border-bottom: 1px solid rgba(255, 77, 184, 0.18);
+      background: var(--prompt-bg);
+      border-bottom: 1px solid var(--prompt-border);
       font-size: 11.5px;
-      color: #FFD1EC;
+      color: var(--prompt-text);
       display: none;
       flex-shrink: 0;
     }
@@ -210,7 +304,7 @@
     .prompt-strip .lbl {
       font-size: 10px;
       font-weight: 700;
-      color: var(--pink);
+      color: var(--accent-rose);
       text-transform: uppercase;
       letter-spacing: 0.5px;
       margin-right: 5px;
@@ -234,28 +328,28 @@
     }
     .bubble-body::-webkit-scrollbar { width: 5px; }
     .bubble-body::-webkit-scrollbar-thumb {
-      background: rgba(0, 232, 255, 0.32);
+      background: var(--border-subtle);
       border-radius: 3px;
     }
 
     .bubble-body h3, .bubble-body h4 {
-      color: var(--cyan);
+      color: var(--accent);
       font-size: 13.5px;
       margin: 8px 0 4px;
     }
     .bubble-body h3:first-child, .bubble-body h4:first-child { margin-top: 0; }
     .bubble-body code {
-      background: rgba(0, 232, 255, 0.12);
-      border: 1px solid rgba(0, 232, 255, 0.22);
+      background: var(--code-inline-bg);
+      border: 1px solid var(--code-inline-border);
       padding: 1px 5px;
       border-radius: 4px;
       font-family: 'Cascadia Code', Consolas, monospace;
       font-size: 11.8px;
-      color: #93FAFF;
+      color: var(--code-inline-text);
     }
     .bubble-body pre {
-      background: rgba(4, 8, 18, 0.94);
-      border: 1px solid rgba(0, 232, 255, 0.25);
+      background: var(--code-bg);
+      border: 1px solid var(--border-subtle);
       border-radius: 9px;
       padding: 9px 10px;
       margin: 7px 0;
@@ -266,7 +360,7 @@
       background: transparent;
       border: none;
       padding: 0;
-      color: #DDF0FF;
+      color: #EAEFFF;
       display: block;
       white-space: pre;
     }
@@ -274,29 +368,29 @@
       position: absolute;
       top: 5px;
       right: 5px;
-      background: rgba(14, 24, 46, 0.92);
-      color: var(--cyan);
-      border: 1px solid rgba(0, 232, 255, 0.35);
+      background: rgba(20, 24, 52, 0.92);
+      color: var(--accent);
+      border: 1px solid var(--border-subtle);
       border-radius: 5px;
       font-size: 10px;
       padding: 2px 6px;
       cursor: pointer;
     }
-    .copy-code-btn:hover { background: var(--cyan); color: #050914; }
-    .bubble-body a { color: var(--cyan); text-decoration: underline; cursor: pointer; }
+    .copy-code-btn:hover { background: var(--accent); color: #141530; }
+    .bubble-body a { color: var(--accent-2); text-decoration: underline; cursor: pointer; }
 
     .thinking-line {
       display: flex;
       align-items: center;
       gap: 8px;
-      color: #FFE49E;
+      color: #FFE7B3;
       font-size: 12.5px;
     }
     .spinner {
       width: 14px;
       height: 14px;
       border-radius: 50%;
-      border: 2px solid rgba(255, 201, 77, 0.25);
+      border: 2px solid rgba(248, 201, 119, 0.25);
       border-top-color: var(--amber);
       animation: spin 0.8s linear infinite;
       flex-shrink: 0;
@@ -308,8 +402,8 @@
       flex-direction: column;
       gap: 7px;
       padding: 10px 12px 11px;
-      background: rgba(18, 13, 36, 0.96);
-      border-top: 1px solid rgba(217, 70, 239, 0.32);
+      background: var(--choices-bg);
+      border-top: 1px solid var(--choices-border);
       flex-shrink: 0;
     }
     .choices-panel.visible {
@@ -323,9 +417,9 @@
     .choice-btn {
       flex: 1 1 auto;
       min-width: 105px;
-      background: rgba(168, 85, 247, 0.16);
-      border: 1px solid rgba(217, 70, 239, 0.52);
-      color: #FCE7FF;
+      background: var(--choice-btn-bg);
+      border: 1px solid var(--choice-btn-border);
+      color: var(--choice-btn-text);
       border-radius: 9px;
       padding: 7px 11px;
       font-size: 12px;
@@ -335,10 +429,10 @@
       transition: all 0.15s ease;
     }
     .choice-btn:hover:not(:disabled) {
-      background: linear-gradient(135deg, rgba(168, 85, 247, 0.48), rgba(255, 77, 184, 0.42));
-      border-color: #F5A3FF;
+      background: linear-gradient(135deg, var(--choice-btn-hover-1), var(--choice-btn-hover-2));
+      border-color: var(--accent);
       color: #FFF;
-      box-shadow: 0 0 12px rgba(217, 70, 239, 0.35);
+      box-shadow: 0 0 12px var(--glow-main);
       transform: translateY(-1px);
     }
     .choice-btn:disabled {
@@ -346,25 +440,25 @@
       cursor: wait;
     }
     .choice-btn.variant-allow {
-      background: rgba(16, 185, 129, 0.2);
-      border-color: rgba(52, 211, 153, 0.72);
-      color: #D1FAE5;
+      background: rgba(87, 181, 249, 0.18);
+      border-color: rgba(110, 212, 255, 0.72);
+      color: #E0F5FF;
       text-align: center;
     }
     .choice-btn.variant-allow:hover:not(:disabled) {
-      background: linear-gradient(135deg, #10B981, #06B6D4);
-      border-color: #6EE7B7;
-      color: #031510;
-      box-shadow: 0 0 14px rgba(16, 185, 129, 0.45);
+      background: linear-gradient(135deg, #38BDF8, #34D399);
+      border-color: #BAE6FD;
+      color: #081826;
+      box-shadow: 0 0 14px rgba(87, 181, 249, 0.45);
     }
     .choice-btn.variant-deny {
-      background: rgba(244, 63, 94, 0.18);
-      border-color: rgba(251, 113, 133, 0.72);
-      color: #FFE4E6;
+      background: rgba(234, 106, 140, 0.18);
+      border-color: rgba(244, 114, 152, 0.72);
+      color: #FFE4EC;
       text-align: center;
     }
     .choice-btn.variant-deny:hover:not(:disabled) {
-      background: linear-gradient(135deg, #F43F5E, #E11D48);
+      background: linear-gradient(135deg, #F43F5E, #EA6A8C);
       border-color: #FDA4AF;
       color: #FFF;
       box-shadow: 0 0 14px rgba(244, 63, 94, 0.45);
@@ -380,8 +474,8 @@
     }
     .custom-reply-input {
       flex: 1;
-      background: rgba(8, 12, 26, 0.92);
-      border: 1px solid rgba(217, 70, 239, 0.35);
+      background: rgba(13, 15, 36, 0.92);
+      border: 1px solid var(--choices-border);
       border-radius: 8px;
       padding: 6px 9px;
       color: #FFF;
@@ -390,26 +484,30 @@
       outline: none;
     }
     .custom-reply-input:focus {
-      border-color: #E879F9;
-      box-shadow: 0 0 10px rgba(217, 70, 239, 0.25);
+      border-color: var(--accent);
+      box-shadow: 0 0 10px var(--glow-main);
     }
     .custom-reply-send {
       border: none;
       border-radius: 8px;
-      background: linear-gradient(135deg, #A855F7, #FF3DAA);
-      color: #FFF;
+      background: linear-gradient(135deg, var(--accent), var(--accent-rose));
+      color: #19152E;
       font-size: 11.5px;
-      font-weight: 700;
+      font-weight: 800;
       padding: 7px 12px;
       cursor: pointer;
       white-space: nowrap;
     }
-    .custom-reply-send:hover:not(:disabled) { filter: brightness(1.1); }
+    body[data-theme="miku"] .custom-reply-send {
+      background: linear-gradient(135deg, #A855F7, #FF3DAA);
+      color: #FFF;
+    }
+    .custom-reply-send:hover:not(:disabled) { filter: brightness(1.08); }
     .custom-reply-send:disabled { opacity: 0.5; cursor: wait; }
 
     .choice-note {
       font-size: 10.8px;
-      color: #D8B4FE;
+      color: var(--text-dim);
       line-height: 1.35;
       display: none;
     }
@@ -423,13 +521,14 @@
     }
   </style>
 </head>
-<body>
+<body data-theme="mao">
   <div id="wrapper" class="wrapper">
     <div id="bubble-card" class="bubble-card">
       <div class="bubble-header">
         <div class="header-left">
+          <span class="theme-star">✦</span>
           <span class="pill-dot"></span>
-          <span id="header-title" class="header-title">MIKU // AGY RESPONSE</span>
+          <span id="header-title" class="header-title">MAO // AGY RESPONSE</span>
         </div>
         <div class="header-actions">
           <button id="btn-prev" class="mini-btn" title="Response sebelumnya" style="display:none;">‹</button>
@@ -481,6 +580,7 @@
     let currentCopyText = '';
     let activeAskContext = null;
     let replyBusy = false;
+    let currentAssistantName = 'MAO';
 
     function escapeHtml(str) {
       return str
@@ -653,7 +753,7 @@
       wrapper.classList.remove('thinking');
       card.classList.toggle('asking', isAsking);
       wrapper.classList.toggle('asking', isAsking);
-      headerTitle.textContent = title || (isAsking ? 'MIKU // PERTANYAAN & KONFIRMASI' : 'MIKU // AGY RESPONSE');
+      headerTitle.textContent = title || (isAsking ? `${currentAssistantName} // PERTANYAAN & KONFIRMASI` : `${currentAssistantName} // AGY RESPONSE`);
       currentCopyText = response || '';
       btnCopy.style.display = currentCopyText ? 'flex' : 'none';
 
@@ -679,6 +779,12 @@
 
     function renderPayload(data) {
       if (!data) return;
+      if (data.theme) {
+        document.body.setAttribute('data-theme', data.theme);
+      }
+      if (data.assistantName) {
+        currentAssistantName = data.assistantName;
+      }
       wrapper.classList.toggle('side-right', data.side === 'right');
 
       if (Array.isArray(data.history)) {

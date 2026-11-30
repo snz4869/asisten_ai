@@ -191,21 +191,48 @@ function resolveLive2dModel() {
   };
 }
 
+function getActiveThemeInfo() {
+  if (!config || config.avatarMode === 'anime2d') {
+    return { theme: 'miku', assistantName: 'MIKU' };
+  }
+  const model = resolveLive2dModel();
+  const baseName = path.basename(model.path || '', '.model3.json').replace(/\.json$/i, '').trim();
+  if (/miku/i.test(baseName)) {
+    return { theme: 'miku', assistantName: 'MIKU' };
+  }
+  const displayName = baseName ? baseName.toUpperCase() : 'MAO';
+  return { theme: 'mao', assistantName: displayName };
+}
+
 function getAvatarConfigPayload() {
   const model = resolveLive2dModel();
+  const { theme, assistantName } = getActiveThemeInfo();
   return {
     avatarMode: config.avatarMode === 'anime2d' ? 'anime2d' : 'live2d',
     live2dModelUrl: model.url,
     live2dModelPath: model.path,
     live2dModelExists: model.exists,
     eyeTracking: config.eyeTracking !== false,
+    theme,
+    assistantName,
     sprites: getSpriteUrls(),
   };
 }
 
 function broadcastAvatarConfig() {
+  const payload = getAvatarConfigPayload();
   if (mascotWin && !mascotWin.isDestroyed()) {
-    mascotWin.webContents.send('miku:avatar-config', getAvatarConfigPayload());
+    mascotWin.webContents.send('miku:avatar-config', payload);
+  }
+  if (bubbleWin && !bubbleWin.isDestroyed()) {
+    if (latestBubblePayload) {
+      latestBubblePayload = {
+        ...latestBubblePayload,
+        theme: payload.theme,
+        assistantName: payload.assistantName,
+      };
+      bubbleWin.webContents.send('bubble:update', latestBubblePayload);
+    }
   }
 }
 
@@ -368,8 +395,11 @@ function showBubble(payload, { compact = false, sizeMode = null, autoHideMs = nu
   if (!bubbleWin || bubbleWin.isDestroyed()) return;
   const resolvedSize = sizeMode || (compact ? 'compact' : payload.mode === 'asking' ? 'asking' : 'normal');
   const side = positionBubbleNearMascot(resolvedSize);
+  const { theme, assistantName } = getActiveThemeInfo();
   const fullPayload = {
     ...payload,
+    theme,
+    assistantName,
     side,
     history: watcher ? watcher.getHistory() : [],
   };
@@ -397,12 +427,13 @@ function showBubbleWithLatest() {
   }
 
   const latest = watcher ? watcher.getLatestResponse() : null;
+  const { assistantName } = getActiveThemeInfo();
   if (latest) {
     const isAsk = Boolean(latest.isQuestion);
     showBubble(
       {
         mode: isAsk ? 'asking' : 'response',
-        title: isAsk ? 'MIKU // PERTANYAAN & KONFIRMASI' : 'MIKU // AGY RESPONSE',
+        title: isAsk ? `${assistantName} // PERTANYAAN & KONFIRMASI` : `${assistantName} // AGY RESPONSE`,
         conversationId: latest.conversationId,
         prompt: latest.prompt,
         response: latest.response,
@@ -416,7 +447,7 @@ function showBubbleWithLatest() {
     showBubble(
       {
         mode: 'info',
-        title: 'MIKU Companion Siap!',
+        title: `${assistantName} Companion Siap!`,
         text: 'Kirim prompt di AGY CLI kamu — jawaban AGY akan otomatis muncul di bubble chat ini.',
       },
       { compact: true, autoHideMs: 6000 }
@@ -567,11 +598,12 @@ function startAgyWatcher() {
         clearTimeout(speakReturnTimer);
         speakReturnTimer = null;
       }
+      const { assistantName } = getActiveThemeInfo();
       setMascotState('asking', item.isPermission ? 'Butuh konfirmasi!' : 'Ada pertanyaan!');
       showBubble(
         {
           mode: 'asking',
-          title: item.isPermission ? 'MIKU // BUTUH KONFIRMASI' : 'MIKU // PERTANYAAN AGY',
+          title: item.isPermission ? `${assistantName} // BUTUH KONFIRMASI` : `${assistantName} // PERTANYAAN AGY`,
           conversationId: item.conversationId,
           prompt: item.prompt,
           response: item.response,
@@ -860,26 +892,33 @@ function setupIPC() {
   });
 
   ipcMain.handle('bubble:get-data', () => {
-    if (latestBubblePayload) return latestBubblePayload;
+    const { theme, assistantName } = getActiveThemeInfo();
+    if (latestBubblePayload) {
+      return { ...latestBubblePayload, theme, assistantName };
+    }
     const latest = watcher ? watcher.getLatestResponse() : null;
     if (latest) {
       const isAsk = Boolean(latest.isQuestion);
       return {
         mode: isAsk ? 'asking' : 'response',
-        title: isAsk ? 'MIKU // PERTANYAAN & KONFIRMASI' : 'MIKU // AGY RESPONSE',
+        title: isAsk ? `${assistantName} // PERTANYAAN & KONFIRMASI` : `${assistantName} // AGY RESPONSE`,
         conversationId: latest.conversationId,
         prompt: latest.prompt,
         response: latest.response,
         sourceType: latest.sourceType || (isAsk ? 'text_question' : 'response'),
         choices: latest.choices || [],
         timestamp: latest.timestamp,
+        theme,
+        assistantName,
         history: watcher.getHistory(),
       };
     }
     return {
       mode: 'info',
-      title: 'MIKU Companion Siap!',
+      title: `${assistantName} Companion Siap!`,
       text: 'Kirim prompt di AGY CLI kamu — jawaban AGY akan otomatis muncul di bubble chat ini.',
+      theme,
+      assistantName,
       history: [],
     };
   });
@@ -1102,11 +1141,12 @@ function setupIPC() {
       { compact: true, autoHideMs: 0 }
     );
     setTimeout(() => {
+      const { assistantName } = getActiveThemeInfo();
       setMascotState('asking', 'Ada pertanyaan!');
       showBubble(
         {
           mode: 'asking',
-          title: 'MIKU // PERTANYAAN & KONFIRMASI',
+          title: `${assistantName} // PERTANYAAN & KONFIRMASI`,
           conversationId: '__demo__',
           prompt: 'Halo Miku, tes pilih konfirmasi langsung di bubble!',
           response: 'Sekarang kamu bisa **langsung klik pilihan jawaban** di bawah ini tanpa harus pindah ke terminal!\n\nApakah gaya mode konfirmasi interaktif ini sudah cocok menurut kamu?',
@@ -1150,10 +1190,11 @@ function startHookBridge() {
       const bodyMd = `${summary}AGY CLI ingin menjalankan perintah (\`${toolName}\`):\n\`\`\`powershell\n${cmdLine}\n\`\`\`${cwdLine}`;
 
       setMascotState('asking', 'Konfirmasi perintah!');
+      const { assistantName } = getActiveThemeInfo();
       showBubble(
         {
           mode: 'asking',
-          title: 'MIKU // KONFIRMASI RUN COMMAND',
+          title: `${assistantName} // KONFIRMASI RUN COMMAND`,
           conversationId: payload?.conversationId || '',
           requestId,
           prompt: payload?.lastUserInput || '',
@@ -1199,10 +1240,11 @@ app.whenReady().then(() => {
 
   // Friendly startup greeting bubble
   setTimeout(() => {
+    const { assistantName } = getActiveThemeInfo();
     showBubble(
       {
         mode: 'info',
-        title: 'MIKU Companion Aktif!',
+        title: `${assistantName} Companion Aktif!`,
         text: 'Aku siap menemani AGY CLI kamu~ Submit prompt di AGY CLI dan jawabannya bakal muncul di sini.',
       },
       { compact: true, autoHideMs: 5500 }

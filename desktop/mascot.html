@@ -40,7 +40,7 @@
       filter: drop-shadow(0 8px 20px rgba(255, 65, 175, 0.5)) !important;
     }
 
-    /* Live2D Canvas Mode */
+    /* Live2D Canvas Mode — Starry Alchemist Aura (Mao) or Cyber Neon (Miku) */
     #live2d-canvas {
       position: absolute;
       inset: 0;
@@ -50,16 +50,22 @@
       pointer-events: none;
     }
     .char-wrap.mode-live2d {
-      filter: drop-shadow(0 6px 14px rgba(0, 215, 255, 0.16));
+      filter: drop-shadow(0 6px 14px rgba(244, 188, 102, 0.2));
     }
     .char-wrap.mode-live2d[data-state="thinking"] {
-      filter: drop-shadow(0 6px 16px rgba(255, 184, 0, 0.3));
+      filter: drop-shadow(0 6px 16px rgba(248, 201, 119, 0.36));
     }
     .char-wrap.mode-live2d[data-state="asking"] {
-      filter: drop-shadow(0 6px 18px rgba(217, 70, 239, 0.38));
+      filter: drop-shadow(0 6px 18px rgba(234, 106, 140, 0.42));
     }
     .char-wrap.mode-live2d[data-state="speaking"] {
-      filter: drop-shadow(0 6px 18px rgba(0, 232, 255, 0.34));
+      filter: drop-shadow(0 6px 18px rgba(87, 181, 249, 0.38));
+    }
+    body[data-theme="miku"] .char-wrap.mode-live2d {
+      filter: drop-shadow(0 6px 14px rgba(0, 215, 255, 0.16));
+    }
+    body[data-theme="miku"] .char-wrap.mode-live2d[data-state="asking"] {
+      filter: drop-shadow(0 6px 18px rgba(217, 70, 239, 0.38));
     }
     .char-wrap.mode-live2d .anime-layer {
       display: none;
@@ -142,19 +148,24 @@
       position: absolute;
       top: 10px;
       right: 12px;
-      background: linear-gradient(135deg, #00E5FF, #FF3DAA);
-      color: #FFF;
+      background: linear-gradient(135deg, #F4BC66, #57B5F9);
+      color: #161838;
       font-size: 10px;
       font-weight: 800;
       letter-spacing: 0.5px;
       padding: 3px 9px;
       border-radius: 999px;
-      box-shadow: 0 4px 12px rgba(255, 61, 170, 0.45);
+      box-shadow: 0 4px 12px rgba(244, 188, 102, 0.45);
       opacity: 0;
       transform: translateY(4px) scale(0.85);
       transition: opacity 0.2s ease, transform 0.2s ease;
       pointer-events: none;
       z-index: 10;
+    }
+    body[data-theme="miku"] .speak-badge {
+      background: linear-gradient(135deg, #00E5FF, #FF3DAA);
+      color: #FFF;
+      box-shadow: 0 4px 12px rgba(255, 61, 170, 0.45);
     }
     .char-wrap[data-state="speaking"] .speak-badge {
       opacity: 1;
@@ -168,19 +179,24 @@
       display: flex;
       align-items: center;
       gap: 4px;
-      background: linear-gradient(135deg, #A855F7, #FF3DAA);
-      color: #FFF;
+      background: linear-gradient(135deg, #EA6A8C, #F4BC66);
+      color: #1A1432;
       font-size: 11px;
       font-weight: 800;
       letter-spacing: 0.4px;
       padding: 3px 10px;
       border-radius: 999px;
-      box-shadow: 0 4px 14px rgba(168, 85, 247, 0.52);
+      box-shadow: 0 4px 14px rgba(234, 106, 140, 0.5);
       opacity: 0;
       transform: translateY(4px) scale(0.85);
       transition: opacity 0.2s ease, transform 0.2s ease;
       pointer-events: none;
       z-index: 10;
+    }
+    body[data-theme="miku"] .ask-badge {
+      background: linear-gradient(135deg, #A855F7, #FF3DAA);
+      color: #FFF;
+      box-shadow: 0 4px 14px rgba(168, 85, 247, 0.52);
     }
     .char-wrap[data-state="asking"] .ask-badge {
       opacity: 1;
@@ -422,6 +438,7 @@
 
     function applyAvatarConfig(cfg) {
       if (!cfg) return;
+      document.body.setAttribute('data-theme', cfg.theme || 'mao');
       eyeTrackingEnabled = cfg.eyeTracking !== false;
 
       if (cfg.sprites) {
