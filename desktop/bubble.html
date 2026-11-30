@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>MIKU Speech Bubble</title>
+  <style>
+    :root {
+      --cyan: #00E8FF;
+      --pink: #FF4DB8;
+      --amber: #FFC94D;
+      --bg-card: rgba(11, 17, 34, 0.95);
+      --bg-soft: rgba(19, 29, 54, 0.9);
+      --text-main: #EDF6FF;
+      --text-dim: #9AB2D0;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      color: var(--text-main);
+    }
+
+    .wrapper {
+      width: 100%;
+      height: 100%;
+      padding: 8px 14px 10px 8px;
+      display: flex;
+      align-items: flex-end;
+      position: relative;
+    }
+    .wrapper.side-right {
+      padding: 8px 8px 10px 14px;
+    }
+
+    /* Anime speech bubble container */
+    .bubble-card {
+      width: 100%;
+      max-height: 100%;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-card);
+      border: 1.5px solid rgba(0, 232, 255, 0.6);
+      border-radius: 18px;
+      box-shadow:
+        0 10px 28px rgba(0, 0, 0, 0.55),
+        0 0 18px rgba(0, 232, 255, 0.18),
+        inset 0 1px 0 rgba(255, 255, 255, 0.1);
+      position: relative;
+      overflow: hidden;
+      animation: popIn 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.1);
+    }
+    .bubble-card.thinking {
+      border-color: rgba(255, 201, 77, 0.72);
+      box-shadow:
+        0 10px 28px rgba(0, 0, 0, 0.55),
+        0 0 18px rgba(255, 201, 77, 0.2);
+    }
+
+    /* Speech bubble pointer tail toward Miku */
+    .tail {
+      position: absolute;
+      bottom: 28px;
+      right: 4px;
+      width: 14px;
+      height: 14px;
+      background: var(--bg-card);
+      border-right: 1.5px solid rgba(0, 232, 255, 0.6);
+      border-bottom: 1.5px solid rgba(0, 232, 255, 0.6);
+      transform: rotate(-45deg);
+      z-index: 2;
+    }
+    .wrapper.side-right .tail {
+      right: auto;
+      left: 4px;
+      border-right: none;
+      border-bottom: none;
+      border-left: 1.5px solid rgba(0, 232, 255, 0.6);
+      border-top: 1.5px solid rgba(0, 232, 255, 0.6);
+    }
+    .wrapper.thinking .tail {
+      border-color: rgba(255, 201, 77, 0.72);
+    }
+
+    /* Header */
+    .bubble-header {
+      padding: 9px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: linear-gradient(90deg, rgba(0, 232, 255, 0.14), rgba(255, 77, 184, 0.1));
+      border-bottom: 1px solid rgba(0, 232, 255, 0.22);
+      flex-shrink: 0;
+    }
+    .bubble-card.thinking .bubble-header {
+      background: linear-gradient(90deg, rgba(255, 201, 77, 0.16), rgba(255, 77, 184, 0.08));
+      border-bottom-color: rgba(255, 201, 77, 0.24);
+    }
+
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .pill-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--cyan);
+      box-shadow: 0 0 8px var(--cyan);
+      flex-shrink: 0;
+    }
+    .bubble-card.thinking .pill-dot {
+      background: var(--amber);
+      box-shadow: 0 0 8px var(--amber);
+      animation: pulse 1s infinite;
+    }
+    .header-title {
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      color: var(--cyan);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .bubble-card.thinking .header-title {
+      color: var(--amber);
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .nav-label {
+      font-size: 10.5px;
+      color: var(--text-dim);
+      padding: 0 3px;
+      font-variant-numeric: tabular-nums;
+    }
+    .mini-btn {
+      height: 24px;
+      min-width: 24px;
+      padding: 0 6px;
+      border-radius: 6px;
+      border: 1px solid rgba(0, 232, 255, 0.25);
+      background: rgba(10, 17, 34, 0.7);
+      color: var(--text-dim);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.15s;
+    }
+    .mini-btn:hover:not(:disabled) {
+      border-color: var(--cyan);
+      color: var(--cyan);
+      background: rgba(0, 232, 255, 0.14);
+    }
+    .mini-btn:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
+    .mini-btn.close:hover {
+      border-color: #FF4D7D;
+      color: #FF8AA8;
+      background: rgba(255, 45, 100, 0.2);
+    }
+
+    /* Prompt quote strip */
+    .prompt-strip {
+      padding: 7px 13px;
+      background: rgba(255, 77, 184, 0.08);
+      border-bottom: 1px solid rgba(255, 77, 184, 0.18);
+      font-size: 11.5px;
+      color: #FFD1EC;
+      display: none;
+      flex-shrink: 0;
+    }
+    .prompt-strip.visible { display: block; }
+    .prompt-strip .lbl {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--pink);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-right: 5px;
+    }
+    .prompt-text {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      line-height: 1.38;
+    }
+
+    /* Response Body */
+    .bubble-body {
+      padding: 12px 14px 13px;
+      overflow-y: auto;
+      font-size: 13px;
+      line-height: 1.56;
+      color: var(--text-main);
+      word-break: break-word;
+    }
+    .bubble-body::-webkit-scrollbar { width: 5px; }
+    .bubble-body::-webkit-scrollbar-thumb {
+      background: rgba(0, 232, 255, 0.32);
+      border-radius: 3px;
+    }
+
+    .bubble-body h3, .bubble-body h4 {
+      color: var(--cyan);
+      font-size: 13.5px;
+      margin: 8px 0 4px;
+    }
+    .bubble-body h3:first-child, .bubble-body h4:first-child { margin-top: 0; }
+    .bubble-body code {
+      background: rgba(0, 232, 255, 0.12);
+      border: 1px solid rgba(0, 232, 255, 0.22);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-family: 'Cascadia Code', Consolas, monospace;
+      font-size: 11.8px;
+      color: #93FAFF;
+    }
+    .bubble-body pre {
+      background: rgba(4, 8, 18, 0.94);
+      border: 1px solid rgba(0, 232, 255, 0.25);
+      border-radius: 9px;
+      padding: 9px 10px;
+      margin: 7px 0;
+      overflow-x: auto;
+      position: relative;
+    }
+    .bubble-body pre code {
+      background: transparent;
+      border: none;
+      padding: 0;
+      color: #DDF0FF;
+      display: block;
+      white-space: pre;
+    }
+    .copy-code-btn {
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      background: rgba(14, 24, 46, 0.92);
+      color: var(--cyan);
+      border: 1px solid rgba(0, 232, 255, 0.35);
+      border-radius: 5px;
+      font-size: 10px;
+      padding: 2px 6px;
+      cursor: pointer;
+    }
+    .copy-code-btn:hover { background: var(--cyan); color: #050914; }
+    .bubble-body a { color: var(--cyan); text-decoration: underline; cursor: pointer; }
+
+    .thinking-line {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: #FFE49E;
+      font-size: 12.5px;
+    }
+    .spinner {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 201, 77, 0.25);
+      border-top-color: var(--amber);
+      animation: spin 0.8s linear infinite;
+      flex-shrink: 0;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
+    @keyframes popIn {
+      from { opacity: 0; transform: translateY(6px) scale(0.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+  </style>
+</head>
+<body>
+  <div id="wrapper" class="wrapper">
+    <div id="bubble-card" class="bubble-card">
+      <div class="bubble-header">
+        <div class="header-left">
+          <span class="pill-dot"></span>
+          <span id="header-title" class="header-title">MIKU // AGY RESPONSE</span>
+        </div>
+        <div class="header-actions">
+          <button id="btn-prev" class="mini-btn" title="Response sebelumnya" style="display:none;">‹</button>
+          <span id="nav-label" class="nav-label" style="display:none;">1/1</span>
+          <button id="btn-next" class="mini-btn" title="Response lebih baru" style="display:none;">›</button>
+          <button id="btn-copy" class="mini-btn" title="Salin teks response" style="display:none;">Copy</button>
+          <button id="btn-close" class="mini-btn close" title="Tutup Bubble (Esc)">✕</button>
+        </div>
+      </div>
+
+      <div id="prompt-strip" class="prompt-strip">
+        <div class="prompt-text"><span class="lbl">Prompt</span><span id="prompt-text"></span></div>
+      </div>
+
+      <div id="bubble-body" class="bubble-body"></div>
+    </div>
+    <div class="tail"></div>
+  </div>
+
+  <script>
+    const wrapper = document.getElementById('wrapper');
+    const card = document.getElementById('bubble-card');
+    const headerTitle = document.getElementById('header-title');
+    const promptStrip = document.getElementById('prompt-strip');
+    const promptText = document.getElementById('prompt-text');
+    const bodyEl = document.getElementById('bubble-body');
+    const btnPrev = document.getElementById('btn-prev');
+    const btnNext = document.getElementById('btn-next');
+    const navLabel = document.getElementById('nav-label');
+    const btnCopy = document.getElementById('btn-copy');
+
+    let historyList = [];
+    let historyIdx = 0;
+    let currentCopyText = '';
+
+    function escapeHtml(str) {
+      return str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function renderMarkdown(raw) {
+      const codeBlocks = [];
+      let text = raw.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+        const idx = codeBlocks.length;
+        codeBlocks.push(code.replace(/\n$/, ''));
+        return `@@CODE_${idx}@@`;
+      });
+
+      text = escapeHtml(text);
+      // Markdown links [label](url)
+      text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+|file:\/\/\/[^)]+)\)/g, (_, label, url) => {
+        if (url.startsWith('http')) {
+          return `<a data-href="${url}">${label}</a>`;
+        }
+        return `<code>${label}</code>`;
+      });
+      // Headings
+      text = text.replace(/^### (.+)$/gm, '<h3>$1</h3>');
+      text = text.replace(/^## (.+)$/gm, '<h3>$1</h3>');
+      // Inline code
+      text = text.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+      // Bold & italic
+      text = text.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      text = text.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+      // Line breaks
+      text = text.replace(/\n/g, '<br>');
+
+      codeBlocks.forEach((code, idx) => {
+        const block = `<pre><button type="button" class="copy-code-btn" data-idx="${idx}">Copy</button><code>${escapeHtml(code)}</code></pre>`;
+        text = text.replace(`@@CODE_${idx}@@`, block);
+      });
+
+      return { html: text, codeBlocks };
+    }
+
+    function bindBodyLinks(codeBlocks) {
+      bodyEl.querySelectorAll('a[data-href]').forEach((a) => {
+        a.addEventListener('click', (e) => {
+          e.preventDefault();
+          window.mikuAPI.openExternal(a.getAttribute('data-href'));
+        });
+      });
+      bodyEl.querySelectorAll('.copy-code-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.getAttribute('data-idx'));
+          if (codeBlocks[idx] !== undefined) {
+            navigator.clipboard.writeText(codeBlocks[idx]).then(() => {
+              btn.textContent = 'Copied!';
+              setTimeout(() => (btn.textContent = 'Copy'), 1200);
+            });
+          }
+        });
+      });
+    }
+
+    function updateHistoryNav(show) {
+      const hasMultiple = show && historyList.length > 1;
+      btnPrev.style.display = hasMultiple ? 'flex' : 'none';
+      btnNext.style.display = hasMultiple ? 'flex' : 'none';
+      navLabel.style.display = hasMultiple ? 'inline' : 'none';
+      if (hasMultiple) {
+        navLabel.textContent = `${historyIdx + 1}/${historyList.length}`;
+        btnNext.disabled = historyIdx <= 0;
+        btnPrev.disabled = historyIdx >= historyList.length - 1;
+      }
+    }
+
+    function renderResponseView(prompt, response) {
+      card.classList.remove('thinking');
+      wrapper.classList.remove('thinking');
+      headerTitle.textContent = 'MIKU // AGY RESPONSE';
+      currentCopyText = response || '';
+      btnCopy.style.display = currentCopyText ? 'flex' : 'none';
+
+      if (prompt) {
+        promptText.textContent = prompt;
+        promptStrip.classList.add('visible');
+      } else {
+        promptStrip.classList.remove('visible');
+      }
+
+      const { html, codeBlocks } = renderMarkdown(response || '');
+      bodyEl.innerHTML = html;
+      bindBodyLinks(codeBlocks);
+      bodyEl.scrollTop = 0;
+      updateHistoryNav(true);
+    }
+
+    function renderPayload(data) {
+      if (!data) return;
+      wrapper.classList.toggle('side-right', data.side === 'right');
+
+      if (Array.isArray(data.history)) {
+        historyList = data.history;
+      }
+
+      if (data.mode === 'thinking') {
+        card.classList.add('thinking');
+        wrapper.classList.add('thinking');
+        headerTitle.textContent = data.title || 'AGY CLI sedang memproses...';
+        btnCopy.style.display = 'none';
+        updateHistoryNav(false);
+
+        if (data.prompt) {
+          promptText.textContent = data.prompt;
+          promptStrip.classList.add('visible');
+        } else {
+          promptStrip.classList.remove('visible');
+        }
+
+        bodyEl.innerHTML = `<div class="thinking-line"><span class="spinner"></span><span>${escapeHtml(data.text || 'Sedang berpikir...')}</span></div>`;
+        return;
+      }
+
+      if (data.mode === 'info') {
+        card.classList.remove('thinking');
+        wrapper.classList.remove('thinking');
+        headerTitle.textContent = data.title || 'MIKU Companion';
+        promptStrip.classList.remove('visible');
+        btnCopy.style.display = 'none';
+        updateHistoryNav(false);
+        bodyEl.textContent = data.text || '';
+        return;
+      }
+
+      // Response mode
+      historyIdx = 0;
+      renderResponseView(data.prompt, data.response);
+    }
+
+    btnPrev.addEventListener('click', () => {
+      if (historyIdx < historyList.length - 1) {
+        historyIdx++;
+        const item = historyList[historyIdx];
+        renderResponseView(item.prompt, item.response);
+      }
+    });
+
+    btnNext.addEventListener('click', () => {
+      if (historyIdx > 0) {
+        historyIdx--;
+        const item = historyList[historyIdx];
+        renderResponseView(item.prompt, item.response);
+      }
+    });
+
+    btnCopy.addEventListener('click', () => {
+      if (!currentCopyText) return;
+      navigator.clipboard.writeText(currentCopyText).then(() => {
+        btnCopy.textContent = 'Copied!';
+        setTimeout(() => (btnCopy.textContent = 'Copy'), 1300);
+      });
+    });
+
+    document.getElementById('btn-close').addEventListener('click', () => {
+      window.mikuAPI.hideBubble();
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        window.mikuAPI.hideBubble();
+      }
+    });
+
+    window.mikuAPI.onBubbleUpdate((payload) => renderPayload(payload));
+    window.mikuAPI.getBubbleData().then((payload) => renderPayload(payload));
+  </script>
+</body>
+</html>

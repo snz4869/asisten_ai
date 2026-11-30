@@ -1,0 +1,275 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" id="miku-neon-high-2d" width="512" height="512" data-state="idle">
+  <defs>
+    <!-- Deep Cyber Backgrounds & Gradients -->
+    <radialGradient id="bgAura" cx="50%" cy="48%" r="50%">
+      <stop offset="0%" stop-color="#00F7FF" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#9D00FF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#050814" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="neonHairMain" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7DF9FF"/>
+      <stop offset="35%" stop-color="#00F5E9"/>
+      <stop offset="75%" stop-color="#00A8B5"/>
+      <stop offset="100%" stop-color="#6B21A8"/>
+    </linearGradient>
+
+    <linearGradient id="neonHairTip" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#00F5E9"/>
+      <stop offset="65%" stop-color="#00C4CC"/>
+      <stop offset="100%" stop-color="#FF00AA"/>
+    </linearGradient>
+
+    <linearGradient id="cyberSuit" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="50%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#050814"/>
+    </linearGradient>
+
+    <linearGradient id="skinGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFF5EE"/>
+      <stop offset="80%" stop-color="#FDE2D2"/>
+      <stop offset="100%" stop-color="#F2C6B6"/>
+    </linearGradient>
+
+    <linearGradient id="neonCyanPink" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#00F7FF"/>
+      <stop offset="50%" stop-color="#A855F7"/>
+      <stop offset="100%" stop-color="#FF00AA"/>
+    </linearGradient>
+
+    <radialGradient id="eyeIris" cx="50%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="25%" stop-color="#00FFFF"/>
+      <stop offset="68%" stop-color="#0099AA"/>
+      <stop offset="100%" stop-color="#081C2C"/>
+    </radialGradient>
+
+    <!-- Multi-Layer Authentic Neon Bloom Filters -->
+    <filter id="neonBloomStrong" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="3" result="b1"/>
+      <feGaussianBlur stdDeviation="8" result="b2"/>
+      <feGaussianBlur stdDeviation="16" result="b3"/>
+      <feMerge>
+        <feMergeNode in="b3"/>
+        <feMergeNode in="b2"/>
+        <feMergeNode in="b1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <filter id="neonBloomSoft" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <style>
+      @keyframes hoverFloat {
+        0%, 100% { transform: translateY(0px); }
+        50% { transform: translateY(-9px); }
+      }
+      @keyframes tailWaveL {
+        0%, 100% { transform: rotate(0deg) skewX(0deg); }
+        50% { transform: rotate(4.5deg) skewX(-2deg); }
+      }
+      @keyframes tailWaveR {
+        0%, 100% { transform: rotate(0deg) skewX(0deg); }
+        50% { transform: rotate(-4.5deg) skewX(2deg); }
+      }
+      @keyframes hudSpinCW {
+        100% { transform: rotate(360deg); }
+      }
+      @keyframes hudSpinCCW {
+        100% { transform: rotate(-360deg); }
+      }
+      @keyframes eyeBlink {
+        0%, 93%, 100% { transform: scaleY(1); }
+        96.5% { transform: scaleY(0.08); }
+      }
+      @keyframes eqBar1 { 0%, 100% { height: 6px; y: 392px; } 50% { height: 22px; y: 376px; } }
+      @keyframes eqBar2 { 0%, 100% { height: 10px; y: 388px; } 50% { height: 30px; y: 368px; } }
+      @keyframes eqBar3 { 0%, 100% { height: 7px; y: 391px; } 50% { height: 25px; y: 373px; } }
+      @keyframes speakMouth {
+        0%, 100% { transform: scaleY(0.45) scaleX(0.95); }
+        50% { transform: scaleY(1.35) scaleX(1.1); }
+      }
+      @keyframes neonPulse {
+        0%, 100% { opacity: 0.78; }
+        50% { opacity: 1; }
+      }
+
+      .char-float { animation: hoverFloat 3.4s ease-in-out infinite; transform-origin: 256px 256px; }
+      .tail-l { animation: tailWaveL 3.6s ease-in-out infinite; transform-origin: 162px 158px; }
+      .tail-r { animation: tailWaveR 3.6s ease-in-out infinite; transform-origin: 350px 158px; }
+      .hud-outer { animation: hudSpinCW 22s linear infinite; transform-origin: 256px 256px; }
+      .hud-inner { animation: hudSpinCCW 14s linear infinite; transform-origin: 256px 256px; }
+      .eyes-blink { animation: eyeBlink 4.8s infinite; transform-origin: 256px 228px; }
+      .mouth-shape { transform-origin: 256px 270px; transition: all 0.15s ease; }
+      .neon-glow-line { animation: neonPulse 2.4s ease-in-out infinite; }
+
+      /* Interactive AGY States */
+      svg[data-state="idle"] .hud-outer { stroke: #00F7FF; }
+      svg[data-state="thinking"] .hud-outer { stroke: #FFB800; animation-duration: 3.5s; }
+      svg[data-state="thinking"] .hud-inner { stroke: #FF00AA; animation-duration: 2.2s; }
+      svg[data-state="thinking"] .eye-reticle { animation: hudSpinCW 1.2s linear infinite; }
+
+      svg[data-state="speaking"] .mouth-shape { animation: speakMouth 0.22s ease-in-out infinite; }
+      svg[data-state="speaking"] .hud-outer { stroke: #00F7FF; stroke-width: 3.5; animation-duration: 6s; }
+      svg[data-state="speaking"] .eq-1 { animation: eqBar1 0.35s ease-in-out infinite; }
+      svg[data-state="speaking"] .eq-2 { animation: eqBar2 0.28s ease-in-out infinite; }
+      svg[data-state="speaking"] .eq-3 { animation: eqBar3 0.32s ease-in-out infinite; }
+
+      svg[data-state="error"] .hud-outer,
+      svg[data-state="error"] .hud-inner { stroke: #FF1E56; animation-duration: 1.8s; }
+      svg[data-state="error"] .neon-accent { stroke: #FF1E56; fill: #FF1E56; }
+    </style>
+  </defs>
+
+  <!-- Ambient Cyber Glow -->
+  <circle cx="256" cy="256" r="245" fill="url(#bgAura)"/>
+
+  <!-- Rotating Holographic HUD Rings -->
+  <g filter="url(#neonBloomStrong)">
+    <circle class="hud-outer" cx="256" cy="256" r="230" fill="none" stroke="#00F7FF" stroke-width="2" stroke-dasharray="48 16 12 16"/>
+    <circle class="hud-inner" cx="256" cy="256" r="208" fill="none" stroke="#FF00AA" stroke-width="1.5" stroke-dasharray="8 14 28 14" opacity="0.85"/>
+  </g>
+  <circle cx="256" cy="256" r="192" fill="none" stroke="#00F7FF" stroke-width="0.8" opacity="0.35"/>
+
+  <!-- Cyber Hex Tech Ticks -->
+  <g stroke="#00F7FF" stroke-width="1.2" opacity="0.55">
+    <line x1="256" y1="16" x2="256" y2="34"/>
+    <line x1="256" y1="478" x2="256" y2="496"/>
+    <line x1="16" y1="256" x2="34" y2="256"/>
+    <line x1="478" y1="256" x2="496" y2="256"/>
+  </g>
+
+  <g class="char-float">
+    <!-- Back Hair Volume -->
+    <path d="M168,165 C155,215 162,275 182,300 L330,300 C350,275 357,215 344,165 Z" fill="#0D6E7A"/>
+
+    <!-- LEFT FLOWING NEON TWIN-TAIL (Multi-strand High Detail) -->
+    <g class="tail-l">
+      <!-- Main sweeping strand -->
+      <path d="M165,155 C105,175 68,285 45,425 C78,412 108,368 122,310 C128,365 112,415 96,455 C138,410 162,320 175,198 Z" fill="url(#neonHairTip)"/>
+      <!-- Inner highlight strand -->
+      <path d="M162,162 C120,192 92,285 78,382 C98,358 118,308 134,242 C142,278 138,325 128,365 C152,322 164,252 170,185 Z" fill="url(#neonHairMain)" opacity="0.9"/>
+      <!-- Neon Edge Filament -->
+      <path d="M158,165 C110,192 78,295 55,415" fill="none" stroke="#00F7FF" stroke-width="2.5" filter="url(#neonBloomSoft)"/>
+      <path d="M148,225 C124,290 112,355 102,440" fill="none" stroke="#FF00AA" stroke-width="1.8" opacity="0.8" filter="url(#neonBloomSoft)"/>
+      <!-- Cyber Hair Cube Cuff Left -->
+      <g transform="translate(154,154) rotate(-24)">
+        <rect x="-15" y="-20" width="30" height="40" rx="5" fill="#0B1120" stroke="#FF00AA" stroke-width="2.8" filter="url(#neonBloomSoft)"/>
+        <line x1="-10" y1="-8" x2="10" y2="-8" stroke="#00F7FF" stroke-width="2"/>
+        <line x1="-10" y1="8" x2="10" y2="8" stroke="#00F7FF" stroke-width="2"/>
+      </g>
+    </g>
+
+    <!-- RIGHT FLOWING NEON TWIN-TAIL -->
+    <g class="tail-r">
+      <path d="M347,155 C407,175 444,285 467,425 C434,412 404,368 390,310 C384,365 400,415 416,455 C374,410 350,320 337,198 Z" fill="url(#neonHairTip)"/>
+      <path d="M350,162 C392,192 420,285 434,382 C414,358 394,308 378,242 C370,278 374,325 384,365 C360,322 348,252 342,185 Z" fill="url(#neonHairMain)" opacity="0.9"/>
+      <path d="M354,165 C402,192 434,295 457,415" fill="none" stroke="#00F7FF" stroke-width="2.5" filter="url(#neonBloomSoft)"/>
+      <path d="M364,225 C388,290 400,355 410,440" fill="none" stroke="#FF00AA" stroke-width="1.8" opacity="0.8" filter="url(#neonBloomSoft)"/>
+      <!-- Cyber Hair Cube Cuff Right -->
+      <g transform="translate(358,154) rotate(24)">
+        <rect x="-15" y="-20" width="30" height="40" rx="5" fill="#0B1120" stroke="#FF00AA" stroke-width="2.8" filter="url(#neonBloomSoft)"/>
+        <line x1="-10" y1="-8" x2="10" y2="-8" stroke="#00F7FF" stroke-width="2"/>
+        <line x1="-10" y1="8" x2="10" y2="8" stroke="#00F7FF" stroke-width="2"/>
+      </g>
+    </g>
+
+    <!-- Neck & Shadow -->
+    <path d="M240,290 L272,290 L276,330 L236,330 Z" fill="#F4C7B8"/>
+    <path d="M240,290 Q256,312 272,290 L272,306 Q256,320 240,306 Z" fill="#DDA594" opacity="0.65"/>
+
+    <!-- Cyberpunk Techwear Outfit -->
+    <path d="M174,328 C196,316 226,316 256,322 C286,316 316,316 338,328 L368,438 L144,438 Z" fill="url(#cyberSuit)" stroke="#00F7FF" stroke-width="1.5"/>
+    <!-- Inner Cyber Shirt Panel -->
+    <polygon points="222,320 290,320 302,438 210,438" fill="#172033"/>
+    <!-- High Tech Collar -->
+    <polygon points="224,316 256,348 232,356 206,332" fill="#0F172A" stroke="#00F7FF" stroke-width="2" filter="url(#neonBloomSoft)"/>
+    <polygon points="288,316 256,348 280,356 306,332" fill="#0F172A" stroke="#00F7FF" stroke-width="2" filter="url(#neonBloomSoft)"/>
+    <!-- Neon Circuit Shoulder Accents -->
+    <path d="M180,342 L208,358 L200,425" fill="none" stroke="#FF00AA" stroke-width="2" filter="url(#neonBloomSoft)"/>
+    <path d="M332,342 L304,358 L312,425" fill="none" stroke="#FF00AA" stroke-width="2" filter="url(#neonBloomSoft)"/>
+    <!-- Glowing Vocaloid Tie -->
+    <polygon points="246,334 266,334 274,412 256,432 238,412" fill="#00F5E9" filter="url(#neonBloomSoft)"/>
+    <polygon points="250,340 262,340 267,406 256,422 245,406" fill="#091E2C" opacity="0.6"/>
+    <!-- Audio Equalizer Bars on Tie -->
+    <g filter="url(#neonBloomSoft)">
+      <rect class="eq-1" x="247" y="388" width="4" height="10" rx="1" fill="#00F7FF"/>
+      <rect class="eq-2" x="254" y="382" width="4" height="16" rx="1" fill="#FF00AA"/>
+      <rect class="eq-3" x="261" y="386" width="4" height="12" rx="1" fill="#00F7FF"/>
+    </g>
+
+    <!-- Anime Head & Refined Jawline -->
+    <path d="M178,195 C178,125 334,125 334,195 C334,242 316,274 282,294 C266,303 246,303 230,294 C196,274 178,242 178,195 Z" fill="url(#skinGrad)"/>
+
+    <!-- Cheek Neon Blush -->
+    <ellipse cx="204" cy="252" rx="14" ry="6" fill="#FF4DA6" opacity="0.4"/>
+    <ellipse cx="308" cy="252" rx="14" ry="6" fill="#FF4DA6" opacity="0.4"/>
+
+    <!-- HIGH-DETAIL CYBER ANIME EYES -->
+    <g class="eyes-blink">
+      <!-- Left Eye -->
+      <g>
+        <ellipse cx="218" cy="228" rx="19" ry="22" fill="#FFFFFF"/>
+        <ellipse cx="218" cy="230" rx="15" ry="18" fill="url(#eyeIris)" filter="url(#neonBloomSoft)"/>
+        <circle cx="218" cy="231" r="6.5" fill="#051320"/>
+        <!-- Cyber Reticle Ring inside Eye -->
+        <circle class="eye-reticle" cx="218" cy="231" r="11" fill="none" stroke="#00FFFF" stroke-width="1" stroke-dasharray="3 3" opacity="0.85" style="transform-origin:218px 231px;"/>
+        <!-- Highlights -->
+        <circle cx="211" cy="221" r="5" fill="#FFFFFF"/>
+        <circle cx="225" cy="238" r="2.5" fill="#7DF9FF"/>
+        <!-- Upper Eyelash -->
+        <path d="M196,219 Q218,200 240,219" fill="none" stroke="#0B132B" stroke-width="5.5" stroke-linecap="round"/>
+        <path d="M198,217 Q218,202 238,217" fill="none" stroke="#00F7FF" stroke-width="1.2" opacity="0.8"/>
+      </g>
+
+      <!-- Right Eye -->
+      <g>
+        <ellipse cx="294" cy="228" rx="19" ry="22" fill="#FFFFFF"/>
+        <ellipse cx="294" cy="230" rx="15" ry="18" fill="url(#eyeIris)" filter="url(#neonBloomSoft)"/>
+        <circle cx="294" cy="231" r="6.5" fill="#051320"/>
+        <circle class="eye-reticle" cx="294" cy="231" r="11" fill="none" stroke="#00FFFF" stroke-width="1" stroke-dasharray="3 3" opacity="0.85" style="transform-origin:294px 231px;"/>
+        <circle cx="287" cy="221" r="5" fill="#FFFFFF"/>
+        <circle cx="301" cy="238" r="2.5" fill="#7DF9FF"/>
+        <path d="M272,219 Q294,200 316,219" fill="none" stroke="#0B132B" stroke-width="5.5" stroke-linecap="round"/>
+        <path d="M274,217 Q294,202 314,217" fill="none" stroke="#00F7FF" stroke-width="1.2" opacity="0.8"/>
+      </g>
+    </g>
+
+    <!-- Subtle Anime Nose -->
+    <path d="M255,248 L258,253 L254,254" fill="none" stroke="#D89A88" stroke-width="1.6" stroke-linecap="round"/>
+
+    <!-- Animated Mouth -->
+    <g class="mouth-shape">
+      <ellipse cx="256" cy="270" rx="9" ry="4.5" fill="#FF2E88"/>
+      <path d="M249,269 Q256,273 263,269" fill="none" stroke="#FFB3D9" stroke-width="1.2"/>
+    </g>
+
+    <!-- Front Layered Hair Bangs + Side Locks -->
+    <!-- Side framing locks -->
+    <path d="M174,175 C166,228 172,282 188,320 C196,288 194,242 192,196 Z" fill="url(#neonHairMain)"/>
+    <path d="M338,175 C346,228 340,282 324,320 C316,288 318,242 320,196 Z" fill="url(#neonHairMain)"/>
+    <!-- Main sculpted bangs -->
+    <path d="M172,196 C172,108 340,108 340,196 C328,172 318,205 304,218 C300,185 288,175 278,214 C270,182 260,176 256,216 C252,176 242,182 234,214 C224,175 212,185 208,218 C194,205 184,172 172,196 Z" fill="url(#neonHairMain)"/>
+    <!-- Anime Hair Halo Shine -->
+    <path d="M202,158 Q256,136 310,158" fill="none" stroke="#E0FFFF" stroke-width="4" stroke-linecap="round" opacity="0.85" filter="url(#neonBloomSoft)"/>
+
+    <!-- HIGH-TECH NEON HEADSET & HOLOGRAPHIC VISOR MIC -->
+    <path d="M168,200 C168,105 344,105 344,200" fill="none" stroke="#0F172A" stroke-width="10"/>
+    <path d="M170,198 C170,108 342,108 342,198" fill="none" stroke="url(#neonCyanPink)" stroke-width="2.5" filter="url(#neonBloomSoft)"/>
+    <!-- Ear Cups -->
+    <rect x="154" y="182" width="18" height="48" rx="8" fill="#0B1120" stroke="#00F7FF" stroke-width="2.5" filter="url(#neonBloomSoft)"/>
+    <rect x="159" y="194" width="8" height="24" rx="4" fill="#FF00AA" filter="url(#neonBloomSoft)"/>
+    <rect x="340" y="182" width="18" height="48" rx="8" fill="#0B1120" stroke="#00F7FF" stroke-width="2.5" filter="url(#neonBloomSoft)"/>
+    <rect x="345" y="194" width="8" height="24" rx="4" fill="#FF00AA" filter="url(#neonBloomSoft)"/>
+    <!-- Glowing Boom Mic -->
+    <path d="M164,224 Q182,268 232,272" fill="none" stroke="#00F7FF" stroke-width="3" stroke-linecap="round" filter="url(#neonBloomSoft)"/>
+    <circle cx="234" cy="272" r="4.5" fill="#FF00AA" filter="url(#neonBloomStrong)"/>
+  </g>
+</svg>

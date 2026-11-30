@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MIKU-01 NEON HIGH // AGY Local AI Assistant</title>
+  <style>
+    :root {
+      --neon-cyan: #00F7FF;
+      --neon-pink: #FF00AA;
+      --neon-purple: #9D00FF;
+      --bg-void: #040711;
+      --bg-panel: rgba(10, 16, 32, 0.86);
+      --text-main: #E2F1FF;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body {
+      background:
+        radial-gradient(circle at 20% 20%, rgba(0, 247, 255, 0.14), transparent 42%),
+        radial-gradient(circle at 80% 80%, rgba(255, 0, 170, 0.12), transparent 45%),
+        var(--bg-void);
+      color: var(--text-main);
+      height: 100vh;
+      display: grid;
+      grid-template-columns: 490px 1fr;
+      overflow: hidden;
+    }
+
+    /* Left Neon Stage Panel */
+    .stage-panel {
+      background: var(--bg-panel);
+      border-right: 1px solid rgba(0, 247, 255, 0.3);
+      box-shadow: 0 0 30px rgba(0, 247, 255, 0.1);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 18px;
+      position: relative;
+      backdrop-filter: blur(12px);
+    }
+
+    .top-bar {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: rgba(0, 247, 255, 0.06);
+      border: 1px solid rgba(0, 247, 255, 0.4);
+      box-shadow: inset 0 0 12px rgba(0, 247, 255, 0.15);
+    }
+    .brand {
+      display: flex;
+      flex-direction: column;
+    }
+    .brand h1 {
+      font-size: 14px;
+      letter-spacing: 1.2px;
+      color: var(--neon-cyan);
+      text-shadow: 0 0 10px rgba(0, 247, 255, 0.7);
+    }
+    .brand span {
+      font-size: 10px;
+      color: var(--neon-pink);
+      letter-spacing: 1px;
+    }
+
+    .mode-switch { display: flex; gap: 6px; }
+    .btn {
+      background: rgba(15, 23, 42, 0.9);
+      color: #CBD5E1;
+      border: 1px solid rgba(0, 247, 255, 0.25);
+      padding: 6px 11px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 11.5px;
+      font-weight: 600;
+      transition: all 0.2s;
+    }
+    .btn:hover, .btn.active {
+      background: var(--neon-cyan);
+      color: #030712;
+      border-color: var(--neon-cyan);
+      box-shadow: 0 0 14px rgba(0, 247, 255, 0.65);
+    }
+    .btn.pink.active, .btn.pink:hover {
+      background: var(--neon-pink);
+      color: #FFF;
+      border-color: var(--neon-pink);
+      box-shadow: 0 0 14px rgba(255, 0, 170, 0.65);
+    }
+
+    .viewer-stage {
+      width: 440px;
+      height: 440px;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 16px;
+      background: radial-gradient(circle at center, rgba(0, 247, 255, 0.06), rgba(4, 7, 17, 0.6));
+      border: 1px solid rgba(0, 247, 255, 0.2);
+      overflow: hidden;
+    }
+    #view-2d, #view-3d {
+      width: 100%;
+      height: 100%;
+      position: absolute;
+      inset: 0;
+    }
+    #view-2d { display: none; padding: 12px; }
+    #view-2d svg { width: 100%; height: 100%; }
+    #view-3d { display: block; cursor: grab; }
+    #view-3d:active { cursor: grabbing; }
+
+    .controls-card {
+      width: 100%;
+      background: rgba(5, 10, 22, 0.8);
+      border: 1px solid rgba(0, 247, 255, 0.22);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .ctrl-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: #94A3B8;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+    }
+    .state-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+    .slider-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    input[type="range"] {
+      flex: 1;
+      accent-color: var(--neon-cyan);
+      cursor: pointer;
+    }
+
+    /* Right Terminal Panel */
+    .terminal-panel {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      padding: 20px;
+      gap: 14px;
+    }
+    .status-strip {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12.5px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: rgba(10, 16, 32, 0.75);
+      border: 1px solid rgba(0, 247, 255, 0.2);
+    }
+    .dot {
+      height: 9px; width: 9px; border-radius: 50%;
+      display: inline-block; margin-right: 8px;
+      background: var(--neon-cyan);
+      box-shadow: 0 0 10px var(--neon-cyan);
+    }
+    .console-box {
+      flex: 1;
+      background: rgba(4, 7, 15, 0.92);
+      border: 1px solid rgba(0, 247, 255, 0.28);
+      border-radius: 12px;
+      padding: 16px;
+      overflow-y: auto;
+      font-family: 'Cascadia Code', 'Consolas', monospace;
+      font-size: 13.5px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+      box-shadow: inset 0 0 25px rgba(0, 247, 255, 0.05);
+    }
+    .msg-sys { color: var(--neon-cyan); font-size: 12px; }
+    .msg-user { color: var(--neon-pink); font-weight: 700; margin-top: 10px; }
+    .msg-ai { color: #E2F1FF; }
+
+    .input-bar {
+      display: flex;
+      gap: 10px;
+    }
+    input[type="text"] {
+      flex: 1;
+      background: rgba(10, 16, 32, 0.92);
+      border: 1px solid rgba(0, 247, 255, 0.45);
+      color: #FFF;
+      padding: 13px 16px;
+      border-radius: 10px;
+      font-size: 14px;
+      outline: none;
+    }
+    input[type="text"]:focus {
+      border-color: var(--neon-cyan);
+      box-shadow: 0 0 15px rgba(0, 247, 255, 0.3);
+    }
+    .send-btn {
+      background: linear-gradient(135deg, var(--neon-cyan), var(--neon-purple));
+      color: #FFF;
+      border: none;
+      padding: 0 24px;
+      border-radius: 10px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      cursor: pointer;
+      box-shadow: 0 0 18px rgba(0, 247, 255, 0.35);
+      transition: transform 0.15s;
+    }
+    .send-btn:hover { transform: translateY(-1px); }
+  </style>
+</head>
+<body>
+  <div class="stage-panel">
+    <div class="top-bar">
+      <div class="brand">
+        <h1>MIKU-01 // NEON HIGH</h1>
+        <span>HIGH-POLY 3D BLOOM + 2D CYBER SVG</span>
+      </div>
+      <div class="mode-switch">
+        <button class="btn active" id="btn-3d" onclick="switchMode('3d')">3D Neon</button>
+        <button class="btn" id="btn-2d" onclick="switchMode('2d')">2D Neon</button>
+      </div>
+    </div>
+
+    <div class="viewer-stage">
+      <div id="view-3d"></div>
+      <div id="view-2d"></div>
+    </div>
+
+    <div class="controls-card">
+      <div class="ctrl-row">
+        <span>Status AI Assistant</span>
+        <span id="state-badge" style="color: var(--neon-cyan); font-weight: 700;">IDLE</span>
+      </div>
+      <div class="state-grid">
+        <button class="btn active" id="st-idle" onclick="setAvatarState('idle')">Idle</button>
+        <button class="btn" id="st-thinking" onclick="setAvatarState('thinking')">Thinking</button>
+        <button class="btn" id="st-speaking" onclick="setAvatarState('speaking')">Speaking</button>
+        <button class="btn pink" id="st-error" onclick="setAvatarState('error')">Error</button>
+      </div>
+      <div class="ctrl-row" style="margin-top: 4px;">
+        <span>Neon Bloom Intensity</span>
+        <span id="bloom-val">0.85</span>
+      </div>
+      <div class="slider-wrap">
+        <input type="range" id="bloom-slider" min="0" max="2.2" step="0.05" value="0.85" />
+        <button class="btn" id="btn-rot" onclick="toggleAutoRotate()">Auto-Spin: ON</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="terminal-panel">
+    <div class="status-strip">
+      <div><span class="dot" id="ws-dot"></span><span id="ws-status">Menghubungkan ke AGY Local Bridge...</span></div>
+      <div style="color: #94A3B8;">Engine: Three.js UnrealBloom + glTF 2.0 | Port 3939</div>
+    </div>
+
+    <div class="console-box" id="console">
+      <div class="msg-sys">[SYSTEM] MIKU-01 NEON HIGH Edition berhasil diinisialisasi (28.612 triangles smooth mesh + HDR Bloom).</div>
+      <div class="msg-sys">[SYSTEM] Drag layar 3D untuk memutar kamera, scroll untuk zoom, atau ketik perintah AGY di bawah.</div>
+    </div>
+
+    <form class="input-bar" onsubmit="sendPrompt(event)">
+      <input type="text" id="prompt-input" placeholder="Ketik perintah untuk AGY CLI lokal..." autocomplete="off" />
+      <button type="submit" class="send-btn">EXEC AGY</button>
+    </form>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+    let currentState = 'idle';
+    let autoRotate = true;
+    let svgEl = null;
+    let mikuRoot = null;
+    const clock = new THREE.Clock();
+
+    // 1. Load High-Detail 2D Neon SVG
+    fetch('./miku_neon_high_2d.svg')
+      .then(r => r.text())
+      .then(text => {
+        const v2d = document.getElementById('view-2d');
+        v2d.innerHTML = text;
+        svgEl = v2d.querySelector('svg');
+        if (svgEl) svgEl.setAttribute('data-state', currentState);
+      });
+
+    // 2. Setup High-Fidelity 3D Neon Scene + UnrealBloomPass
+    const container = document.getElementById('view-3d');
+    const W = 440, H = 440;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x040711);
+
+    const camera = new THREE.PerspectiveCamera(40, W / H, 0.1, 100);
+    camera.position.set(0, 1.25, 2.85);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(W, H);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    container.appendChild(renderer.domElement);
+
+    // Post-Processing Bloom Pipeline
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(W, H), 0.85, 0.55, 0.22);
+    composer.addPass(bloomPass);
+    composer.addPass(new OutputPass());
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 1.05, 0);
+    controls.enableDamping = true;
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = 1.4;
+    controls.update();
+
+    // Dynamic Cyberpunk Lighting
+    scene.add(new THREE.AmbientLight(0x1b2640, 1.3));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.4);
+    keyLight.position.set(2, 4, 4);
+    scene.add(keyLight);
+
+    const neonCyanLight = new THREE.PointLight(0x00f7ff, 4.5, 8);
+    neonCyanLight.position.set(1.8, 1.8, 1.8);
+    scene.add(neonCyanLight);
+
+    const neonPinkLight = new THREE.PointLight(0xff00aa, 4.2, 8);
+    neonPinkLight.position.set(-1.8, 1.2, -1.2);
+    scene.add(neonPinkLight);
+
+    // Floating Neon Cyber Particle Field
+    const pCount = 140;
+    const pGeo = new THREE.BufferGeometry();
+    const pPos = new Float32Array(pCount * 3);
+    for (let i = 0; i < pCount; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const rad = 0.75 + Math.random() * 1.15;
+      pPos[i * 3] = Math.cos(ang) * rad;
+      pPos[i * 3 + 1] = Math.random() * 2.2;
+      pPos[i * 3 + 2] = Math.sin(ang) * rad;
+    }
+    pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+    const pMat = new THREE.PointsMaterial({ color: 0x00f7ff, size: 0.028, transparent: true, opacity: 0.85 });
+    const particles = new THREE.Points(pGeo, pMat);
+    scene.add(particles);
+
+    // Load High-Poly Neon GLB
+    const loader = new GLTFLoader();
+    loader.load('./miku_neon_high_3d.glb', (gltf) => {
+      mikuRoot = gltf.scene;
+      scene.add(mikuRoot);
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+
+      // Orbit neon lights & particles
+      neonCyanLight.position.x = Math.cos(t * 0.9) * 2.0;
+      neonCyanLight.position.z = Math.sin(t * 0.9) * 2.0;
+      neonPinkLight.position.x = Math.cos(t * 0.9 + Math.PI) * 2.0;
+      neonPinkLight.position.z = Math.sin(t * 0.9 + Math.PI) * 2.0;
+      particles.rotation.y = t * 0.18;
+
+      if (mikuRoot) {
+        // Hover animation
+        mikuRoot.position.y = Math.sin(t * 2.2) * 0.055;
+
+        const holoOuter = mikuRoot.getObjectByName('HoloRingOuter');
+        const holoInner = mikuRoot.getObjectByName('HoloRingInner');
+        const halo = mikuRoot.getObjectByName('CyberHaloBack');
+        const tailL = mikuRoot.getObjectByName('TwinTail_L');
+        const tailR = mikuRoot.getObjectByName('TwinTail_R');
+        const tailNL = mikuRoot.getObjectByName('TwinTailNeon_L');
+        const tailNR = mikuRoot.getObjectByName('TwinTailNeon_R');
+
+        const speedMult = currentState === 'thinking' ? 4.2 : currentState === 'speaking' ? 2.4 : 1.0;
+
+        if (holoOuter) holoOuter.rotation.y = t * 0.8 * speedMult;
+        if (holoInner) {
+          holoInner.rotation.y = -t * 1.4 * speedMult;
+          holoInner.rotation.z = Math.sin(t * 1.5) * 0.25;
+        }
+        if (halo) halo.rotation.z = t * 0.7 * speedMult;
+
+        const sway = Math.sin(t * 2.8) * 0.035;
+        if (tailL) tailL.rotation.z = sway;
+        if (tailNL) tailNL.rotation.z = sway;
+        if (tailR) tailR.rotation.z = -sway;
+        if (tailNR) tailNR.rotation.z = -sway;
+
+        if (currentState === 'speaking') {
+          mikuRoot.scale.y = 1.0 + Math.sin(t * 18.0) * 0.018;
+          pMat.color.setHex(0x00f7ff);
+        } else if (currentState === 'thinking') {
+          mikuRoot.scale.y = 1.0;
+          pMat.color.setHex(0xffb800);
+        } else if (currentState === 'error') {
+          mikuRoot.position.x = Math.sin(t * 38.0) * 0.035;
+          pMat.color.setHex(0xff1e56);
+        } else {
+          mikuRoot.scale.y = 1.0;
+          mikuRoot.position.x = 0;
+          pMat.color.setHex(0x00f7ff);
+        }
+      }
+
+      controls.autoRotate = autoRotate;
+      controls.update();
+      composer.render();
+    }
+    animate();
+
+    // UI Controls
+    document.getElementById('bloom-slider').addEventListener('input', (e) => {
+      const v = parseFloat(e.target.value);
+      bloomPass.strength = v;
+      document.getElementById('bloom-val').innerText = v.toFixed(2);
+    });
+
+    window.toggleAutoRotate = () => {
+      autoRotate = !autoRotate;
+      document.getElementById('btn-rot').innerText = `Auto-Spin: ${autoRotate ? 'ON' : 'OFF'}`;
+    };
+
+    window.switchMode = (mode) => {
+      document.getElementById('btn-3d').classList.toggle('active', mode === '3d');
+      document.getElementById('btn-2d').classList.toggle('active', mode === '2d');
+      document.getElementById('view-3d').style.display = mode === '3d' ? 'block' : 'none';
+      document.getElementById('view-2d').style.display = mode === '2d' ? 'block' : 'none';
+    };
+
+    window.setAvatarState = (state) => {
+      currentState = state;
+      document.getElementById('state-badge').innerText = state.toUpperCase();
+      ['idle', 'thinking', 'speaking', 'error'].forEach(s => {
+        document.getElementById(`st-${s}`).classList.toggle('active', s === state);
+      });
+      if (svgEl) svgEl.setAttribute('data-state', state);
+    };
+
+    // WebSocket Bridge to AGY CLI
+    const consoleEl = document.getElementById('console');
+    let ws = null;
+    function log(cls, txt) {
+      const d = document.createElement('div');
+      d.className = cls;
+      d.textContent = txt;
+      consoleEl.appendChild(d);
+      consoleEl.scrollTop = consoleEl.scrollHeight;
+    }
+
+    function connectWS() {
+      if (location.protocol === 'file:') {
+        document.getElementById('ws-status').innerText = 'Offline Preview (Jalankan npm start untuk bridge AGY)';
+        document.getElementById('ws-dot').style.background = '#FFB800';
+        return;
+      }
+      ws = new WebSocket(`ws://${location.host}`);
+      ws.onopen = () => {
+        document.getElementById('ws-status').innerText = 'Terhubung ke AGY CLI Bridge (Online)';
+        document.getElementById('ws-dot').style.background = '#00F7FF';
+      };
+      ws.onmessage = (ev) => {
+        const d = JSON.parse(ev.data);
+        if (d.type === 'state') {
+          window.setAvatarState(d.state);
+          if (d.message) log('msg-sys', `[AGY] ${d.message}`);
+        } else if (d.type === 'output') {
+          log('msg-ai', d.text);
+        }
+      };
+      ws.onclose = () => {
+        document.getElementById('ws-status').innerText = 'Terputus — mencoba menyambung ulang...';
+        document.getElementById('ws-dot').style.background = '#FF1E56';
+        setTimeout(connectWS, 3000);
+      };
+    }
+    connectWS();
+
+    window.sendPrompt = (e) => {
+      e.preventDefault();
+      const inp = document.getElementById('prompt-input');
+      const txt = inp.value.trim();
+      if (!txt) return;
+      log('msg-user', `> ${txt}`);
+      inp.value = '';
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'prompt', text: txt }));
+      } else {
+        window.setAvatarState('thinking');
+        setTimeout(() => {
+          window.setAvatarState('speaking');
+          log('msg-ai', `[Simulasi Neon High] Perintah "${txt}" diterima. Jalankan "npm start" di terminal untuk eksekusi agy.exe nyata.`);
+          setTimeout(() => window.setAvatarState('idle'), 2600);
+        }, 1000);
+      }
+    };
+  </script>
+</body>
+</html>

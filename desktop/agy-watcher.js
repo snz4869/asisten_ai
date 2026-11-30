@@ -1,0 +1,301 @@
+const fs = require('fs');
+const path = require('path');
+
+const TOOL_LABELS = {
+  run_command: 'Menjalankan perintah terminal...',
+  read_file: 'Membaca file...',
+  view_file: 'Melihat file...',
+  write_file: 'Menulis file...',
+  edit_file: 'Mengedit kode...',
+  replace_file_content: 'Mengedit kode...',
+  multi_replace_file_content: 'Mengedit kode...',
+  search_web: 'Mencari di web...',
+  grep_search: 'Mencari di codebase...',
+  find_by_name: 'Mencari file...',
+  invoke_subagent: 'Menjalankan subagent...',
+  ask_question: 'Menunggu jawaban kamu...',
+  update_steps: 'Memperbarui progres...',
+};
+
+function extractUserPrompt(rawContent) {
+  if (!rawContent || typeof rawContent !== 'string') return '';
+  const match = rawContent.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i);
+  if (match) return match[1].trim();
+  return rawContent
+    .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, '')
+    .replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/gi, '')
+    .trim();
+}
+
+function readFullStepContent(transcriptPath, stepIndex) {
+  const fullPath = path.join(path.dirname(transcriptPath), 'transcript_full.jsonl');
+  if (!fs.existsSync(fullPath)) return null;
+  try {
+    const raw = fs.readFileSync(fullPath, 'utf8');
+    const lines = raw.split(/\r?\n/);
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      try {
+        const obj = JSON.parse(line);
+        if (obj.step_index === stepIndex && typeof obj.content === 'string') {
+          return obj.content;
+        }
+      } catch (_) {
+        // skip malformed line
+      }
+    }
+  } catch (_) {
+    // ignore
+  }
+  return null;
+}
+
+class AgyTranscriptWatcher {
+  constructor({ dirs, onPromptSubmitted, onToolActivity, onResponseReceived, onStatus }) {
+    this.dirs = dirs || [];
+    this.onPromptSubmitted = onPromptSubmitted || (() => {});
+    this.onToolActivity = onToolActivity || (() => {});
+    this.onResponseReceived = onResponseReceived || (() => {});
+    this.onStatus = onStatus || (() => {});
+
+    this.fileOffsets = new Map();
+    this.partialLines = new Map();
+    this.lastPrompts = new Map();
+    this.history = []; // Recent AGY responses { id, prompt, response, timestamp }
+    this.timer = null;
+    this.initialized = false;
+  }
+
+  setDirs(dirs) {
+    this.dirs = dirs || [];
+    this.fileOffsets.clear();
+    this.partialLines.clear();
+    this.initialized = false;
+    this._scan(true);
+  }
+
+  start() {
+    this.stop();
+    this._scan(true);
+    this.timer = setInterval(() => this._scan(false), 600);
+  }
+
+  stop() {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+  }
+
+  getHistory() {
+    return this.history.slice();
+  }
+
+  getLatestResponse() {
+    return this.history.length > 0 ? this.history[0] : null;
+  }
+
+  _collectTranscriptFiles() {
+    const found = [];
+    for (const brainDir of this.dirs) {
+      if (!brainDir || !fs.existsSync(brainDir)) continue;
+      let entries;
+      try {
+        entries = fs.readdirSync(brainDir, { withFileTypes: true });
+      } catch (_) {
+        continue;
+      }
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const tPath = path.join(brainDir, entry.name, '.system_generated', 'logs', 'transcript.jsonl');
+        try {
+          const stat = fs.statSync(tPath);
+          found.push({
+            conversationId: entry.name,
+            filePath: tPath,
+            size: stat.size,
+            mtimeMs: stat.mtimeMs,
+          });
+        } catch (_) {
+          // transcript does not exist yet
+        }
+      }
+    }
+    return found;
+  }
+
+  _scan(isInitial) {
+    const files = this._collectTranscriptFiles();
+
+    if (isInitial) {
+      for (const f of files) {
+        this.fileOffsets.set(f.filePath, f.size);
+      }
+      // Seed the latest response from the most recently updated conversation (without auto-popping)
+      const sorted = files.slice().sort((a, b) => b.mtimeMs - a.mtimeMs);
+      if (sorted.length > 0) {
+        this._seedLatestFromFile(sorted[0]);
+      }
+      this.initialized = true;
+      this.onStatus({
+        connected: this.dirs.some((d) => fs.existsSync(d)),
+        watchedCount: files.length,
+      });
+      return;
+    }
+
+    for (const f of files) {
+      const prevOffset = this.fileOffsets.get(f.filePath);
+
+      if (prevOffset === undefined) {
+        // Newly created conversation while Miku is running: read from byte 0
+        this.fileOffsets.set(f.filePath, 0);
+        this._readNewBytes(f, 0);
+      } else if (f.size > prevOffset) {
+        this._readNewBytes(f, prevOffset);
+      } else if (f.size < prevOffset) {
+        this.fileOffsets.set(f.filePath, f.size);
+        this.partialLines.delete(f.filePath);
+      }
+    }
+  }
+
+  _seedLatestFromFile(fileInfo) {
+    try {
+      const readLen = Math.min(fileInfo.size, 256 * 1024);
+      const start = Math.max(0, fileInfo.size - readLen);
+      const fd = fs.openSync(fileInfo.filePath, 'r');
+      const buf = Buffer.alloc(readLen);
+      fs.readSync(fd, buf, 0, readLen, start);
+      fs.closeSync(fd);
+
+      const lines = buf.toString('utf8').split(/\r?\n/);
+      let latestPrompt = '';
+      let latestResponse = null;
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || !line.startsWith('{')) continue;
+        let obj;
+        try {
+          obj = JSON.parse(line);
+        } catch (_) {
+          continue;
+        }
+        if (obj.type === 'USER_INPUT' && obj.source === 'USER_EXPLICIT') {
+          const p = extractUserPrompt(obj.content);
+          if (p) latestPrompt = p;
+        } else if (obj.type === 'PLANNER_RESPONSE' && typeof obj.content === 'string' && obj.content.trim()) {
+          let content = obj.content;
+          if (Array.isArray(obj.truncated_fields) && obj.truncated_fields.includes('content')) {
+            const full = readFullStepContent(fileInfo.filePath, obj.step_index);
+            if (full) content = full;
+          }
+          latestResponse = {
+            id: `${fileInfo.conversationId}:${obj.step_index}`,
+            conversationId: fileInfo.conversationId,
+            prompt: latestPrompt,
+            response: content.trim(),
+            timestamp: obj.created_at || new Date().toISOString(),
+          };
+        }
+      }
+
+      if (latestPrompt) {
+        this.lastPrompts.set(fileInfo.conversationId, latestPrompt);
+      }
+      if (latestResponse) {
+        this.history.unshift(latestResponse);
+      }
+    } catch (_) {
+      // ignore seed errors
+    }
+  }
+
+  _readNewBytes(fileInfo, fromOffset) {
+    const length = fileInfo.size - fromOffset;
+    if (length <= 0) return;
+
+    let chunk = '';
+    try {
+      const fd = fs.openSync(fileInfo.filePath, 'r');
+      const buf = Buffer.alloc(length);
+      fs.readSync(fd, buf, 0, length, fromOffset);
+      fs.closeSync(fd);
+      chunk = buf.toString('utf8');
+      this.fileOffsets.set(fileInfo.filePath, fileInfo.size);
+    } catch (_) {
+      return;
+    }
+
+    const combined = (this.partialLines.get(fileInfo.filePath) || '') + chunk;
+    const lines = combined.split(/\r?\n/);
+    this.partialLines.set(fileInfo.filePath, lines.pop() || '');
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      let entry;
+      try {
+        entry = JSON.parse(line);
+      } catch (_) {
+        continue;
+      }
+      this._handleEntry(fileInfo, entry);
+    }
+  }
+
+  _handleEntry(fileInfo, entry) {
+    const convId = fileInfo.conversationId;
+
+    if (entry.type === 'USER_INPUT' && entry.source === 'USER_EXPLICIT') {
+      const prompt = extractUserPrompt(entry.content);
+      if (!prompt) return;
+      this.lastPrompts.set(convId, prompt);
+      this.onPromptSubmitted({
+        conversationId: convId,
+        prompt,
+        timestamp: entry.created_at || new Date().toISOString(),
+      });
+      return;
+    }
+
+    if (entry.type === 'PLANNER_RESPONSE') {
+      let content = typeof entry.content === 'string' ? entry.content.trim() : '';
+      if (content && Array.isArray(entry.truncated_fields) && entry.truncated_fields.includes('content')) {
+        const full = readFullStepContent(fileInfo.filePath, entry.step_index);
+        if (full) content = full.trim();
+      }
+
+      const toolCalls = Array.isArray(entry.tool_calls) ? entry.tool_calls : [];
+
+      if (content) {
+        const item = {
+          id: `${convId}:${entry.step_index}`,
+          conversationId: convId,
+          prompt: this.lastPrompts.get(convId) || '',
+          response: content,
+          hasToolCalls: toolCalls.length > 0,
+          timestamp: entry.created_at || new Date().toISOString(),
+        };
+        // Avoid duplicates
+        if (!this.history.length || this.history[0].id !== item.id) {
+          this.history.unshift(item);
+          if (this.history.length > 15) this.history.pop();
+        }
+        this.onResponseReceived(item);
+      } else if (toolCalls.length > 0) {
+        const firstTool = toolCalls[0].name || 'tool';
+        const label = TOOL_LABELS[firstTool] || `Memproses (${firstTool})...`;
+        this.onToolActivity({
+          conversationId: convId,
+          toolName: firstTool,
+          label,
+        });
+      }
+    }
+  }
+}
+
+module.exports = { AgyTranscriptWatcher, extractUserPrompt };

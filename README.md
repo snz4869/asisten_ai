@@ -1,0 +1,24 @@
+# MIKU Anime Desktop Companion untuk AGY CLI
+
+Aplikasi **Desktop Companion Anime** mandiri berbasis **Electron** (tanpa browser) sebagai **tools support** untuk **AGY CLI**.
+
+Aplikasi ini **tidak menggantikan AGY CLI** (tidak ada kolom chat Miku)—melainkan memantau aktivitas AGY CLI Anda secara real-time di background:
+- Saat Anda submit prompt di **AGY CLI**, ekspresi anime Miku otomatis berubah ke mode **berpikir** (*thinking*) + menampilkan status proses.
+- Saat **AGY CLI** selesai menjawab, Miku berubah ke ekspresi **ceria/berbicara** (*speaking*) dan memunculkan **bubble chat response** bergaya anime langsung di sampingnya!
+
+## Fitur Utama
+- **3 Ekspresi Anime HD Transparan** (`assets/anime/miku_idle.png`, `miku_thinking.png`, `miku_speaking.png`) dengan animasi mengambang & pixel-accurate click-through di area kosong.
+- **Auto-Sync dengan AGY CLI (Zero Setup):** Otomatis memantau transcript percakapan AGY CLI di `%USERPROFILE%\.gemini\antigravity-cli\brain` (juga mendukung `antigravity` & `antigravity-ide`), serta bisa diubah foldernya lewat **Pengaturan** saat pindah perangkat.
+- **Bubble Chat Response Bergaya Anime:** Menampilkan kutipan prompt Anda, isi jawaban AGY (format Markdown + tombol Copy kode & teks), serta navigasi riwayat (`‹ ›`) untuk melihat beberapa jawaban terakhir.
+- **Interaksi Desktop Mudah:**
+  - **Klik Miku** atau tekan **`Ctrl + Shift + M`** → Tampilkan / sembunyikan bubble response AGY terakhir.
+  - **Drag (seret) Miku** → Pindahkan ke posisi mana saja di layar (bubble ikut mengikuti & posisi tersimpan).
+  - **Klik kanan Miku** → Menu cepat (Pengaturan Path AGY, Ukuran Karakter, Always on Top, Keluar).
+
+## Cara Menjalankan
+1. **Tanpa jendela terminal:** Klik dua kali **[Miku-Desktop.vbs](Miku-Desktop.vbs)** (atau `Miku-Desktop.bat`).
+2. **Lewat terminal:**
+   ```cmd
+   npm start
+   ```
+   *(Di PowerShell: `npm.cmd start`)*
