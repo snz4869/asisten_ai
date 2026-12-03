@@ -1,0 +1,410 @@
+const { execFile } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const MAX_DIFF_BYTES = 256 * 1024; // 256 KB safety cap for previewing untracked/large files
+const MAX_DIFF_LINES = 2500;
+
+function runGit(args, cwd, { maxBuffer = 4 * 1024 * 1024 } = {}) {
+  return new Promise((resolve) => {
+    execFile(
+      'git',
+      ['-c', 'core.quotepath=false', ...args],
+      { cwd, maxBuffer, windowsHide: true, encoding: 'utf8' },
+      (err, stdout, stderr) => {
+        resolve({
+          ok: !err,
+          code: err && typeof err.code === 'number' ? err.code : 0,
+          stdout: stdout || '',
+          stderr: stderr || '',
+        });
+      }
+    );
+  });
+}
+
+function isBufferBinary(buf) {
+  const len = Math.min(buf.length, 4096);
+  for (let i = 0; i < len; i++) {
+    if (buf[i] === 0) return true;
+  }
+  return false;
+}
+
+function parseNumstatZ(output) {
+  // Format with -z:
+  // normal: "<add>\t<del>\t<path>\0"
+  // rename: "<add>\t<del>\t\0<old>\0<new>\0"
+  const map = new Map();
+  if (!output) return map;
+  const parts = output.split('\0');
+  let i = 0;
+  while (i < parts.length) {
+    const token = parts[i];
+    if (!token) {
+      i++;
+      continue;
+    }
+    const m = token.match(/^(\d+|-)\t(\d+|-)\t(.*)$/);
+    if (!m) {
+      i++;
+      continue;
+    }
+    const isBinary = m[1] === '-' || m[2] === '-';
+    const additions = isBinary ? 0 : parseInt(m[1], 10) || 0;
+    const deletions = isBinary ? 0 : parseInt(m[2], 10) || 0;
+    let filePath = m[3];
+    if (filePath === '') {
+      // Rename entry: next two tokens are oldPath and newPath
+      const newPath = parts[i + 2] || parts[i + 1] || '';
+      filePath = newPath;
+      i += 3;
+    } else {
+      i += 1;
+    }
+    if (filePath) {
+      const prev = map.get(filePath);
+      if (prev) {
+        map.set(filePath, {
+          additions: prev.additions + additions,
+          deletions: prev.deletions + deletions,
+          isBinary: prev.isBinary || isBinary,
+        });
+      } else {
+        map.set(filePath, { additions, deletions, isBinary });
+      }
+    }
+  }
+  return map;
+}
+
+function countUntrackedLines(absPath) {
+  try {
+    const stat = fs.statSync(absPath);
+    if (!stat.isFile()) return { additions: 0, isBinary: false, size: 0 };
+    if (stat.size === 0) return { additions: 0, isBinary: false, size: 0 };
+    const fd = fs.openSync(absPath, 'r');
+    const sampleSize = Math.min(stat.size, 4096);
+    const sample = Buffer.alloc(sampleSize);
+    fs.readSync(fd, sample, 0, sampleSize, 0);
+    fs.closeSync(fd);
+    if (isBufferBinary(sample)) {
+      return { additions: 0, isBinary: true, size: stat.size };
+    }
+    if (stat.size > MAX_DIFF_BYTES) {
+      // Estimate line count without reading huge file into memory
+      const avgLineLen = Math.max(1, sample.toString('utf8').split('\n').length - 1);
+      const est = Math.round((stat.size / sampleSize) * avgLineLen);
+      return { additions: Math.max(1, est), isBinary: false, size: stat.size };
+    }
+    const content = fs.readFileSync(absPath, 'utf8');
+    const lines = content.split(/\r?\n/);
+    if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+    return { additions: lines.length, isBinary: false, size: stat.size };
+  } catch (_) {
+    return { additions: 0, isBinary: false, size: 0 };
+  }
+}
+
+function classifyStatus(indexCode, workCode) {
+  if (indexCode === '?' && workCode === '?') return 'U'; // Untracked (new)
+  if (indexCode === '!' && workCode === '!') return '!';
+  if (indexCode === 'U' || workCode === 'U' || (indexCode === 'A' && workCode === 'A') || (indexCode === 'D' && workCode === 'D')) {
+    return 'C'; // Conflict
+  }
+  if (indexCode === 'R' || workCode === 'R') return 'R'; // Renamed
+  if (indexCode === 'A' && workCode === 'D') return 'D';
+  if (indexCode === 'A') return 'A'; // Added (staged new)
+  if (indexCode === 'D' || workCode === 'D') return 'D'; // Deleted
+  if (indexCode === 'M' || workCode === 'M') return 'M'; // Modified
+  return 'M';
+}
+
+function parseStatusZ(output) {
+  // Format with --porcelain=v1 -z:
+  // "XY PATH\0" or for rename/copy: "XY NEW_PATH\0ORIG_PATH\0"
+  const files = [];
+  if (!output) return files;
+  const parts = output.split('\0');
+  let i = 0;
+  while (i < parts.length) {
+    const entry = parts[i];
+    if (!entry || entry.length < 3) {
+      i++;
+      continue;
+    }
+    const indexCode = entry[0];
+    const workCode = entry[1];
+    const filePath = entry.slice(3);
+    let origPath = null;
+    if (indexCode === 'R' || indexCode === 'C' || workCode === 'R' || workCode === 'C') {
+      origPath = parts[i + 1] || null;
+      i += 2;
+    } else {
+      i += 1;
+    }
+    if (!filePath) continue;
+    const status = classifyStatus(indexCode, workCode);
+    const staged = indexCode !== ' ' && indexCode !== '?';
+    const unstaged = workCode !== ' ' && workCode !== '?';
+    files.push({
+      path: filePath,
+      origPath,
+      status,
+      indexCode,
+      workCode,
+      staged,
+      unstaged,
+      untracked: status === 'U',
+      additions: 0,
+      deletions: 0,
+      isBinary: false,
+    });
+  }
+  return files;
+}
+
+async function getGitChanges(cwd) {
+  if (!cwd || !fs.existsSync(cwd)) {
+    return { isRepo: false, error: 'Folder kerja tidak ditemukan.', files: [], totalCount: 0 };
+  }
+
+  const rootRes = await runGit(['rev-parse', '--show-toplevel'], cwd);
+  if (!rootRes.ok || !rootRes.stdout.trim()) {
+    return { isRepo: false, error: 'Folder ini bukan repository Git.', files: [], totalCount: 0 };
+  }
+  const repoRoot = path.resolve(rootRes.stdout.trim());
+
+  const [branchRes, statusRes, headCheck] = await Promise.all([
+    runGit(['rev-parse', '--abbrev-ref', 'HEAD'], repoRoot),
+    runGit(['status', '--porcelain=v1', '-uall', '-z'], repoRoot),
+    runGit(['rev-parse', '--verify', 'HEAD'], repoRoot),
+  ]);
+
+  const hasHead = headCheck.ok;
+  const branch = branchRes.ok && branchRes.stdout.trim() ? branchRes.stdout.trim() : '(initial)';
+  const files = parseStatusZ(statusRes.stdout);
+
+  // Gather numstat against HEAD (or staged+unstaged if unborn)
+  let numstatMap = new Map();
+  if (files.length > 0) {
+    if (hasHead) {
+      const diffStat = await runGit(['diff', 'HEAD', '--numstat', '-z'], repoRoot);
+      numstatMap = parseNumstatZ(diffStat.stdout);
+    } else {
+      const [cachedStat, wtStat] = await Promise.all([
+        runGit(['diff', '--cached', '--numstat', '-z'], repoRoot),
+        runGit(['diff', '--numstat', '-z'], repoRoot),
+      ]);
+      numstatMap = parseNumstatZ(cachedStat.stdout);
+      const wtMap = parseNumstatZ(wtStat.stdout);
+      for (const [k, v] of wtMap.entries()) {
+        const prev = numstatMap.get(k);
+        numstatMap.set(k, prev
+          ? { additions: prev.additions + v.additions, deletions: prev.deletions + v.deletions, isBinary: prev.isBinary || v.isBinary }
+          : v);
+      }
+    }
+  }
+
+  let totalAdditions = 0;
+  let totalDeletions = 0;
+  const counts = { M: 0, A: 0, U: 0, D: 0, R: 0, C: 0 };
+
+  for (const f of files) {
+    if (f.untracked) {
+      const info = countUntrackedLines(path.join(repoRoot, f.path));
+      f.additions = info.additions;
+      f.deletions = 0;
+      f.isBinary = info.isBinary;
+    } else {
+      const st = numstatMap.get(f.path);
+      if (st) {
+        f.additions = st.additions;
+        f.deletions = st.deletions;
+        f.isBinary = st.isBinary;
+      }
+    }
+    totalAdditions += f.additions;
+    totalDeletions += f.deletions;
+    if (counts[f.status] !== undefined) counts[f.status]++;
+  }
+
+  // Sort: modified/added/untracked/deleted alphabetically by path
+  files.sort((a, b) => a.path.localeCompare(b.path));
+
+  return {
+    isRepo: true,
+    repoRoot,
+    repoName: path.basename(repoRoot),
+    branch,
+    hasHead,
+    files,
+    totalCount: files.length,
+    totalAdditions,
+    totalDeletions,
+    counts,
+    updatedAt: Date.now(),
+  };
+}
+
+function parseUnifiedDiff(diffText) {
+  const lines = [];
+  if (!diffText) return { lines, isBinary: false, truncated: false };
+
+  const rawLines = diffText.split(/\r?\n/);
+  let oldLine = 0;
+  let newLine = 0;
+  let inHunk = false;
+  let isBinary = false;
+  let truncated = false;
+
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i];
+    if (line.startsWith('Binary files ') || line.startsWith('GIT binary patch')) {
+      isBinary = true;
+      continue;
+    }
+    if (line.startsWith('@@ ')) {
+      const m = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/);
+      if (m) {
+        oldLine = parseInt(m[1], 10);
+        newLine = parseInt(m[2], 10);
+      }
+      inHunk = true;
+      lines.push({ type: 'hunk', oldNum: '', newNum: '', text: line });
+      continue;
+    }
+    if (!inHunk) continue;
+
+    if (lines.length >= MAX_DIFF_LINES) {
+      truncated = true;
+      break;
+    }
+
+    if (line.startsWith('+')) {
+      lines.push({ type: 'add', oldNum: '', newNum: newLine++, text: line.slice(1) });
+    } else if (line.startsWith('-')) {
+      lines.push({ type: 'del', oldNum: oldLine++, newNum: '', text: line.slice(1) });
+    } else if (line.startsWith('\\')) {
+      lines.push({ type: 'meta', oldNum: '', newNum: '', text: line });
+    } else if (line.startsWith(' ')) {
+      lines.push({ type: 'ctx', oldNum: oldLine++, newNum: newLine++, text: line.slice(1) });
+    } else if (line === '' && i === rawLines.length - 1) {
+      // Trailing newline after split
+    }
+  }
+
+  return { lines, isBinary, truncated };
+}
+
+async function getFileDiff(cwd, filePath, { status = 'M' } = {}) {
+  if (!cwd || !filePath) {
+    return { ok: false, error: 'Parameter tidak valid.' };
+  }
+  const rootRes = await runGit(['rev-parse', '--show-toplevel'], cwd);
+  if (!rootRes.ok || !rootRes.stdout.trim()) {
+    return { ok: false, error: 'Bukan repository Git.' };
+  }
+  const repoRoot = path.resolve(rootRes.stdout.trim());
+  const absPath = path.resolve(repoRoot, filePath);
+
+  // Prevent path traversal outside repoRoot
+  const rel = path.relative(repoRoot, absPath);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+    return { ok: false, error: 'Path di luar repository.' };
+  }
+
+  // Untracked (new) file: synthesize an all-additions diff from disk
+  if (status === 'U') {
+    if (!fs.existsSync(absPath)) {
+      return { ok: true, filePath, absPath, status, lines: [], isBinary: false, empty: true };
+    }
+    try {
+      const stat = fs.statSync(absPath);
+      const sampleSize = Math.min(stat.size, 4096);
+      const fd = fs.openSync(absPath, 'r');
+      const sample = Buffer.alloc(sampleSize);
+      fs.readSync(fd, sample, 0, sampleSize, 0);
+      fs.closeSync(fd);
+
+      if (isBufferBinary(sample)) {
+        return {
+          ok: true,
+          filePath,
+          absPath,
+          status,
+          isBinary: true,
+          fileSize: stat.size,
+          lines: [],
+        };
+      }
+
+      const tooLarge = stat.size > MAX_DIFF_BYTES;
+      const readBytes = tooLarge ? MAX_DIFF_BYTES : stat.size;
+      const buf = Buffer.alloc(readBytes);
+      const fd2 = fs.openSync(absPath, 'r');
+      fs.readSync(fd2, buf, 0, readBytes, 0);
+      fs.closeSync(fd2);
+
+      const content = buf.toString('utf8');
+      const rawLines = content.split(/\r?\n/);
+      if (!tooLarge && rawLines.length > 0 && rawLines[rawLines.length - 1] === '') {
+        rawLines.pop();
+      }
+      const truncated = tooLarge || rawLines.length > MAX_DIFF_LINES;
+      const capped = rawLines.slice(0, MAX_DIFF_LINES);
+      const lines = [
+        { type: 'hunk', oldNum: '', newNum: '', text: `@@ -0,0 +1,${capped.length} @@ (file baru)` },
+        ...capped.map((text, idx) => ({ type: 'add', oldNum: '', newNum: idx + 1, text })),
+      ];
+      return {
+        ok: true,
+        filePath,
+        absPath,
+        status,
+        isBinary: false,
+        truncated,
+        fileSize: stat.size,
+        lines,
+      };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
+
+  // Tracked file: diff against HEAD so both staged & unstaged uncommitted changes show together
+  const headCheck = await runGit(['rev-parse', '--verify', 'HEAD'], repoRoot);
+  let diffRes;
+  if (headCheck.ok) {
+    diffRes = await runGit(['diff', 'HEAD', '--no-color', '-U3', '--', filePath], repoRoot);
+  } else {
+    diffRes = await runGit(['diff', '--cached', '--no-color', '-U3', '--', filePath], repoRoot);
+    if (!diffRes.stdout.trim()) {
+      diffRes = await runGit(['diff', '--no-color', '-U3', '--', filePath], repoRoot);
+    }
+  }
+
+  const parsed = parseUnifiedDiff(diffRes.stdout);
+  let fileSize = null;
+  try {
+    if (fs.existsSync(absPath)) fileSize = fs.statSync(absPath).size;
+  } catch (_) {}
+
+  return {
+    ok: true,
+    filePath,
+    absPath,
+    status,
+    isBinary: parsed.isBinary,
+    truncated: parsed.truncated,
+    fileSize,
+    lines: parsed.lines,
+    empty: !parsed.isBinary && parsed.lines.length === 0,
+  };
+}
+
+module.exports = {
+  getGitChanges,
+  getFileDiff,
+};

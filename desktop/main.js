@@ -10,6 +10,7 @@ const {
   nativeImage,
   protocol,
   net,
+  shell,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -27,6 +28,7 @@ const {
 } = require('./config');
 const { AgyTranscriptWatcher } = require('./agy-watcher');
 const { MiniCmdController } = require('./mini-cmd');
+const { getGitChanges, getFileDiff } = require('./git-changes');
 
 // Register custom asset protocol before app ready so Live2D Cubism 4 loads local models cleanly
 protocol.registerSchemesAsPrivileged([
@@ -60,6 +62,7 @@ let config = null;
 let mascotWin = null;
 let bubbleWin = null;
 let settingsWin = null;
+let changesWin = null;
 let tray = null;
 let watcher = null;
 let miniCmd = null;
@@ -71,6 +74,10 @@ let currentState = 'idle';
 let speakReturnTimer = null;
 let demoTimers = [];
 let cursorTrackTimer = null;
+let changesPollTimer = null;
+let changesPollBusy = false;
+let lastChangesSummary = null;
+let lastChangesKey = '';
 let latestHeaderPayload = null;
 let trayIcon = null;
 
@@ -234,6 +241,14 @@ function broadcastAvatarConfig() {
       assistantName: payload.assistantName,
     };
     bubbleWin.webContents.send('bubble:update', latestHeaderPayload);
+  }
+  if (changesWin && !changesWin.isDestroyed() && lastChangesSummary) {
+    lastChangesSummary = {
+      ...lastChangesSummary,
+      theme: payload.theme,
+      assistantName: payload.assistantName,
+    };
+    changesWin.webContents.send('changes:update', lastChangesSummary);
   }
 }
 
@@ -429,6 +444,7 @@ function ensureMiniCmdController() {
       terminalMode = false;
       terminalFullscreen = false;
       if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
+      updateGitChangesPolling();
       refreshTrayMenu();
     },
   });
@@ -494,12 +510,17 @@ async function openMiniCmdMode({ restart = false, cwd = null, autoYes = null } =
     loading: !ctrl.hasSession || restart || ctrl.autoYes !== activeAutoYes,
     fullscreen: terminalFullscreen,
     autoYes: activeAutoYes,
+    changesCount: (lastChangesSummary && lastChangesSummary.cwd === activeCwd && lastChangesSummary.isRepo)
+      ? lastChangesSummary.totalCount
+      : 0,
     theme,
     assistantName,
   };
   latestHeaderPayload = headerPayload;
   bubbleWin.webContents.send('bubble:update', headerPayload);
   if (!bubbleWin.isVisible()) bubbleWin.show();
+  updateGitChangesPolling();
+  refreshGitChanges({ forceEmit: true });
   refreshTrayMenu();
 
   const resolvedAgy = resolveAgyBinary(config);
@@ -521,6 +542,7 @@ async function openMiniCmdMode({ restart = false, cwd = null, autoYes = null } =
     terminalMode = false;
     terminalFullscreen = false;
     if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
+    updateGitChangesPolling();
     refreshTrayMenu();
     dialog.showErrorBox(
       'Gagal membuka Mini CMD',
@@ -534,6 +556,9 @@ async function openMiniCmdMode({ restart = false, cwd = null, autoYes = null } =
     loading: false,
     fullscreen: terminalFullscreen,
     autoYes: Boolean(config.miniCmdAutoYes),
+    changesCount: (lastChangesSummary && lastChangesSummary.cwd === activeCwd && lastChangesSummary.isRepo)
+      ? lastChangesSummary.totalCount
+      : 0,
   };
   latestHeaderPayload = readyPayload;
   if (bubbleWin && !bubbleWin.isDestroyed()) {
@@ -547,6 +572,7 @@ function hideMiniCmd() {
     terminalMode = false;
     terminalFullscreen = false;
     if (miniCmd) miniCmd.hide();
+    updateGitChangesPolling();
     refreshTrayMenu();
   }
   if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
@@ -657,6 +683,116 @@ function openSettingsWindow() {
   });
 }
 
+async function refreshGitChanges({ forceEmit = false } = {}) {
+  if (changesPollBusy) return lastChangesSummary;
+  changesPollBusy = true;
+  try {
+    const activeCwd = getMiniCmdCwd();
+    const { theme, assistantName } = getActiveThemeInfo();
+    const res = await getGitChanges(activeCwd);
+    const payload = {
+      ...res,
+      cwd: activeCwd,
+      cwdName: path.basename(activeCwd) || activeCwd,
+      theme,
+      assistantName,
+    };
+
+    const prevCount = lastChangesSummary && lastChangesSummary.isRepo ? lastChangesSummary.totalCount : 0;
+    const nextCount = payload.isRepo ? payload.totalCount : 0;
+    const key = JSON.stringify({
+      cwd: activeCwd,
+      isRepo: payload.isRepo,
+      branch: payload.branch,
+      files: (payload.files || []).map((f) => [f.path, f.status, f.staged, f.additions, f.deletions, f.isBinary]),
+    });
+
+    lastChangesSummary = payload;
+    const changed = key !== lastChangesKey;
+    lastChangesKey = key;
+
+    if ((changed || forceEmit) && bubbleWin && !bubbleWin.isDestroyed() && latestHeaderPayload) {
+      latestHeaderPayload = {
+        ...latestHeaderPayload,
+        changesCount: nextCount,
+      };
+      bubbleWin.webContents.send('bubble:update', latestHeaderPayload);
+    }
+
+    if ((changed || forceEmit) && changesWin && !changesWin.isDestroyed()) {
+      changesWin.webContents.send('changes:update', payload);
+    }
+
+    if (prevCount !== nextCount) {
+      refreshTrayMenu();
+    }
+
+    return payload;
+  } catch (err) {
+    return lastChangesSummary || { isRepo: false, error: err.message, files: [], totalCount: 0 };
+  } finally {
+    changesPollBusy = false;
+  }
+}
+
+function updateGitChangesPolling() {
+  const shouldPoll = Boolean(
+    terminalMode || (changesWin && !changesWin.isDestroyed() && changesWin.isVisible())
+  );
+  if (shouldPoll && !changesPollTimer) {
+    changesPollTimer = setInterval(() => {
+      refreshGitChanges();
+    }, 2000);
+  } else if (!shouldPoll && changesPollTimer) {
+    clearInterval(changesPollTimer);
+    changesPollTimer = null;
+  }
+}
+
+function openChangesWindow() {
+  if (changesWin && !changesWin.isDestroyed()) {
+    changesWin.show();
+    changesWin.focus();
+    updateGitChangesPolling();
+    refreshGitChanges({ forceEmit: true });
+    return;
+  }
+
+  changesWin = new BrowserWindow({
+    width: 940,
+    height: 620,
+    minWidth: 660,
+    minHeight: 420,
+    resizable: true,
+    frame: false,
+    backgroundColor: '#0F1228',
+    icon: trayIcon,
+    alwaysOnTop: Boolean(config.alwaysOnTop),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  changesWin.loadFile(path.join(__dirname, 'changes.html'));
+  changesWin.on('closed', () => {
+    changesWin = null;
+    updateGitChangesPolling();
+  });
+
+  updateGitChangesPolling();
+  refreshGitChanges({ forceEmit: true });
+}
+
+function toggleChangesWindow() {
+  if (changesWin && !changesWin.isDestroyed() && changesWin.isVisible()) {
+    changesWin.close();
+  } else {
+    openChangesWindow();
+  }
+}
+
 function startAgyWatcher() {
   const resolved = resolveBrainDirs(config);
   watcher = new AgyTranscriptWatcher({
@@ -671,6 +807,9 @@ function startAgyWatcher() {
     },
     onToolActivity: ({ label }) => {
       setMascotState('thinking', label);
+      if (terminalMode || (changesWin && !changesWin.isDestroyed())) {
+        refreshGitChanges();
+      }
     },
     onQuestionAsked: (item) => {
       clearDemoTimers();
@@ -683,6 +822,9 @@ function startAgyWatcher() {
     onResponseReceived: () => {
       clearDemoTimers();
       setMascotState('speaking', 'Respon baru!');
+      if (terminalMode || (changesWin && !changesWin.isDestroyed())) {
+        refreshGitChanges();
+      }
       if (speakReturnTimer) clearTimeout(speakReturnTimer);
       speakReturnTimer = setTimeout(() => {
         setMascotState('idle', '');
@@ -737,6 +879,7 @@ function applyAlwaysOnTop(val) {
   if (mascotWin && !mascotWin.isDestroyed()) mascotWin.setAlwaysOnTop(config.alwaysOnTop, 'floating');
   if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.setAlwaysOnTop(config.alwaysOnTop, 'floating');
   if (settingsWin && !settingsWin.isDestroyed()) settingsWin.setAlwaysOnTop(config.alwaysOnTop);
+  if (changesWin && !changesWin.isDestroyed()) changesWin.setAlwaysOnTop(config.alwaysOnTop);
   if (miniCmd) miniCmd.setTopmost(config.alwaysOnTop);
   refreshTrayMenu();
 }
@@ -789,6 +932,7 @@ function restartApp() {
 
 function buildMenuTemplate() {
   const mascotVisible = mascotWin && !mascotWin.isDestroyed() && mascotWin.isVisible();
+  const pendingChanges = lastChangesSummary && lastChangesSummary.isRepo ? lastChangesSummary.totalCount : 0;
 
   return [
     {
@@ -796,6 +940,12 @@ function buildMenuTemplate() {
         ? 'Sembunyikan Mini Terminal AGY (Ctrl+Shift+M)'
         : 'Buka Mini Terminal AGY (Ctrl+Shift+M)',
       click: () => toggleMiniCmd(),
+    },
+    {
+      label: pendingChanges > 0
+        ? `Lihat Perubahan Git — ${pendingChanges} file (Ctrl+Shift+G)`
+        : 'Lihat Perubahan Git (Ctrl+Shift+G)',
+      click: () => toggleChangesWindow(),
     },
     ...(terminalMode
       ? [
@@ -904,15 +1054,47 @@ function setupIPC() {
   ipcMain.on('minicmd:hide', () => hideMiniCmd());
   ipcMain.handle('minicmd:open', (_, opts) => openMiniCmdMode(opts || {}));
   ipcMain.handle('minicmd:pick-cwd', async () => {
-    const res = await dialog.showOpenDialog(bubbleWin, {
-      title: 'Pilih Folder Kerja untuk Mini Terminal AGY',
+    const parent = (changesWin && !changesWin.isDestroyed() && changesWin.isFocused())
+      ? changesWin
+      : (bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible() ? bubbleWin : mascotWin);
+    const res = await dialog.showOpenDialog(parent, {
+      title: 'Pilih Folder Kerja untuk Mini Terminal & Git Changes',
       defaultPath: getMiniCmdCwd(),
       properties: ['openDirectory'],
     });
     if (res.canceled || !res.filePaths[0]) return { canceled: true };
     const picked = res.filePaths[0];
-    await openMiniCmdMode({ restart: true, cwd: picked });
+    if (terminalMode) {
+      await openMiniCmdMode({ restart: true, cwd: picked });
+    } else {
+      config.miniCmdCwd = picked;
+      saveConfig(app.getPath('userData'), config);
+    }
+    await refreshGitChanges({ forceEmit: true });
     return { canceled: false, path: picked };
+  });
+
+  ipcMain.on('changes:toggle', () => toggleChangesWindow());
+  ipcMain.on('changes:close', () => {
+    if (changesWin && !changesWin.isDestroyed()) changesWin.close();
+  });
+  ipcMain.handle('changes:get-status', () => refreshGitChanges({ forceEmit: true }));
+  ipcMain.handle('changes:get-diff', (_, payload) => {
+    const { filePath, status } = payload || {};
+    return getFileDiff(getMiniCmdCwd(), filePath, { status });
+  });
+  ipcMain.on('changes:reveal-file', (_, absPath) => {
+    if (!absPath || typeof absPath !== 'string') return;
+    const baseDir = (lastChangesSummary && lastChangesSummary.repoRoot) || getMiniCmdCwd();
+    const resolvedTarget = path.resolve(absPath);
+    const rel = path.relative(path.resolve(baseDir), resolvedTarget);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) return;
+    if (fs.existsSync(resolvedTarget)) {
+      shell.showItemInFolder(resolvedTarget);
+    } else {
+      const parentDir = path.dirname(resolvedTarget);
+      if (fs.existsSync(parentDir)) shell.openPath(parentDir);
+    }
   });
   ipcMain.handle('minicmd:set-autoyes', async (_, enabled) => {
     const next = Boolean(enabled);
@@ -971,6 +1153,9 @@ function setupIPC() {
       loading: false,
       fullscreen: terminalFullscreen,
       autoYes: Boolean(config.miniCmdAutoYes),
+      changesCount: (lastChangesSummary && lastChangesSummary.cwd === activeCwd && lastChangesSummary.isRepo)
+        ? lastChangesSummary.totalCount
+        : 0,
       theme,
       assistantName,
     };
@@ -1117,8 +1302,11 @@ app.whenReady().then(() => {
     globalShortcut.register('CommandOrControl+Shift+M', () => {
       toggleMiniCmd();
     });
+    globalShortcut.register('CommandOrControl+Shift+G', () => {
+      toggleChangesWindow();
+    });
   } catch (err) {
-    console.error('[Shortcut] Failed to register Ctrl+Shift+M:', err.message);
+    console.error('[Shortcut] Failed to register global shortcuts:', err.message);
   }
 });
 
@@ -1126,6 +1314,7 @@ app.on('will-quit', () => {
   clearDemoTimers();
   globalShortcut.unregisterAll();
   if (cursorTrackTimer) clearInterval(cursorTrackTimer);
+  if (changesPollTimer) clearInterval(changesPollTimer);
   if (watcher) watcher.stop();
   if (miniCmd) miniCmd.dispose();
 });

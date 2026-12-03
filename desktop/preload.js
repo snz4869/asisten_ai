@@ -19,6 +19,13 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   toggleMiniCmdFullscreen: () => ipcRenderer.invoke('minicmd:toggle-fullscreen'),
   dragMiniCmd: (delta) => ipcRenderer.send('minicmd:drag', delta),
 
+  // Git Changes & Diff Viewer
+  toggleChanges: () => ipcRenderer.send('changes:toggle'),
+  closeChanges: () => ipcRenderer.send('changes:close'),
+  getGitChanges: () => ipcRenderer.invoke('changes:get-status'),
+  getGitFileDiff: (payload) => ipcRenderer.invoke('changes:get-diff', payload),
+  revealGitFile: (absPath) => ipcRenderer.send('changes:reveal-file', absPath),
+
   // Settings
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (partial) => ipcRenderer.invoke('settings:save', partial),
@@ -50,5 +57,10 @@ contextBridge.exposeInMainWorld('mikuAPI', {
     const handler = (_, payload) => cb(payload);
     ipcRenderer.on('bubble:update', handler);
     return () => ipcRenderer.removeListener('bubble:update', handler);
+  },
+  onGitChangesUpdate: (cb) => {
+    const handler = (_, payload) => cb(payload);
+    ipcRenderer.on('changes:update', handler);
+    return () => ipcRenderer.removeListener('changes:update', handler);
   },
 });

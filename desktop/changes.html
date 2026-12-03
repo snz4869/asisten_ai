@@ -1,0 +1,991 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>Perubahan Belum Di-Commit — MIKU Companion</title>
+  <style>
+    :root {
+      /* Default: Mao Starry Alchemist Theme */
+      --accent: #F4BC66;
+      --accent-soft: rgba(244, 188, 102, 0.16);
+      --accent-border: rgba(244, 188, 102, 0.48);
+      --bg-main: #0F1228;
+      --bg-panel: #141836;
+      --bg-sidebar: #111530;
+      --bg-hover: rgba(244, 188, 102, 0.09);
+      --bg-active: rgba(244, 188, 102, 0.18);
+      --border: rgba(244, 188, 102, 0.22);
+      --text: #F7F4EE;
+      --dim: #9FA6CC;
+      --muted: #6C749B;
+
+      /* IDE Git Status Colors */
+      --st-m: #F4BC66;
+      --st-a: #4ADE80;
+      --st-u: #4ADE80;
+      --st-d: #FB7185;
+      --st-r: #38BDF8;
+      --st-c: #E879F9;
+
+      /* Diff Colors */
+      --diff-add-bg: rgba(74, 222, 128, 0.13);
+      --diff-add-gutter: rgba(74, 222, 128, 0.22);
+      --diff-add-text: #BBF7D0;
+      --diff-del-bg: rgba(251, 113, 133, 0.14);
+      --diff-del-gutter: rgba(251, 113, 133, 0.24);
+      --diff-del-text: #FECDD3;
+      --diff-hunk-bg: rgba(99, 149, 255, 0.14);
+      --diff-hunk-text: #93C5FD;
+    }
+
+    body[data-theme="miku"] {
+      --accent: #00E8FF;
+      --accent-soft: rgba(0, 232, 255, 0.14);
+      --accent-border: rgba(0, 232, 255, 0.48);
+      --bg-main: #080E1E;
+      --bg-panel: #0D162C;
+      --bg-sidebar: #0A1224;
+      --bg-hover: rgba(0, 232, 255, 0.09);
+      --bg-active: rgba(0, 232, 255, 0.18);
+      --border: rgba(0, 232, 255, 0.22);
+      --text: #ECF6FF;
+      --dim: #8DA8C9;
+      --muted: #5B7393;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--bg-main);
+      color: var(--text);
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    .shell {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--accent-border);
+      background: var(--bg-main);
+    }
+
+    /* Titlebar */
+    .titlebar {
+      height: 44px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: linear-gradient(90deg, rgba(244, 188, 102, 0.12), rgba(87, 181, 249, 0.08));
+      border-bottom: 1px solid var(--border);
+      -webkit-app-region: drag;
+      flex-shrink: 0;
+    }
+    body[data-theme="miku"] .titlebar {
+      background: linear-gradient(90deg, rgba(0, 232, 255, 0.12), rgba(255, 77, 184, 0.08));
+    }
+
+    .title-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .title-icon {
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+    .title-text {
+      font-size: 12.5px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      color: var(--accent);
+      white-space: nowrap;
+    }
+    .branch-pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(0, 0, 0, 0.28);
+      color: var(--text);
+      white-space: nowrap;
+      max-width: 180px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .summary-pill {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--dim);
+      white-space: nowrap;
+    }
+    .stat-add { color: var(--st-a); }
+    .stat-del { color: var(--st-d); }
+
+    .title-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      -webkit-app-region: no-drag;
+      flex-shrink: 0;
+    }
+    .btn {
+      height: 26px;
+      padding: 0 9px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: rgba(10, 14, 34, 0.72);
+      color: var(--dim);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.14s;
+    }
+    .btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .btn.active {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .btn.close:hover {
+      border-color: #FB7185;
+      color: #FECDD3;
+      background: rgba(251, 113, 133, 0.22);
+    }
+
+    /* Main Split Workspace */
+    .workspace {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+    }
+
+    /* Left Sidebar: Changed Files */
+    .sidebar {
+      width: 280px;
+      min-width: 210px;
+      max-width: 440px;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .sidebar-top {
+      padding: 8px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .search-input {
+      width: 100%;
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: rgba(6, 9, 22, 0.72);
+      color: var(--text);
+      font-size: 12px;
+      outline: none;
+    }
+    .search-input:focus {
+      border-color: var(--accent);
+    }
+    .search-input::placeholder {
+      color: var(--muted);
+    }
+
+    .filter-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .chip {
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--dim);
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: all 0.12s;
+    }
+    .chip:hover {
+      background: var(--bg-hover);
+      color: var(--text);
+    }
+    .chip.active {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .chip .cnt {
+      opacity: 0.8;
+      font-size: 10px;
+    }
+
+    .file-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 4px;
+    }
+    .file-list::-webkit-scrollbar,
+    .diff-scroll::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    .file-list::-webkit-scrollbar-thumb,
+    .diff-scroll::-webkit-scrollbar-thumb {
+      background: rgba(160, 174, 210, 0.22);
+      border-radius: 4px;
+    }
+    .file-list::-webkit-scrollbar-thumb:hover,
+    .diff-scroll::-webkit-scrollbar-thumb:hover {
+      background: rgba(160, 174, 210, 0.38);
+    }
+
+    .file-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 8px;
+      border-radius: 7px;
+      cursor: pointer;
+      border: 1px solid transparent;
+      margin-bottom: 2px;
+      transition: background 0.1s;
+    }
+    .file-item:hover {
+      background: var(--bg-hover);
+    }
+    .file-item.active {
+      background: var(--bg-active);
+      border-color: var(--accent-border);
+    }
+
+    .badge {
+      width: 20px;
+      height: 20px;
+      border-radius: 5px;
+      font-size: 10.5px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      font-family: Consolas, monospace;
+    }
+    .badge-M { background: rgba(244, 188, 102, 0.18); color: var(--st-m); border: 1px solid rgba(244, 188, 102, 0.35); }
+    .badge-A, .badge-U { background: rgba(74, 222, 128, 0.16); color: var(--st-a); border: 1px solid rgba(74, 222, 128, 0.35); }
+    .badge-D { background: rgba(251, 113, 133, 0.18); color: var(--st-d); border: 1px solid rgba(251, 113, 133, 0.35); }
+    .badge-R { background: rgba(56, 189, 248, 0.18); color: var(--st-r); border: 1px solid rgba(56, 189, 248, 0.35); }
+    .badge-C { background: rgba(232, 121, 249, 0.18); color: var(--st-c); border: 1px solid rgba(232, 121, 249, 0.35); }
+
+    .file-meta {
+      flex: 1;
+      min-width: 0;
+    }
+    .file-name {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .file-item.status-D .file-name {
+      text-decoration: line-through;
+      opacity: 0.78;
+    }
+    .file-dir {
+      font-size: 10.5px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 1px;
+    }
+
+    .file-stats {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+      flex-shrink: 0;
+      font-family: Consolas, monospace;
+      font-size: 10.5px;
+    }
+    .file-stat-nums {
+      display: flex;
+      gap: 4px;
+    }
+    .staged-tag {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      font-size: 9px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      padding: 1px 4px;
+      border-radius: 3px;
+      background: rgba(74, 222, 128, 0.15);
+      color: var(--st-a);
+    }
+
+    /* Right Panel: Diff Viewer */
+    .diff-pane {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      background: var(--bg-panel);
+    }
+
+    .diff-header {
+      min-height: 40px;
+      padding: 6px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: rgba(0, 0, 0, 0.16);
+      flex-shrink: 0;
+    }
+    .diff-file-info {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .diff-path {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      font-family: Consolas, 'Cascadia Code', monospace;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      user-select: text;
+    }
+    .diff-status-label {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+    .diff-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+
+    .diff-scroll {
+      flex: 1;
+      overflow: auto;
+      user-select: text;
+    }
+
+    .diff-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: 'Cascadia Code', Consolas, 'Courier New', monospace;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    .diff-table tr.row-add { background: var(--diff-add-bg); }
+    .diff-table tr.row-del { background: var(--diff-del-bg); }
+    .diff-table tr.row-hunk { background: var(--diff-hunk-bg); }
+    .diff-table tr.row-meta { background: rgba(255, 255, 255, 0.03); }
+
+    .diff-table td {
+      vertical-align: top;
+      padding: 0 6px;
+    }
+    .diff-table td.ln {
+      width: 46px;
+      min-width: 46px;
+      text-align: right;
+      color: var(--muted);
+      user-select: none;
+      border-right: 1px solid rgba(255, 255, 255, 0.06);
+      font-size: 11px;
+    }
+    .diff-table tr.row-add td.ln { background: var(--diff-add-gutter); color: var(--st-a); }
+    .diff-table tr.row-del td.ln { background: var(--diff-del-gutter); color: var(--st-d); }
+    .diff-table tr.row-hunk td.ln { color: var(--diff-hunk-text); }
+
+    .diff-table td.sign {
+      width: 20px;
+      min-width: 20px;
+      text-align: center;
+      user-select: none;
+      font-weight: 700;
+    }
+    .diff-table tr.row-add td.sign { color: var(--st-a); }
+    .diff-table tr.row-del td.sign { color: var(--st-d); }
+
+    .diff-table td.code {
+      white-space: pre;
+      padding-left: 4px;
+      padding-right: 14px;
+      color: var(--text);
+    }
+    .diff-table.wrap td.code {
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .diff-table tr.row-add td.code { color: var(--diff-add-text); }
+    .diff-table tr.row-del td.code { color: var(--diff-del-text); }
+    .diff-table tr.row-hunk td.code {
+      color: var(--diff-hunk-text);
+      font-weight: 600;
+      padding-top: 3px;
+      padding-bottom: 3px;
+    }
+    .diff-table tr.row-meta td.code { color: var(--muted); font-style: italic; }
+
+    .notice-banner {
+      padding: 7px 12px;
+      font-size: 11.5px;
+      color: var(--st-m);
+      background: rgba(244, 188, 102, 0.1);
+      border-bottom: 1px solid rgba(244, 188, 102, 0.25);
+    }
+
+    /* Empty / Status States */
+    .empty-state {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 28px;
+      gap: 10px;
+      color: var(--dim);
+    }
+    .empty-icon {
+      font-size: 32px;
+      opacity: 0.85;
+    }
+    .empty-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .empty-desc {
+      font-size: 12px;
+      color: var(--dim);
+      max-width: 380px;
+      line-height: 1.5;
+    }
+
+    /* Footer */
+    .statusbar {
+      height: 24px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 10.5px;
+      color: var(--muted);
+      background: rgba(0, 0, 0, 0.26);
+      border-top: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .live-dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--st-a);
+      box-shadow: 0 0 6px var(--st-a);
+      margin-right: 5px;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body data-theme="mao">
+  <div class="shell">
+    <div class="titlebar">
+      <div class="title-left">
+        <span class="title-icon">±</span>
+        <span id="title-text" class="title-text">PERUBAHAN GIT</span>
+        <span id="branch-pill" class="branch-pill">-</span>
+        <span id="summary-pill" class="summary-pill"></span>
+      </div>
+      <div class="title-actions">
+        <button id="btn-cwd" class="btn" title="Ganti folder kerja">📁 Folder</button>
+        <button id="btn-refresh" class="btn" title="Muat ulang sekarang (F5)">↻ Refresh</button>
+        <button id="btn-close" class="btn close" title="Tutup (Esc)">✕</button>
+      </div>
+    </div>
+
+    <div class="workspace">
+      <aside class="sidebar">
+        <div class="sidebar-top">
+          <input id="inp-search" class="search-input" type="text" placeholder="Cari file berubah..." />
+          <div id="filter-row" class="filter-row">
+            <button class="chip active" data-filter="ALL">Semua <span class="cnt" id="cnt-all">0</span></button>
+            <button class="chip" data-filter="M">Diubah <span class="cnt" id="cnt-m">0</span></button>
+            <button class="chip" data-filter="ADD">Baru <span class="cnt" id="cnt-add">0</span></button>
+            <button class="chip" data-filter="D">Dihapus <span class="cnt" id="cnt-d">0</span></button>
+          </div>
+        </div>
+        <div id="file-list" class="file-list"></div>
+      </aside>
+
+      <main class="diff-pane">
+        <div id="diff-header" class="diff-header" style="display: none;">
+          <div class="diff-file-info">
+            <span id="diff-status-badge" class="diff-status-label"></span>
+            <span id="diff-path" class="diff-path"></span>
+          </div>
+          <div class="diff-actions">
+            <button id="btn-wrap" class="btn" title="Wrap baris panjang">Wrap</button>
+            <button id="btn-copy" class="btn" title="Salin path file">Copy Path</button>
+            <button id="btn-reveal" class="btn" title="Tampilkan di File Explorer">Explorer</button>
+          </div>
+        </div>
+        <div id="diff-notice" class="notice-banner" style="display: none;"></div>
+        <div id="diff-scroll" class="diff-scroll">
+          <div class="empty-state">
+            <div class="empty-icon">✦</div>
+            <div class="empty-title">Memeriksa perubahan Git...</div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <div class="statusbar">
+      <div><span class="live-dot"></span><span id="status-left">Auto-sync aktif (setiap 2 detik)</span></div>
+      <div id="status-right">↑↓ Pilih file • F5 Refresh • Esc Tutup</div>
+    </div>
+  </div>
+
+  <script>
+    const titleText = document.getElementById('title-text');
+    const branchPill = document.getElementById('branch-pill');
+    const summaryPill = document.getElementById('summary-pill');
+    const btnCwd = document.getElementById('btn-cwd');
+    const btnRefresh = document.getElementById('btn-refresh');
+    const btnClose = document.getElementById('btn-close');
+    const inpSearch = document.getElementById('inp-search');
+    const filterRow = document.getElementById('filter-row');
+    const fileListEl = document.getElementById('file-list');
+    const diffHeaderEl = document.getElementById('diff-header');
+    const diffStatusBadge = document.getElementById('diff-status-badge');
+    const diffPathEl = document.getElementById('diff-path');
+    const diffNoticeEl = document.getElementById('diff-notice');
+    const diffScrollEl = document.getElementById('diff-scroll');
+    const btnWrap = document.getElementById('btn-wrap');
+    const btnCopy = document.getElementById('btn-copy');
+    const btnReveal = document.getElementById('btn-reveal');
+    const statusLeft = document.getElementById('status-left');
+
+    const cntAll = document.getElementById('cnt-all');
+    const cntM = document.getElementById('cnt-m');
+    const cntAdd = document.getElementById('cnt-add');
+    const cntD = document.getElementById('cnt-d');
+
+    let latestSummary = null;
+    let activeFilter = 'ALL';
+    let searchQuery = '';
+    let selectedPath = null;
+    let selectedAbsPath = null;
+    let wrapLines = false;
+    let lastDiffSignature = '';
+    let loadingDiffToken = 0;
+
+    const STATUS_LABELS = {
+      M: 'Diubah',
+      A: 'Ditambahkan',
+      U: 'File Baru',
+      D: 'Dihapus',
+      R: 'Renamed',
+      C: 'Konflik',
+    };
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function formatBytes(bytes) {
+      if (bytes == null) return '';
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function splitPath(relPath) {
+      const norm = String(relPath || '').replace(/\\/g, '/');
+      const idx = norm.lastIndexOf('/');
+      if (idx === -1) return { name: norm, dir: '' };
+      return { name: norm.slice(idx + 1), dir: norm.slice(0, idx) };
+    }
+
+    function getFilteredFiles() {
+      if (!latestSummary || !latestSummary.isRepo) return [];
+      const q = searchQuery.trim().toLowerCase();
+      return (latestSummary.files || []).filter((f) => {
+        if (activeFilter === 'M' && f.status !== 'M' && f.status !== 'R') return false;
+        if (activeFilter === 'ADD' && f.status !== 'A' && f.status !== 'U') return false;
+        if (activeFilter === 'D' && f.status !== 'D') return false;
+        if (q && !f.path.toLowerCase().includes(q)) return false;
+        return true;
+      });
+    }
+
+    function renderFileList() {
+      if (!latestSummary || !latestSummary.isRepo) {
+        fileListEl.innerHTML = '';
+        return;
+      }
+      const files = getFilteredFiles();
+      if (files.length === 0) {
+        const msg = (latestSummary.files || []).length === 0
+          ? 'Working tree bersih'
+          : 'Tidak ada file yang cocok';
+        fileListEl.innerHTML = `<div class="empty-state" style="padding:24px 12px;"><div class="empty-desc">${msg}</div></div>`;
+        return;
+      }
+
+      const frag = document.createDocumentFragment();
+      for (const f of files) {
+        const { name, dir } = splitPath(f.path);
+        const item = document.createElement('div');
+        item.className = `file-item status-${f.status}${f.path === selectedPath ? ' active' : ''}`;
+        item.dataset.path = f.path;
+        item.title = f.origPath ? `${f.origPath} → ${f.path}` : f.path;
+
+        const statsHtml = f.isBinary
+          ? '<span style="color:var(--muted)">bin</span>'
+          : `${f.additions ? `<span class="stat-add">+${f.additions}</span>` : ''}${f.deletions ? `<span class="stat-del">-${f.deletions}</span>` : ''}`;
+
+        item.innerHTML = `
+          <span class="badge badge-${f.status}">${f.status}</span>
+          <div class="file-meta">
+            <div class="file-name">${escapeHtml(name)}</div>
+            ${dir ? `<div class="file-dir">${escapeHtml(dir)}</div>` : ''}
+          </div>
+          <div class="file-stats">
+            <div class="file-stat-nums">${statsHtml}</div>
+            ${f.staged ? '<span class="staged-tag">staged</span>' : ''}
+          </div>
+        `;
+
+        item.addEventListener('click', () => {
+          selectFile(f.path, true);
+        });
+        frag.appendChild(item);
+      }
+
+      fileListEl.innerHTML = '';
+      fileListEl.appendChild(frag);
+    }
+
+    async function selectFile(filePath, resetScroll = false) {
+      const files = (latestSummary && latestSummary.files) || [];
+      const fileObj = files.find((f) => f.path === filePath);
+      if (!fileObj) {
+        selectedPath = null;
+        selectedAbsPath = null;
+        lastDiffSignature = '';
+        diffHeaderEl.style.display = 'none';
+        diffNoticeEl.style.display = 'none';
+        renderEmptyDiff();
+        return;
+      }
+
+      const changedSelection = selectedPath !== filePath;
+      selectedPath = filePath;
+
+      // Update active highlight without re-rendering the whole list if already rendered
+      for (const el of fileListEl.querySelectorAll('.file-item')) {
+        el.classList.toggle('active', el.dataset.path === selectedPath);
+      }
+
+      diffHeaderEl.style.display = 'flex';
+      diffStatusBadge.className = `diff-status-label badge-${fileObj.status}`;
+      diffStatusBadge.textContent = `${fileObj.status} • ${STATUS_LABELS[fileObj.status] || fileObj.status}`;
+      diffPathEl.textContent = fileObj.origPath ? `${fileObj.origPath} → ${fileObj.path}` : fileObj.path;
+
+      const token = ++loadingDiffToken;
+      const res = await window.mikuAPI.getGitFileDiff({
+        filePath: fileObj.path,
+        status: fileObj.status,
+      });
+      if (token !== loadingDiffToken) return;
+
+      if (!res || !res.ok) {
+        lastDiffSignature = '';
+        diffNoticeEl.style.display = 'none';
+        diffScrollEl.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-icon">⚠</div>
+            <div class="empty-title">Gagal memuat diff</div>
+            <div class="empty-desc">${escapeHtml((res && res.error) || 'Terjadi kesalahan.')}</div>
+          </div>`;
+        return;
+      }
+
+      selectedAbsPath = res.absPath || null;
+
+      // Skip DOM replacement if diff content is identical (preserves scroll position during live polling)
+      const sig = JSON.stringify([fileObj.path, fileObj.status, res.isBinary, res.truncated, res.lines ? res.lines.length : 0, res.lines && res.lines.length ? res.lines[res.lines.length - 1].text : '', res.lines ? res.lines.map((l) => l.type + l.text).join('\n') : '']);
+      if (!changedSelection && !resetScroll && sig === lastDiffSignature) {
+        return;
+      }
+      lastDiffSignature = sig;
+
+      const prevScrollTop = changedSelection || resetScroll ? 0 : diffScrollEl.scrollTop;
+
+      if (res.truncated) {
+        diffNoticeEl.style.display = 'block';
+        diffNoticeEl.textContent = `Pratinjau dipotong agar tetap ringan (ukuran file ${formatBytes(res.fileSize)}).`;
+      } else {
+        diffNoticeEl.style.display = 'none';
+      }
+
+      if (res.isBinary) {
+        diffScrollEl.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-icon">📦</div>
+            <div class="empty-title">File Binary (${STATUS_LABELS[fileObj.status] || fileObj.status})</div>
+            <div class="empty-desc">${escapeHtml(fileObj.path)}${res.fileSize != null ? ` — ${formatBytes(res.fileSize)}` : ''}</div>
+          </div>`;
+        return;
+      }
+
+      if (!res.lines || res.lines.length === 0) {
+        diffScrollEl.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-icon">📄</div>
+            <div class="empty-title">Tidak ada perubahan teks</div>
+            <div class="empty-desc">File kosong atau hanya perubahan mode/permission.</div>
+          </div>`;
+        return;
+      }
+
+      const rows = [];
+      for (const line of res.lines) {
+        const sign = line.type === 'add' ? '+' : line.type === 'del' ? '-' : '';
+        rows.push(
+          `<tr class="row-${line.type}">` +
+            `<td class="ln">${line.oldNum}</td>` +
+            `<td class="ln">${line.newNum}</td>` +
+            `<td class="sign">${sign}</td>` +
+            `<td class="code">${escapeHtml(line.text)}</td>` +
+          `</tr>`
+        );
+      }
+
+      diffScrollEl.innerHTML = `<table class="diff-table${wrapLines ? ' wrap' : ''}"><tbody>${rows.join('')}</tbody></table>`;
+      diffScrollEl.scrollTop = prevScrollTop;
+    }
+
+    function renderEmptyDiff() {
+      if (!latestSummary) return;
+      if (!latestSummary.isRepo) {
+        diffHeaderEl.style.display = 'none';
+        diffNoticeEl.style.display = 'none';
+        diffScrollEl.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-icon">📁</div>
+            <div class="empty-title">${escapeHtml(latestSummary.error || 'Bukan Repository Git')}</div>
+            <div class="empty-desc">Pilih folder project yang menggunakan Git untuk memantau perubahan yang belum di-commit.</div>
+          </div>`;
+        return;
+      }
+
+      if ((latestSummary.files || []).length === 0) {
+        diffHeaderEl.style.display = 'none';
+        diffNoticeEl.style.display = 'none';
+        diffScrollEl.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-icon">✨</div>
+            <div class="empty-title">Semua Perubahan Sudah Bersih</div>
+            <div class="empty-desc">Belum ada file yang diubah, ditambah, atau dihapus di branch <strong>${escapeHtml(latestSummary.branch || '')}</strong>. Panel ini otomatis ter-update saat AI mengedit file.</div>
+          </div>`;
+        return;
+      }
+
+      diffHeaderEl.style.display = 'none';
+      diffNoticeEl.style.display = 'none';
+      diffScrollEl.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-icon">←</div>
+          <div class="empty-title">Pilih file di sebelah kiri</div>
+          <div class="empty-desc">Klik salah satu file untuk melihat detail baris yang ditambah atau dihapus.</div>
+        </div>`;
+    }
+
+    function applySummary(data) {
+      if (!data) return;
+      if (data.theme) {
+        document.body.setAttribute('data-theme', data.theme);
+      }
+      latestSummary = data;
+
+      if (!data.isRepo) {
+        titleText.textContent = 'PERUBAHAN GIT';
+        branchPill.textContent = data.cwdName || 'Bukan Git';
+        summaryPill.innerHTML = '';
+        cntAll.textContent = '0';
+        cntM.textContent = '0';
+        cntAdd.textContent = '0';
+        cntD.textContent = '0';
+        selectedPath = null;
+        renderFileList();
+        renderEmptyDiff();
+        statusLeft.textContent = data.cwd || 'Tidak ada folder aktif';
+        return;
+      }
+
+      titleText.textContent = `${(data.repoName || 'REPO').toUpperCase()} // PERUBAHAN`;
+      branchPill.textContent = `⎇ ${data.branch}`;
+      summaryPill.innerHTML =
+        `<span>${data.totalCount} file</span>` +
+        `<span class="stat-add">+${data.totalAdditions || 0}</span>` +
+        `<span class="stat-del">-${data.totalDeletions || 0}</span>`;
+
+      const counts = data.counts || {};
+      cntAll.textContent = String(data.totalCount || 0);
+      cntM.textContent = String((counts.M || 0) + (counts.R || 0));
+      cntAdd.textContent = String((counts.A || 0) + (counts.U || 0));
+      cntD.textContent = String(counts.D || 0);
+
+      const nowStr = new Date().toLocaleTimeString('id-ID', { hour12: false });
+      statusLeft.textContent = `${data.repoRoot} • Diperbarui ${nowStr}`;
+
+      renderFileList();
+
+      const filtered = getFilteredFiles();
+      const stillExists = selectedPath && (data.files || []).some((f) => f.path === selectedPath);
+      if (stillExists) {
+        selectFile(selectedPath, false);
+      } else if (filtered.length > 0) {
+        selectFile(filtered[0].path, true);
+      } else if ((data.files || []).length > 0) {
+        selectFile(data.files[0].path, true);
+      } else {
+        selectedPath = null;
+        lastDiffSignature = '';
+        renderEmptyDiff();
+      }
+    }
+
+    async function refreshNow() {
+      const data = await window.mikuAPI.getGitChanges();
+      applySummary(data);
+    }
+
+    btnRefresh.addEventListener('click', () => refreshNow());
+    btnCwd.addEventListener('click', async () => {
+      await window.mikuAPI.pickMiniCmdCwd();
+      refreshNow();
+    });
+    btnClose.addEventListener('click', () => window.mikuAPI.closeChanges());
+
+    btnWrap.addEventListener('click', () => {
+      wrapLines = !wrapLines;
+      btnWrap.classList.toggle('active', wrapLines);
+      const tbl = diffScrollEl.querySelector('.diff-table');
+      if (tbl) tbl.classList.toggle('wrap', wrapLines);
+    });
+
+    btnCopy.addEventListener('click', async () => {
+      if (!selectedPath) return;
+      try {
+        await navigator.clipboard.writeText(selectedPath);
+        const orig = btnCopy.textContent;
+        btnCopy.textContent = 'Disalin!';
+        setTimeout(() => { btnCopy.textContent = orig; }, 1200);
+      } catch (_) {}
+    });
+
+    btnReveal.addEventListener('click', () => {
+      if (selectedAbsPath) {
+        window.mikuAPI.revealGitFile(selectedAbsPath);
+      }
+    });
+
+    inpSearch.addEventListener('input', () => {
+      searchQuery = inpSearch.value;
+      renderFileList();
+    });
+
+    filterRow.addEventListener('click', (e) => {
+      const chip = e.target.closest('.chip');
+      if (!chip) return;
+      activeFilter = chip.dataset.filter || 'ALL';
+      for (const c of filterRow.querySelectorAll('.chip')) {
+        c.classList.toggle('active', c === chip);
+      }
+      renderFileList();
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        window.mikuAPI.closeChanges();
+        return;
+      }
+      if (e.key === 'F5') {
+        e.preventDefault();
+        refreshNow();
+        return;
+      }
+      if (document.activeElement === inpSearch) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const files = getFilteredFiles();
+        if (!files.length) return;
+        e.preventDefault();
+        const idx = files.findIndex((f) => f.path === selectedPath);
+        const nextIdx = e.key === 'ArrowDown'
+          ? (idx < 0 ? 0 : Math.min(files.length - 1, idx + 1))
+          : (idx <= 0 ? 0 : idx - 1);
+        selectFile(files[nextIdx].path, true);
+        const activeEl = fileListEl.querySelector('.file-item.active');
+        if (activeEl) activeEl.scrollIntoView({ block: 'nearest' });
+      }
+    });
+
+    window.mikuAPI.onGitChangesUpdate((data) => applySummary(data));
+    refreshNow();
+  </script>
+</body>
+</html>

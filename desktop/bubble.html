@@ -165,10 +165,41 @@
       background: rgba(255, 65, 110, 0.22);
     }
     .mini-btn.cwd-btn {
-      max-width: 190px;
+      max-width: 150px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+    .mini-btn.changes-btn {
+      gap: 4px;
+      padding: 0 7px;
+    }
+    .mini-btn.changes-btn.has-changes {
+      border-color: rgba(74, 222, 128, 0.55);
+      color: #86EFAC;
+      background: rgba(74, 222, 128, 0.14);
+    }
+    .mini-btn.changes-btn.has-changes:hover {
+      border-color: #4ADE80;
+      color: #BBF7D0;
+      background: rgba(74, 222, 128, 0.22);
+    }
+    .changes-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 16px;
+      height: 15px;
+      padding: 0 4px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 800;
+      background: rgba(255, 255, 255, 0.1);
+      color: var(--text-dim);
+    }
+    .mini-btn.changes-btn.has-changes .changes-badge {
+      background: rgba(74, 222, 128, 0.28);
+      color: #DCFCE7;
     }
 
     .mini-check {
@@ -226,6 +257,10 @@
         </div>
         <div class="header-actions">
           <button id="btn-cmd-cwd" class="mini-btn cwd-btn" title="Pilih folder kerja Mini CMD"></button>
+          <button id="btn-cmd-changes" class="mini-btn changes-btn" title="Lihat perubahan Git yang belum di-commit (Ctrl+Shift+G)">
+            <span>± Changes</span>
+            <span id="changes-badge" class="changes-badge">0</span>
+          </button>
           <label id="lbl-cmd-autoyes" class="mini-check" title="Auto Yes: jalankan AGY dengan --dangerously-skip-permissions (ubah akan me-restart sesi CMD)">
             <input id="chk-cmd-autoyes" type="checkbox" />
             <span>Auto Yes</span>
@@ -243,6 +278,8 @@
     const cmdHeader = document.getElementById('cmd-header');
     const headerTitle = document.getElementById('header-title');
     const btnCmdCwd = document.getElementById('btn-cmd-cwd');
+    const btnCmdChanges = document.getElementById('btn-cmd-changes');
+    const changesBadge = document.getElementById('changes-badge');
     const lblCmdAutoYes = document.getElementById('lbl-cmd-autoyes');
     const chkCmdAutoYes = document.getElementById('chk-cmd-autoyes');
     const btnCmdRestart = document.getElementById('btn-cmd-restart');
@@ -275,6 +312,13 @@
       btnCmdCwd.textContent = `📁 ${data.cwdName || 'Folder'}`;
       btnCmdCwd.title = `Folder kerja: ${data.cwd || ''}\nKlik untuk ganti folder`;
 
+      const changesCount = Number(data.changesCount) || 0;
+      changesBadge.textContent = String(changesCount);
+      btnCmdChanges.classList.toggle('has-changes', changesCount > 0);
+      btnCmdChanges.title = changesCount > 0
+        ? `${changesCount} file berubah belum di-commit — Klik untuk lihat diff (Ctrl+Shift+G)`
+        : 'Belum ada perubahan Git — Klik untuk buka panel Changes (Ctrl+Shift+G)';
+
       chkCmdAutoYes.checked = isAutoYes;
       chkCmdAutoYes.disabled = isLoading;
       lblCmdAutoYes.classList.toggle('active', isAutoYes);
@@ -286,6 +330,10 @@
 
     btnCmdCwd.addEventListener('click', () => {
       window.mikuAPI.pickMiniCmdCwd();
+    });
+
+    btnCmdChanges.addEventListener('click', () => {
+      window.mikuAPI.toggleChanges();
     });
 
     chkCmdAutoYes.addEventListener('change', () => {
