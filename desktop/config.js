@@ -69,7 +69,7 @@ function detectAgyBinary() {
 function getDefaultConfig() {
   return {
     agyBrainDir: '', // Empty = auto-detect (~/.gemini/antigravity-cli/brain)
-    agyPath: '', // Empty = auto-detect agy.exe for replying to questions/confirmations
+    agyPath: '', // Empty = auto-detect agy.exe for Mini CMD
     miniCmdCwd: '', // Empty = workspace root; remembered when user picks folder in Mini CMD
     miniCmdAutoYes: false, // Launch AGY in Mini CMD with --dangerously-skip-permissions
     avatarMode: 'live2d', // 'live2d' | 'anime2d'
@@ -78,8 +78,6 @@ function getDefaultConfig() {
     alwaysOnTop: true,
     mascotSize: 'normal', // 'small' | 'normal' | 'large'
     mascotPos: null, // { x, y }
-    autoHideBubbleSec: 0,
-    showToolStatus: true,
   };
 }
 

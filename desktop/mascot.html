@@ -232,7 +232,7 @@
 </head>
 <body>
   <div class="stage">
-    <div id="char-wrap" class="char-wrap mode-live2d" data-state="idle" title="Klik: Lihat Response AGY | Drag: Pindah | Klik Kanan: Menu">
+    <div id="char-wrap" class="char-wrap mode-live2d" data-state="idle" title="Klik: Buka/Tutup Mini CMD AGY | Drag: Pindah | Klik Kanan: Menu">
       <canvas id="live2d-canvas"></canvas>
 
       <div class="anime-layer">
@@ -602,7 +602,7 @@
         if (activeMode === 'live2d' && live2dModel && currentState === 'idle') {
           try { live2dModel.tap(e.clientX, e.clientY); } catch (_) {}
         }
-        window.mikuAPI.toggleBubble();
+        window.mikuAPI.toggleMiniCmd();
       }
     });
 
