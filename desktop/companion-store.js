@@ -43,6 +43,8 @@ function getDefaultHubData() {
       projects: {},
     },
     reminders: [],
+    windowPresets: [],
+    lastOcr: null,
   };
 }
 
@@ -92,6 +94,33 @@ function sanitizeReminder(rem) {
   };
 }
 
+function sanitizeWindowPreset(p) {
+  if (!p || typeof p !== 'object') return null;
+  const name = typeof p.name === 'string' ? p.name.trim().slice(0, 60) : '';
+  const windows = Array.isArray(p.windows)
+    ? p.windows
+      .filter((w) => w && typeof w.processName === 'string' && w.processName.trim())
+      .slice(0, 30)
+      .map((w) => ({
+        processName: w.processName.trim().slice(0, 80),
+        title: typeof w.title === 'string' ? w.title.trim().slice(0, 120) : '',
+        className: typeof w.className === 'string' ? w.className.slice(0, 80) : '',
+        x: Math.round(Number(w.x) || 0),
+        y: Math.round(Number(w.y) || 0),
+        width: Math.max(120, Math.round(Number(w.width) || 600)),
+        height: Math.max(80, Math.round(Number(w.height) || 400)),
+        maximized: Boolean(w.maximized),
+      }))
+    : [];
+  if (!name || windows.length === 0) return null;
+  return {
+    id: typeof p.id === 'string' && p.id ? p.id : makeId('preset'),
+    name,
+    windows,
+    updatedAt: Number(p.updatedAt) || Date.now(),
+  };
+}
+
 function loadHubData(userDataDir) {
   const defaults = getDefaultHubData();
   if (!userDataDir) return defaults;
@@ -119,6 +148,20 @@ function loadHubData(userDataDir) {
       ? raw.reminders.map(sanitizeReminder).filter(Boolean).slice(0, 80)
       : [];
 
+    const windowPresets = Array.isArray(raw && raw.windowPresets)
+      ? raw.windowPresets.map(sanitizeWindowPreset).filter(Boolean).slice(0, 15)
+      : [];
+
+    const rawOcr = raw && raw.lastOcr && typeof raw.lastOcr === 'object' ? raw.lastOcr : null;
+    const lastOcr = rawOcr && typeof rawOcr.text === 'string'
+      ? {
+          text: rawOcr.text.slice(0, 20000),
+          lineCount: Number(rawOcr.lineCount) || 0,
+          language: typeof rawOcr.language === 'string' ? rawOcr.language : '',
+          timestamp: Number(rawOcr.timestamp) || 0,
+        }
+      : null;
+
     return {
       version: 1,
       pomodoro: {
@@ -136,6 +179,8 @@ function loadHubData(userDataDir) {
         projects,
       },
       reminders,
+      windowPresets,
+      lastOcr,
     };
   } catch (err) {
     console.error('[HubStore] Failed to load hub data:', err.message);

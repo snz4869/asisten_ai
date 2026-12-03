@@ -75,6 +75,17 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   hubDeleteReminder: (id) => ipcRenderer.invoke('hub:reminder-delete', id),
   hubClearDoneReminders: () => ipcRenderer.invoke('hub:reminder-clear-done'),
 
+  // Quick Snip + OCR Offline & Windows Workflow / Privacy
+  startSnip: (defaultMode) => ipcRenderer.send('snip:start', defaultMode || 'ocr'),
+  submitSnipSelection: (payload) => ipcRenderer.send('snip:submit', payload),
+  cancelSnip: () => ipcRenderer.send('snip:cancel'),
+  workflowTogglePrivacy: () => ipcRenderer.invoke('workflow:toggle-privacy'),
+  workflowToggleKeepAwake: () => ipcRenderer.invoke('workflow:toggle-keep-awake'),
+  workflowSavePreset: (payload) => ipcRenderer.invoke('workflow:save-preset', payload),
+  workflowApplyPreset: (id) => ipcRenderer.invoke('workflow:apply-preset', id),
+  workflowDeletePreset: (id) => ipcRenderer.invoke('workflow:delete-preset', id),
+  workflowSendOcrToNote: (payload) => ipcRenderer.invoke('workflow:ocr-to-note', payload),
+
   // Subscriptions
   onStateChange: (cb) => {
     const handler = (_, payload) => cb(payload);
@@ -125,5 +136,10 @@ contextBridge.exposeInMainWorld('mikuAPI', {
     const handler = (_, tab) => cb(tab);
     ipcRenderer.on('hub:select-tab', handler);
     return () => ipcRenderer.removeListener('hub:select-tab', handler);
+  },
+  onSnipInit: (cb) => {
+    const handler = (_, payload) => cb(payload);
+    ipcRenderer.on('snip:init', handler);
+    return () => ipcRenderer.removeListener('snip:init', handler);
   },
 });

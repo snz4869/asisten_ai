@@ -11,7 +11,9 @@ const {
   protocol,
   net,
   shell,
+  clipboard,
   powerMonitor,
+  powerSaveBlocker,
   Notification,
 } = require('electron');
 const { spawn } = require('child_process');
@@ -32,6 +34,8 @@ const {
 const { AgyTranscriptWatcher } = require('./agy-watcher');
 const { MiniCmdController } = require('./mini-cmd');
 const { CompanionManager } = require('./companion-manager');
+const { captureScreenRegion, cropAndOcr } = require('./snip-ocr');
+const { captureDesktopWindows, applyWindowPreset } = require('./windows-workflow');
 const {
   getGitChanges,
   getFileDiff,
@@ -104,12 +108,18 @@ let bubbleWin = null;
 let settingsWin = null;
 let changesWin = null;
 let hubWin = null;
+let snipWin = null;
 let tray = null;
 let watcher = null;
 let miniCmd = null;
 let companion = null;
 let idleCompanionTimer = null;
 let startupGreetingTimer = null;
+let privacyMode = false;
+let privacySavedState = null;
+let keepAwakeBlockerId = null;
+let activeSnipSession = null;
+let snipStarting = false;
 let terminalMode = false;
 let terminalFullscreen = false;
 let terminalCustomPos = null;
@@ -403,6 +413,7 @@ function getInitialMascotPosition(width, height) {
 }
 
 function emitMascotEvent(payload) {
+  if (privacyMode) return;
   if (!payload || !mascotWin || mascotWin.isDestroyed()) return;
   mascotWin.webContents.send('miku:event', {
     sound: config ? config.notifySound !== false : true,
@@ -418,6 +429,10 @@ function setMascotState(state, statusText = '') {
   if (tray) {
     const icon = trayIcons[state] || trayIcons.idle || trayIcon;
     if (icon) tray.setImage(icon);
+    if (privacyMode) {
+      tray.setToolTip('MIKU Companion — Privacy Mode AKTIF (Ctrl+Shift+B untuk tampilkan)');
+      return;
+    }
     const stateLabel = state === 'thinking'
       ? (statusText || 'Sedang berpikir...')
       : state === 'asking'
@@ -425,7 +440,8 @@ function setMascotState(state, statusText = '') {
         : state === 'speaking'
           ? (statusText || 'Respon baru!')
           : 'Siap';
-    tray.setToolTip(`MIKU Companion — ${stateLabel} (Ctrl+Shift+M)`);
+    const awakeSuffix = isKeepAwakeActive() ? ' • Keep Awake' : '';
+    tray.setToolTip(`MIKU Companion — ${stateLabel}${awakeSuffix} (Ctrl+Shift+M)`);
   }
 }
 
@@ -1331,6 +1347,10 @@ function getEnrichedHubState() {
     ...companion.getHubSnapshot(getMiniCmdCwd()),
     theme,
     assistantName,
+    workflow: {
+      privacyMode: Boolean(privacyMode),
+      keepAwake: isKeepAwakeActive(),
+    },
   };
 }
 
@@ -1353,6 +1373,7 @@ function pushPomodoroTick(pomo) {
 }
 
 function showDesktopNotification({ title, body, onClickTab = '' }) {
+  if (privacyMode) return;
   try {
     if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
       const n = new Notification({
@@ -1418,6 +1439,354 @@ function toggleHubWindow(tab = '') {
     }
   } else {
     openHubWindow({ tab });
+  }
+}
+
+// ---- Workflow Windows & Privacy (Privacy Mode / Keep Awake / Presets / Quick Snip + OCR) ----
+
+function isKeepAwakeActive() {
+  return keepAwakeBlockerId !== null && powerSaveBlocker.isStarted(keepAwakeBlockerId);
+}
+
+function setKeepAwake(enabled, { silent = false } = {}) {
+  const want = Boolean(enabled);
+  if (want && !isKeepAwakeActive()) {
+    keepAwakeBlockerId = powerSaveBlocker.start('prevent-display-sleep');
+    if (!silent) {
+      emitMascotEvent({ type: 'greeting', text: '☕ Keep Awake aktif — layar tidak akan sleep', sound: false });
+    }
+  } else if (!want && keepAwakeBlockerId !== null) {
+    try {
+      if (powerSaveBlocker.isStarted(keepAwakeBlockerId)) {
+        powerSaveBlocker.stop(keepAwakeBlockerId);
+      }
+    } catch (_) {}
+    keepAwakeBlockerId = null;
+    if (!silent) {
+      emitMascotEvent({ type: 'idle-nudge', text: '🌙 Keep Awake dimatikan', sound: false });
+    }
+  }
+  setMascotState(currentState);
+  pushHubState();
+  refreshTrayMenu();
+  return { ok: true, keepAwake: isKeepAwakeActive() };
+}
+
+function toggleKeepAwake() {
+  return setKeepAwake(!isKeepAwakeActive());
+}
+
+function restoreMascotWindow() {
+  if (privacyMode || !mascotWin || mascotWin.isDestroyed()) return;
+  mascotWin.showInactive();
+  if (config && config.alwaysOnTop) {
+    mascotWin.setAlwaysOnTop(true, 'floating');
+  }
+  mascotWin.moveTop();
+}
+
+function setPrivacyMode(enabled) {
+  const next = Boolean(enabled);
+  if (next === privacyMode) return { ok: true, privacyMode };
+
+  if (next) {
+    privacyMode = true;
+    privacySavedState = {
+      mascotVisible: Boolean(mascotWin && !mascotWin.isDestroyed() && mascotWin.isVisible()),
+      miniCmdVisible: Boolean(terminalMode && bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()),
+      hubVisible: Boolean(hubWin && !hubWin.isDestroyed() && hubWin.isVisible()),
+      changesVisible: Boolean(changesWin && !changesWin.isDestroyed() && changesWin.isVisible()),
+      settingsVisible: Boolean(settingsWin && !settingsWin.isDestroyed() && settingsWin.isVisible()),
+    };
+    if (snipWin && !snipWin.isDestroyed()) snipWin.close();
+    if (mascotWin && !mascotWin.isDestroyed()) mascotWin.hide();
+    if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
+    if (miniCmd && miniCmd.hasSession) miniCmd.hide();
+    if (hubWin && !hubWin.isDestroyed()) hubWin.hide();
+    if (changesWin && !changesWin.isDestroyed()) changesWin.hide();
+    if (settingsWin && !settingsWin.isDestroyed()) settingsWin.hide();
+  } else {
+    privacyMode = false;
+    const saved = privacySavedState || { mascotVisible: true };
+    privacySavedState = null;
+    if (saved.mascotVisible && mascotWin && !mascotWin.isDestroyed()) restoreMascotWindow();
+    if (saved.miniCmdVisible && terminalMode && bubbleWin && !bubbleWin.isDestroyed()) {
+      bubbleWin.show();
+      syncTerminalBounds({ show: true, focus: false });
+    }
+    if (saved.hubVisible && hubWin && !hubWin.isDestroyed()) hubWin.show();
+    if (saved.changesVisible && changesWin && !changesWin.isDestroyed()) changesWin.show();
+    if (saved.settingsVisible && settingsWin && !settingsWin.isDestroyed()) settingsWin.show();
+  }
+
+  setMascotState(currentState);
+  pushHubState();
+  refreshTrayMenu();
+  return { ok: true, privacyMode };
+}
+
+function togglePrivacyMode() {
+  return setPrivacyMode(!privacyMode);
+}
+
+function getOwnExcludePids() {
+  const pids = new Set([process.pid]);
+  try {
+    for (const m of app.getAppMetrics()) {
+      if (m && m.pid) pids.add(m.pid);
+    }
+  } catch (_) {}
+  return Array.from(pids);
+}
+
+async function saveCurrentWindowPreset({ id = '', name = '' } = {}) {
+  if (!companion) return { ok: false, error: 'Companion belum siap.' };
+  const cap = await captureDesktopWindows({ excludePids: getOwnExcludePids() });
+  if (!cap || !cap.ok) {
+    return { ok: false, error: (cap && cap.error) || 'Gagal membaca jendela aktif.' };
+  }
+  const saved = companion.saveWindowPreset({ id, name, windows: cap.windows || [] });
+  if (!saved.ok) return saved;
+  emitMascotEvent({
+    type: 'celebrate',
+    text: `💾 Preset "${saved.preset.name}" disimpan (${saved.preset.windows.length} jendela)`,
+  });
+  return { ok: true, preset: saved.preset, windowCount: saved.preset.windows.length };
+}
+
+async function restoreSavedWindowPreset(id) {
+  if (!companion) return { ok: false, error: 'Companion belum siap.' };
+  const preset = companion.getWindowPreset(id);
+  if (!preset) return { ok: false, error: 'Preset tidak ditemukan.' };
+  const res = await applyWindowPreset(preset.windows, { excludePids: getOwnExcludePids() });
+  if (res && res.ok) {
+    emitMascotEvent({
+      type: 'celebrate',
+      text: `⚡ Layout "${preset.name}" dipulihkan (${res.restoredCount}/${res.totalCount})`,
+    });
+  }
+  return res || { ok: false, error: 'Gagal memulihkan preset.' };
+}
+
+function restoreAfterSnip(sess) {
+  if (!sess || privacyMode) return;
+  const doRestore = () => {
+    if (privacyMode) return;
+    if (sess.hadHub && hubWin && !hubWin.isDestroyed()) {
+      hubWin.showInactive();
+      if (config && config.alwaysOnTop) hubWin.setAlwaysOnTop(true);
+    }
+    if (sess.hadMascot) {
+      restoreMascotWindow();
+    }
+    if (terminalMode && bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()) {
+      syncTerminalBounds({ show: false, focus: false });
+    }
+  };
+  doRestore();
+  setTimeout(doRestore, 140);
+}
+
+function cleanupSnipSession({ restoreWindows = true } = {}) {
+  const sess = activeSnipSession;
+  activeSnipSession = null;
+  const winToDestroy = snipWin;
+  snipWin = null;
+  if (winToDestroy && !winToDestroy.isDestroyed()) {
+    try { winToDestroy.hide(); } catch (_) {}
+    try { winToDestroy.destroy(); } catch (_) {}
+  }
+  if (sess && restoreWindows) {
+    restoreAfterSnip(sess);
+  }
+  if (sess && sess.fullPath) {
+    try { if (fs.existsSync(sess.fullPath)) fs.unlinkSync(sess.fullPath); } catch (_) {}
+  }
+}
+
+async function startQuickSnip(defaultMode = 'ocr') {
+  if (snipStarting || activeSnipSession || (snipWin && !snipWin.isDestroyed())) return { ok: false };
+  if (process.platform !== 'win32') {
+    return { ok: false, error: 'Quick Snip + OCR Offline hanya didukung di Windows.' };
+  }
+
+  snipStarting = true;
+  let hadMascot = false;
+  let hadHub = false;
+  try {
+    const cursorPt = screen.getCursorScreenPoint();
+    const display = screen.getDisplayNearestPoint(cursorPt) || screen.getPrimaryDisplay();
+    const dipBounds = display.bounds;
+    const physRect = typeof screen.dipToScreenRect === 'function'
+      ? screen.dipToScreenRect(null, dipBounds)
+      : {
+          x: Math.round(dipBounds.x * (display.scaleFactor || 1)),
+          y: Math.round(dipBounds.y * (display.scaleFactor || 1)),
+          width: Math.round(dipBounds.width * (display.scaleFactor || 1)),
+          height: Math.round(dipBounds.height * (display.scaleFactor || 1)),
+        };
+
+    hadMascot = Boolean(!privacyMode && mascotWin && !mascotWin.isDestroyed() && mascotWin.isVisible());
+    hadHub = Boolean(!privacyMode && hubWin && !hubWin.isDestroyed() && hubWin.isVisible());
+    if (hadMascot) mascotWin.hide();
+    if (hadHub) hubWin.hide();
+
+    await new Promise((r) => setTimeout(r, 90));
+
+    const fullPath = path.join(os.tmpdir(), `miku-snip-full-${Date.now()}.png`);
+    const cap = await captureScreenRegion({
+      x: physRect.x,
+      y: physRect.y,
+      width: physRect.width,
+      height: physRect.height,
+      outPath: fullPath,
+    });
+
+    if (!cap || !cap.ok) {
+      restoreAfterSnip({ hadMascot, hadHub });
+      emitMascotEvent({ type: 'idle-nudge', text: `Snip gagal: ${(cap && cap.error) || 'tidak bisa capture layar'}` });
+      return { ok: false, error: cap && cap.error };
+    }
+
+    activeSnipSession = {
+      fullPath,
+      imageWidth: cap.width,
+      imageHeight: cap.height,
+      hadMascot,
+      hadHub,
+    };
+
+    const { theme } = getActiveThemeInfo();
+    snipWin = new BrowserWindow({
+      x: dipBounds.x,
+      y: dipBounds.y,
+      width: dipBounds.width,
+      height: dipBounds.height,
+      frame: false,
+      transparent: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      fullscreenable: false,
+      backgroundColor: '#0A0E1E',
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    snipWin.setAlwaysOnTop(true, 'screen-saver');
+    snipWin.loadFile(path.join(__dirname, 'snip.html'));
+    snipWin.webContents.once('did-finish-load', () => {
+      if (snipWin && !snipWin.isDestroyed()) {
+        snipWin.webContents.send('snip:init', {
+          theme,
+          defaultMode: ['ocr', 'ocr-note', 'image'].includes(defaultMode) ? defaultMode : 'ocr',
+          imageUrl: toMikuAssetUrl(fullPath),
+          imageWidth: cap.width,
+          imageHeight: cap.height,
+        });
+        snipWin.focus();
+      }
+    });
+    snipWin.on('closed', () => {
+      snipWin = null;
+      if (activeSnipSession) {
+        cleanupSnipSession({ restoreWindows: true });
+      }
+    });
+
+    return { ok: true };
+  } catch (err) {
+    restoreAfterSnip({ hadMascot, hadHub });
+    return { ok: false, error: err && err.message };
+  } finally {
+    snipStarting = false;
+  }
+}
+
+async function handleSnipSubmit(sel) {
+  const sess = activeSnipSession;
+  if (!sess || !sel) {
+    cleanupSnipSession({ restoreWindows: true });
+    return;
+  }
+  activeSnipSession = null;
+  const winToDestroy = snipWin;
+  snipWin = null;
+  if (winToDestroy && !winToDestroy.isDestroyed()) {
+    try { winToDestroy.hide(); } catch (_) {}
+    try { winToDestroy.destroy(); } catch (_) {}
+  }
+
+  restoreAfterSnip(sess);
+
+  const cropX = Math.max(0, Math.round((Number(sel.rx) || 0) * sess.imageWidth));
+  const cropY = Math.max(0, Math.round((Number(sel.ry) || 0) * sess.imageHeight));
+  const cropW = Math.max(2, Math.round((Number(sel.rw) || 0) * sess.imageWidth));
+  const cropH = Math.max(2, Math.round((Number(sel.rh) || 0) * sess.imageHeight));
+  const mode = sel.mode || 'ocr';
+  const cropPath = path.join(os.tmpdir(), `miku-snip-crop-${Date.now()}.png`);
+
+  try {
+    const res = await cropAndOcr({
+      sourcePath: sess.fullPath,
+      x: cropX,
+      y: cropY,
+      width: cropW,
+      height: cropH,
+      outCropPath: cropPath,
+      doOcr: mode !== 'image',
+    });
+
+    if (!res || !res.ok) {
+      emitMascotEvent({ type: 'idle-nudge', text: `OCR gagal: ${(res && res.error) || 'error'}` });
+      return;
+    }
+
+    if (mode === 'image') {
+      const img = nativeImage.createFromPath(res.cropPath);
+      if (!img.isEmpty()) {
+        clipboard.writeImage(img);
+        emitMascotEvent({ type: 'celebrate', text: `📷 Screenshot (${res.width}×${res.height}) disalin!` });
+      }
+      return;
+    }
+
+    const cleanText = String(res.text || '').trim();
+    if (!cleanText) {
+      emitMascotEvent({ type: 'idle-nudge', text: '🔍 Tidak ada teks terdeteksi di area yang dipilih.' });
+      return;
+    }
+
+    clipboard.writeText(cleanText);
+    if (companion) {
+      companion.recordOcrResult({
+        text: cleanText,
+        lineCount: res.lineCount,
+        language: res.language,
+      });
+      if (mode === 'ocr-note') {
+        companion.appendTextToActiveNote({
+          scope: 'project',
+          cwd: getMiniCmdCwd(),
+          text: cleanText,
+        });
+      }
+    }
+
+    const oneLine = cleanText.replace(/\s+/g, ' ');
+    const snippet = oneLine.length > 38 ? oneLine.slice(0, 36) + '…' : oneLine;
+    const msg = mode === 'ocr-note'
+      ? `📝 OCR disalin & masuk Note: "${snippet}"`
+      : `🔍 OCR disalin: "${snippet}"`;
+    emitMascotEvent({ type: 'celebrate', text: msg });
+  } finally {
+    try { if (sess.fullPath && fs.existsSync(sess.fullPath)) fs.unlinkSync(sess.fullPath); } catch (_) {}
+    try { if (fs.existsSync(cropPath)) fs.unlinkSync(cropPath); } catch (_) {}
   }
 }
 
@@ -1696,6 +2065,8 @@ function buildMenuTemplate() {
   const mascotVisible = mascotWin && !mascotWin.isDestroyed() && mascotWin.isVisible();
   const pendingChanges = lastChangesSummary && lastChangesSummary.isRepo ? lastChangesSummary.totalCount : 0;
   const pomoSnap = companion ? companion.getPomodoroSnapshot() : null;
+  const hubSnap = companion ? companion.getHubSnapshot(getMiniCmdCwd()) : null;
+  const savedPresets = (hubSnap && Array.isArray(hubSnap.windowPresets)) ? hubSnap.windowPresets : [];
   const { assistantName } = getActiveThemeInfo();
   const pomoMenuLabel = pomoSnap && pomoSnap.status !== 'idle'
     ? `Pomodoro (${pomoSnap.status === 'paused' ? 'Jeda ' : ''}${String(Math.floor(pomoSnap.remainingSec / 60)).padStart(2, '0')}:${String(pomoSnap.remainingSec % 60).padStart(2, '0')})`
@@ -1703,14 +2074,58 @@ function buildMenuTemplate() {
 
   return [
     {
+      label: privacyMode
+        ? '🙈 Keluar Privacy Mode (Ctrl+Shift+B)'
+        : '🙈 Privacy Mode / Boss Key (Ctrl+Shift+B)',
+      type: 'checkbox',
+      checked: Boolean(privacyMode),
+      click: () => togglePrivacyMode(),
+    },
+    { type: 'separator' },
+    {
       label: terminalMode
         ? 'Sembunyikan Mini Terminal AGY (Ctrl+Shift+M)'
         : 'Buka Mini Terminal AGY (Ctrl+Shift+M)',
       click: () => toggleMiniCmd(),
     },
     {
-      label: 'Companion Hub: Pomodoro, Note & Pengingat (Ctrl+Shift+H)',
+      label: 'Companion Hub: Pomodoro, Note & Tools (Ctrl+Shift+H)',
       click: () => openHubWindow(),
+    },
+    {
+      label: 'Quick Snip & OCR Offline (Ctrl+Shift+O)',
+      click: () => startQuickSnip('ocr'),
+    },
+    {
+      label: 'Workflow & Privacy',
+      submenu: [
+        {
+          label: '☕ Keep Awake (Cegah Windows Sleep)',
+          type: 'checkbox',
+          checked: isKeepAwakeActive(),
+          click: () => toggleKeepAwake(),
+        },
+        {
+          label: '🔍 Snip & OCR Teks (Ctrl+Shift+O)',
+          click: () => startQuickSnip('ocr'),
+        },
+        {
+          label: '📷 Snip Gambar ke Clipboard',
+          click: () => startQuickSnip('image'),
+        },
+        { type: 'separator' },
+        ...(savedPresets.length > 0
+          ? savedPresets.slice(0, 8).map((p) => ({
+              label: `▶ Pulihkan Layout: ${p.name}`,
+              click: () => restoreSavedWindowPreset(p.id),
+            }))
+          : [{ label: '(Belum ada Workspace Preset)', enabled: false }]),
+        { type: 'separator' },
+        {
+          label: 'Kelola Workspace Presets...',
+          click: () => openHubWindow({ tab: 'workflow' }),
+        },
+      ],
     },
     {
       label: pomoMenuLabel,
@@ -2111,7 +2526,13 @@ function createTray(icon) {
   tray = new Tray(icon);
   tray.setToolTip('MIKU Anime Companion & Mini CMD untuk AGY CLI (Ctrl+Shift+M)');
   refreshTrayMenu();
-  tray.on('click', () => toggleMiniCmd());
+  tray.on('click', () => {
+    if (privacyMode) {
+      tray.popUpContextMenu();
+    } else {
+      toggleMiniCmd();
+    }
+  });
 }
 
 function setupIPC() {
@@ -2595,6 +3016,32 @@ function setupIPC() {
   ipcMain.handle('hub:reminder-clear-done', () => (
     companion ? companion.clearDoneReminders() : { ok: false }
   ));
+
+  // Quick Snip + OCR Offline & Workflow IPC
+  ipcMain.on('snip:start', (_, defaultMode) => {
+    startQuickSnip(defaultMode || 'ocr');
+  });
+  ipcMain.on('snip:submit', (_, sel) => {
+    handleSnipSubmit(sel);
+  });
+  ipcMain.on('snip:cancel', () => {
+    cleanupSnipSession({ restoreWindows: true });
+  });
+  ipcMain.handle('workflow:toggle-privacy', () => togglePrivacyMode());
+  ipcMain.handle('workflow:toggle-keep-awake', () => toggleKeepAwake());
+  ipcMain.handle('workflow:save-preset', (_, payload) => saveCurrentWindowPreset(payload || {}));
+  ipcMain.handle('workflow:apply-preset', (_, id) => restoreSavedWindowPreset(id));
+  ipcMain.handle('workflow:delete-preset', (_, id) => (
+    companion ? companion.deleteWindowPreset(id) : { ok: false }
+  ));
+  ipcMain.handle('workflow:ocr-to-note', (_, payload) => {
+    if (!companion || !payload || !payload.text) return { ok: false };
+    return companion.appendTextToActiveNote({
+      scope: payload.scope || 'project',
+      cwd: getMiniCmdCwd(),
+      text: payload.text,
+    });
+  });
 }
 
 app.whenReady().then(() => {
@@ -2680,6 +3127,12 @@ app.whenReady().then(() => {
     globalShortcut.register('CommandOrControl+Shift+N', () => {
       toggleHubWindow('notes');
     });
+    globalShortcut.register('CommandOrControl+Shift+O', () => {
+      startQuickSnip('ocr');
+    });
+    globalShortcut.register('CommandOrControl+Shift+B', () => {
+      togglePrivacyMode();
+    });
     globalShortcut.register('CommandOrControl+Shift+P', () => {
       if (terminalMode && bubbleWin && !bubbleWin.isDestroyed()) {
         showToolsMenu(bubbleWin);
@@ -2733,6 +3186,13 @@ app.on('will-quit', () => {
   if (changesPollTimer) clearInterval(changesPollTimer);
   if (idleCompanionTimer) clearInterval(idleCompanionTimer);
   if (startupGreetingTimer) clearTimeout(startupGreetingTimer);
+  if (keepAwakeBlockerId !== null) {
+    try {
+      if (powerSaveBlocker.isStarted(keepAwakeBlockerId)) powerSaveBlocker.stop(keepAwakeBlockerId);
+    } catch (_) {}
+    keepAwakeBlockerId = null;
+  }
+  cleanupSnipSession({ restoreWindows: false });
   if (companion) companion.stop();
   if (watcher) watcher.stop();
   if (miniCmd) miniCmd.dispose();

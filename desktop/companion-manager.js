@@ -591,6 +591,101 @@ class CompanionManager {
     }
   }
 
+  // ---- Window Presets & Last OCR ----
+
+  saveWindowPreset({ id = '', name = '', windows = [] } = {}) {
+    const cleanName = String(name || '').trim().slice(0, 60);
+    if (!cleanName) return { ok: false, error: 'Masukkan nama preset layout terlebih dahulu.' };
+    if (!Array.isArray(windows) || windows.length === 0) {
+      return { ok: false, error: 'Tidak ada jendela aplikasi aktif yang bisa disimpan.' };
+    }
+    const cleanWindows = windows.slice(0, 30).map((w) => ({
+      processName: String(w.processName || '').trim().slice(0, 80),
+      title: String(w.title || '').trim().slice(0, 120),
+      className: String(w.className || '').slice(0, 80),
+      x: Math.round(Number(w.x) || 0),
+      y: Math.round(Number(w.y) || 0),
+      width: Math.max(120, Math.round(Number(w.width) || 600)),
+      height: Math.max(80, Math.round(Number(w.height) || 400)),
+      maximized: Boolean(w.maximized),
+    })).filter((w) => w.processName);
+
+    if (cleanWindows.length === 0) {
+      return { ok: false, error: 'Tidak ada jendela valid untuk disimpan.' };
+    }
+
+    if (!Array.isArray(this.data.windowPresets)) this.data.windowPresets = [];
+    const existingIdx = id
+      ? this.data.windowPresets.findIndex((p) => p.id === id)
+      : this.data.windowPresets.findIndex((p) => p.name.toLowerCase() === cleanName.toLowerCase());
+
+    let preset;
+    if (existingIdx >= 0) {
+      preset = {
+        ...this.data.windowPresets[existingIdx],
+        name: cleanName,
+        windows: cleanWindows,
+        updatedAt: Date.now(),
+      };
+      this.data.windowPresets[existingIdx] = preset;
+    } else {
+      preset = {
+        id: makeId('preset'),
+        name: cleanName,
+        windows: cleanWindows,
+        updatedAt: Date.now(),
+      };
+      this.data.windowPresets.unshift(preset);
+      if (this.data.windowPresets.length > 15) {
+        this.data.windowPresets = this.data.windowPresets.slice(0, 15);
+      }
+    }
+
+    this._persist();
+    this.onHubChange(this.getHubSnapshot());
+    return { ok: true, preset };
+  }
+
+  getWindowPreset(id) {
+    if (!Array.isArray(this.data.windowPresets)) return null;
+    return this.data.windowPresets.find((p) => p.id === id) || null;
+  }
+
+  deleteWindowPreset(id) {
+    if (!Array.isArray(this.data.windowPresets)) return { ok: true };
+    const before = this.data.windowPresets.length;
+    this.data.windowPresets = this.data.windowPresets.filter((p) => p.id !== id);
+    if (this.data.windowPresets.length !== before) {
+      this._persist();
+      this.onHubChange(this.getHubSnapshot());
+    }
+    return { ok: true };
+  }
+
+  recordOcrResult({ text = '', lineCount = 0, language = '' } = {}) {
+    this.data.lastOcr = {
+      text: String(text || '').slice(0, 20000),
+      lineCount: Number(lineCount) || 0,
+      language: String(language || ''),
+      timestamp: Date.now(),
+    };
+    this._persist();
+    this.onHubChange(this.getHubSnapshot());
+    return this.data.lastOcr;
+  }
+
+  appendTextToActiveNote({ scope = 'project', cwd = '', text = '' } = {}) {
+    const clean = String(text || '').trim();
+    if (!clean) return { ok: false };
+    const { bucket } = this._resolveNoteBucket(scope, cwd);
+    const sep = bucket.text && bucket.text.trim() ? '\n\n' : '';
+    bucket.text = `${bucket.text || ''}${sep}${clean}`.slice(0, 40000);
+    bucket.updatedAt = Date.now();
+    this._persist();
+    this.onHubChange(this.getHubSnapshot());
+    return { ok: true };
+  }
+
   // ---- Full Hub Snapshot ----
 
   getHubSnapshot(cwdOverride = '') {
@@ -623,6 +718,8 @@ class CompanionManager {
         },
       },
       reminders: this.data.reminders.slice(),
+      windowPresets: Array.isArray(this.data.windowPresets) ? this.data.windowPresets.slice() : [],
+      lastOcr: this.data.lastOcr || null,
       now: Date.now(),
     };
   }

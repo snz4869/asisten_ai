@@ -11,6 +11,7 @@ $ProgressPreference = 'SilentlyContinue'
 Add-Type -TypeDefinition @'
 using System;
 using System.Text;
+using System.Threading;
 using System.Runtime.InteropServices;
 
 public class MikuWin32 {
@@ -72,7 +73,28 @@ public class MikuWin32 {
   [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
   [DllImport("kernel32.dll")] public static extern bool GetConsoleScreenBufferInfoEx(IntPtr h, ref CSBIEX info);
   [DllImport("kernel32.dll")] public static extern bool SetConsoleScreenBufferInfoEx(IntPtr h, ref CSBIEX info);
+  [DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
+  [DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
   [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
+
+  // Re-enable QuickEdit mode on CONIN$ so mouse drag selects/blocks text & Enter/right-click copies
+  // without disabling ENABLE_VIRTUAL_TERMINAL_INPUT needed by AGY TUI.
+  public static bool EnableQuickEdit(uint pid) {
+    FreeConsole();
+    if (!AttachConsole(pid)) return false;
+    try {
+      IntPtr h = CreateFile("CONIN$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+      if (h == new IntPtr(-1)) return false;
+      try {
+        uint mode = 0;
+        if (!GetConsoleMode(h, out mode)) return false;
+        const uint ENABLE_QUICK_EDIT_MODE = 0x0040;
+        const uint ENABLE_EXTENDED_FLAGS = 0x0080;
+        uint next = (mode | ENABLE_QUICK_EDIT_MODE | ENABLE_EXTENDED_FLAGS);
+        return SetConsoleMode(h, next);
+      } finally { CloseHandle(h); }
+    } finally { FreeConsole(); }
+  }
 
   // Recolor the 16-color console palette of the console that 'pid' is attached to.
   public static bool ApplyPalette(uint pid, uint[] colors) {
@@ -135,6 +157,135 @@ public class MikuWin32 {
     }
     return true;
   }
+
+  public static bool PasteToConsole(IntPtr hWnd) {
+    if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+    const uint WM_COMMAND = 0x0111;
+    const int ID_CONSOLE_PASTE = 0xFFF1;
+    return PostMessage(hWnd, WM_COMMAND, (IntPtr)ID_CONSOLE_PASTE, IntPtr.Zero);
+  }
+}
+
+// Event-driven focus-scoped Ctrl+V paste bridge for conhost.exe (NO global keyboard hook).
+// Registers Ctrl+V ONLY while Mini CMD conhost window is foreground; unregisters immediately on blur.
+public class MikuPasteBridge {
+  public delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+
+  [StructLayout(LayoutKind.Sequential)]
+  public struct POINT { public int X, Y; }
+  [StructLayout(LayoutKind.Sequential)]
+  public struct MSG {
+    public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam;
+    public uint time; public POINT pt;
+  }
+
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint format);
+  [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+  [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+  [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmod, WinEventDelegate proc, uint idProcess, uint idThread, uint dwFlags);
+  [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+  [DllImport("user32.dll")] static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint min, uint max);
+  [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG lpMsg);
+  [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG lpMsg);
+  [DllImport("user32.dll")] static extern bool PostThreadMessage(uint idThread, uint Msg, IntPtr wParam, IntPtr lParam);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+
+  const int HOTKEY_PASTE_ID = 0x4D56;
+  const uint MOD_CONTROL = 0x0002;
+  const uint MOD_NOREPEAT = 0x4000;
+  const uint VK_V = 0x56;
+  const uint WM_HOTKEY = 0x0312;
+  const uint WM_QUIT = 0x0012;
+  const uint WM_APP_SYNC = 0x8001;
+  const uint WM_COMMAND = 0x0111;
+  const uint WM_CHAR = 0x0102;
+  const uint CF_UNICODETEXT = 13;
+  const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+
+  static readonly object _lock = new object();
+  static IntPtr _targetHwnd = IntPtr.Zero;
+  static uint _threadId = 0;
+  static bool _hotkeyRegistered = false;
+  static WinEventDelegate _winEventCb = null;
+
+  public static void SetTarget(IntPtr hWnd) {
+    lock (_lock) {
+      _targetHwnd = hWnd;
+      if (_threadId == 0 && hWnd != IntPtr.Zero) {
+        var readyEvt = new ManualResetEventSlim(false);
+        var th = new Thread(() => RunLoop(readyEvt));
+        th.IsBackground = true;
+        th.SetApartmentState(ApartmentState.STA);
+        th.Start();
+        readyEvt.Wait(2000);
+      }
+      if (_threadId != 0) {
+        PostThreadMessage(_threadId, WM_APP_SYNC, IntPtr.Zero, IntPtr.Zero);
+      }
+    }
+  }
+
+  public static void Stop() {
+    lock (_lock) {
+      _targetHwnd = IntPtr.Zero;
+      if (_threadId != 0) {
+        PostThreadMessage(_threadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+        _threadId = 0;
+      }
+    }
+  }
+
+  static void SyncHotkey() {
+    IntPtr target = _targetHwnd;
+    bool shouldReg = target != IntPtr.Zero && IsWindow(target) && GetForegroundWindow() == target;
+    if (shouldReg && !_hotkeyRegistered) {
+      _hotkeyRegistered = RegisterHotKey(IntPtr.Zero, HOTKEY_PASTE_ID, MOD_CONTROL | MOD_NOREPEAT, VK_V);
+    } else if (!shouldReg && _hotkeyRegistered) {
+      UnregisterHotKey(IntPtr.Zero, HOTKEY_PASTE_ID);
+      _hotkeyRegistered = false;
+    }
+  }
+
+  static void RunLoop(ManualResetEventSlim readyEvt) {
+    _threadId = GetCurrentThreadId();
+    _winEventCb = new WinEventDelegate((hook, ev, hwnd, idObj, idChild, evThread, evTime) => {
+      SyncHotkey();
+    });
+    IntPtr hookHandle = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _winEventCb, 0, 0, 0);
+    SyncHotkey();
+    readyEvt.Set();
+
+    MSG msg;
+    while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) {
+      if (msg.message == WM_APP_SYNC) {
+        SyncHotkey();
+      } else if (msg.message == WM_HOTKEY && msg.wParam.ToInt32() == HOTKEY_PASTE_ID) {
+        IntPtr target = _targetHwnd;
+        if (target != IntPtr.Zero && IsWindow(target) && GetForegroundWindow() == target) {
+          if (IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+            PostMessage(target, WM_COMMAND, (IntPtr)0xFFF1, IntPtr.Zero);
+          } else {
+            // Clipboard has non-text (e.g. image): forward Ctrl+V (0x16) to AGY CLI
+            PostMessage(target, WM_CHAR, (IntPtr)0x16, IntPtr.Zero);
+          }
+        } else {
+          SyncHotkey();
+        }
+      } else {
+        TranslateMessage(ref msg);
+        DispatchMessage(ref msg);
+      }
+    }
+
+    if (_hotkeyRegistered) {
+      UnregisterHotKey(IntPtr.Zero, HOTKEY_PASTE_ID);
+      _hotkeyRegistered = false;
+    }
+    if (hookHandle != IntPtr.Zero) UnhookWinEvent(hookHandle);
+  }
 }
 '@
 
@@ -174,6 +325,7 @@ function Send-Resp($obj) {
 
 function Close-Current() {
   try {
+    [MikuPasteBridge]::SetTarget([IntPtr]::Zero)
     if ($script:hwnd -ne [IntPtr]::Zero -and [MikuWin32]::IsWindow($script:hwnd)) {
       [MikuWin32]::PostMessage($script:hwnd, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
     }
@@ -184,6 +336,19 @@ function Close-Current() {
   $script:hwnd = [IntPtr]::Zero
   $script:conPid = 0
   $script:hostPid = 0
+}
+
+function Enable-QuickEditMode() {
+  if ($script:hwnd -eq [IntPtr]::Zero) { return $false }
+  $ok = $false
+  if ($script:conPid -gt 0) { $ok = [MikuWin32]::EnableQuickEdit([uint32]$script:conPid) }
+  if (-not $ok -and $script:hostPid -gt 0) {
+    $kids = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($script:hostPid)" -ErrorAction SilentlyContinue
+    foreach ($k in $kids) {
+      if ([MikuWin32]::EnableQuickEdit([uint32]$k.ProcessId)) { $ok = $true; break }
+    }
+  }
+  return $ok
 }
 
 function Hide-Scrollbars($h) {
@@ -314,6 +479,8 @@ while ($true) {
       [MikuWin32]::SetWindowPos($h, $insertAfter, [int]$cmd.x, [int]$cmd.y, [int]$cmd.w, [int]$cmd.h, $flags) | Out-Null
       Hide-Scrollbars $h
       [MikuWin32]::SetForegroundWindow($h) | Out-Null
+      try { [MikuPasteBridge]::SetTarget($h) } catch {}
+      try { Enable-QuickEditMode | Out-Null } catch {}
       Send-Resp @{ id = $id; ok = $true; hwnd = $h.ToInt64(); pid = $script:conPid; themed = $themed }
     }
     elseif ($op -eq 'move') {
@@ -335,12 +502,14 @@ while ($true) {
         Hide-Scrollbars $script:hwnd
         [MikuWin32]::ShowWindow($script:hwnd, $SW_SHOW) | Out-Null
         if ($cmd.focus) { [MikuWin32]::SetForegroundWindow($script:hwnd) | Out-Null }
+        try { [MikuPasteBridge]::SetTarget($script:hwnd) } catch {}
       }
       Send-Resp @{ id = $id; ok = $alive; alive = $alive }
     }
     elseif ($op -eq 'hide') {
       $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
       if ($alive) {
+        try { [MikuPasteBridge]::SetTarget([IntPtr]::Zero) } catch {}
         [MikuWin32]::ShowWindow($script:hwnd, $SW_HIDE) | Out-Null
       }
       Send-Resp @{ id = $id; ok = $true; alive = $alive }
@@ -373,11 +542,27 @@ while ($true) {
       }
       Send-Resp @{ id = $id; ok = $sent; alive = $alive }
     }
+    elseif ($op -eq 'quickedit') {
+      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      $applied = $false
+      if ($alive) { $applied = [bool](Enable-QuickEditMode) }
+      Send-Resp @{ id = $id; ok = $alive; applied = $applied; alive = $alive }
+    }
+    elseif ($op -eq 'paste') {
+      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      $pasted = $false
+      if ($alive) {
+        [MikuWin32]::SetForegroundWindow($script:hwnd) | Out-Null
+        $pasted = [bool]([MikuWin32]::PasteToConsole($script:hwnd))
+      }
+      Send-Resp @{ id = $id; ok = $pasted; alive = $alive }
+    }
     elseif ($op -eq 'close') {
       Close-Current
       Send-Resp @{ id = $id; ok = $true }
     }
     elseif ($op -eq 'quit') {
+      try { [MikuPasteBridge]::Stop() } catch {}
       Close-Current
       break
     }
@@ -432,6 +617,25 @@ class MiniCmdController {
     this.agyMode = '';
     this.agyEffort = '';
     this.pollTimer = null;
+    this.quickEditTimers = [];
+  }
+
+  _clearQuickEditTimers() {
+    for (const t of this.quickEditTimers) clearTimeout(t);
+    this.quickEditTimers = [];
+  }
+
+  _scheduleQuickEdit() {
+    this._clearQuickEditTimers();
+    // Re-apply QuickEdit after AGY CLI finishes initializing its TUI console mode
+    for (const delay of [1400, 3200, 6000]) {
+      const t = setTimeout(() => {
+        if (this.hasSession && this.ps) {
+          this._send({ op: 'quickedit' }).catch(() => {});
+        }
+      }, delay);
+      this.quickEditTimers.push(t);
+    }
   }
 
   _ensureHelper() {
@@ -638,6 +842,7 @@ class MiniCmdController {
       this.agyMode = resolvedMode;
       this.agyEffort = resolvedEffort;
       this._startPolling();
+      this._scheduleQuickEdit();
     }
     return res;
   }
@@ -705,6 +910,7 @@ class MiniCmdController {
 
   async close() {
     this._stopPolling();
+    this._clearQuickEditTimers();
     this.hasSession = false;
     this.visible = false;
     if (!this.ps) return;
@@ -713,6 +919,7 @@ class MiniCmdController {
 
   dispose() {
     this._stopPolling();
+    this._clearQuickEditTimers();
     this.hasSession = false;
     this.visible = false;
     if (this.ps) {

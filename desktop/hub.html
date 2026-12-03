@@ -606,6 +606,134 @@
       color: var(--text-dim);
       font-size: 12px;
     }
+
+    /* ---- WORKFLOW & OCR ---- */
+    .wf-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .wf-toggle-card {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      cursor: pointer;
+      transition: all 0.14s;
+      text-align: left;
+      color: var(--text-main);
+      font: inherit;
+    }
+    .wf-toggle-card:hover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .wf-toggle-card.active {
+      border-color: var(--success);
+      background: rgba(74, 222, 128, 0.12);
+    }
+    .wf-toggle-card.privacy-on {
+      border-color: var(--danger);
+      background: rgba(255, 80, 120, 0.16);
+    }
+    .wf-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 800;
+    }
+    .wf-status-pill {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-dim);
+    }
+    .wf-toggle-card.active .wf-status-pill {
+      background: var(--success);
+      color: #0B1A12;
+    }
+    .wf-toggle-card.privacy-on .wf-status-pill {
+      background: var(--danger);
+      color: #fff;
+    }
+    .wf-card-desc {
+      font-size: 10.5px;
+      color: var(--text-dim);
+      line-height: 1.35;
+    }
+    .ocr-preview {
+      width: 100%;
+      min-height: 76px;
+      max-height: 140px;
+      padding: 8px 10px;
+      margin-top: 8px;
+      font-family: Consolas, 'Cascadia Code', monospace;
+      font-size: 11.5px;
+      line-height: 1.4;
+      resize: vertical;
+    }
+    .ocr-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .preset-row {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .preset-row input {
+      flex: 1;
+      height: 32px;
+      padding: 0 10px;
+    }
+    .preset-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 185px;
+      overflow-y: auto;
+    }
+    .preset-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+    }
+    .preset-main { min-width: 0; flex: 1; }
+    .preset-name {
+      font-size: 12.5px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .preset-meta {
+      font-size: 10.5px;
+      color: var(--text-dim);
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .wf-msg {
+      margin-top: 6px;
+      font-size: 11px;
+      color: var(--accent);
+      min-height: 15px;
+    }
   </style>
 </head>
 <body data-theme="mao">
@@ -625,12 +753,16 @@
         <span id="badge-pomo" class="tab-badge hidden"></span>
       </button>
       <button class="tab-btn" data-tab="notes" type="button">
-        <span>📝 Quick Note</span>
+        <span>📝 Note</span>
         <span id="badge-notes" class="tab-badge hidden"></span>
       </button>
       <button class="tab-btn" data-tab="reminders" type="button">
-        <span>⏰ Pengingat</span>
+        <span>⏰ Alarm</span>
         <span id="badge-rem" class="tab-badge hidden"></span>
+      </button>
+      <button class="tab-btn" data-tab="workflow" type="button">
+        <span>⚡ Tools</span>
+        <span id="badge-wf" class="tab-badge hidden"></span>
       </button>
     </div>
 
@@ -769,6 +901,64 @@
           <div id="rem-list" class="rem-list"></div>
         </div>
       </section>
+
+      <!-- TAB 4: WORKFLOW, OCR & PRIVACY -->
+      <section id="pane-workflow" class="pane">
+        <div class="card">
+          <div class="note-header">
+            <span class="section-label">Quick Snip &amp; OCR Offline</span>
+            <span class="save-hint">Ctrl+Shift+O</span>
+          </div>
+          <div class="wf-grid">
+            <button id="btn-snip-ocr" class="btn btn-primary" type="button">🔍 Snip &amp; OCR Teks</button>
+            <button id="btn-snip-img" class="btn" type="button">📷 Snip Gambar</button>
+          </div>
+          <textarea id="ocr-preview" class="ocr-preview" placeholder="Hasil OCR terakhir akan muncul di sini dan otomatis disalin ke clipboard..."></textarea>
+          <div class="ocr-actions">
+            <span id="ocr-meta" class="save-hint">100% offline (Windows OCR)</span>
+            <div style="display:flex;gap:5px;">
+              <button id="btn-ocr-copy" class="btn btn-sm" type="button">📋 Salin</button>
+              <button id="btn-ocr-to-note" class="btn btn-sm" type="button">📝 Ke Note</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="note-header">
+            <span class="section-label">Privacy &amp; Power</span>
+            <span class="save-hint">Boss Key: Ctrl+Shift+B</span>
+          </div>
+          <div class="wf-grid">
+            <button id="btn-toggle-privacy" class="wf-toggle-card" type="button">
+              <div class="wf-card-top">
+                <span>🙈 Privacy Mode</span>
+                <span id="pill-privacy" class="wf-status-pill">OFF</span>
+              </div>
+              <div class="wf-card-desc">Sembunyikan mascot, Mini CMD &amp; mute chime saat share screen</div>
+            </button>
+            <button id="btn-toggle-awake" class="wf-toggle-card" type="button">
+              <div class="wf-card-top">
+                <span>☕ Keep Awake</span>
+                <span id="pill-awake" class="wf-status-pill">OFF</span>
+              </div>
+              <div class="wf-card-desc">Cegah layar Windows sleep saat build atau presentasi</div>
+            </button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="note-header">
+            <span class="section-label">Workspace Window Presets</span>
+            <span class="save-hint">Simpan &amp; pulihkan tata letak</span>
+          </div>
+          <div class="preset-row">
+            <input id="inp-preset-name" type="text" placeholder='Nama preset, mis. "Mode Coding" atau "Meeting"...' />
+            <button id="btn-save-preset" class="btn btn-primary" type="button">💾 Simpan</button>
+          </div>
+          <div id="preset-list" class="preset-list"></div>
+          <div id="wf-msg" class="wf-msg"></div>
+        </div>
+      </section>
     </div>
   </div>
 
@@ -785,6 +975,17 @@
     const badgePomo = document.getElementById('badge-pomo');
     const badgeNotes = document.getElementById('badge-notes');
     const badgeRem = document.getElementById('badge-rem');
+    const badgeWf = document.getElementById('badge-wf');
+
+    const ocrPreview = document.getElementById('ocr-preview');
+    const ocrMeta = document.getElementById('ocr-meta');
+    const btnTogglePrivacy = document.getElementById('btn-toggle-privacy');
+    const pillPrivacy = document.getElementById('pill-privacy');
+    const btnToggleAwake = document.getElementById('btn-toggle-awake');
+    const pillAwake = document.getElementById('pill-awake');
+    const inpPresetName = document.getElementById('inp-preset-name');
+    const presetListEl = document.getElementById('preset-list');
+    const wfMsg = document.getElementById('wf-msg');
 
     const pomoRingWrap = document.getElementById('pomo-ring-wrap');
     const pomoRingFg = document.getElementById('pomo-ring-fg');
@@ -840,7 +1041,7 @@
     }
 
     function selectTab(tab) {
-      if (!['pomodoro', 'notes', 'reminders'].includes(tab)) return;
+      if (!['pomodoro', 'notes', 'reminders', 'workflow'].includes(tab)) return;
       activeTab = tab;
       document.querySelectorAll('.tab-btn').forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.tab === tab);
@@ -1053,6 +1254,106 @@
       }
     }
 
+    function renderWorkflow(state) {
+      if (!state) return;
+      const wf = state.workflow || {};
+      const privacyOn = Boolean(wf.privacyMode);
+      const awakeOn = Boolean(wf.keepAwake);
+
+      btnTogglePrivacy.classList.toggle('privacy-on', privacyOn);
+      pillPrivacy.textContent = privacyOn ? 'ON' : 'OFF';
+      btnToggleAwake.classList.toggle('active', awakeOn);
+      pillAwake.textContent = awakeOn ? 'ON' : 'OFF';
+
+      if (awakeOn) {
+        badgeWf.textContent = '☕';
+        badgeWf.classList.remove('hidden');
+      } else {
+        badgeWf.classList.add('hidden');
+      }
+
+      const lastOcr = state.lastOcr;
+      if (lastOcr && lastOcr.text && document.activeElement !== ocrPreview) {
+        ocrPreview.value = lastOcr.text;
+        const lang = lastOcr.language ? ` • ${lastOcr.language}` : '';
+        ocrMeta.textContent = `Terakhir ${fmtClock(lastOcr.timestamp)} (${lastOcr.lineCount || 1} baris${lang})`;
+      } else if (!lastOcr && document.activeElement !== ocrPreview) {
+        ocrMeta.textContent = '100% offline (Windows OCR)';
+      }
+
+      const presets = Array.isArray(state.windowPresets) ? state.windowPresets : [];
+      presetListEl.innerHTML = '';
+      if (presets.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-state';
+        empty.textContent = 'Belum ada preset layout. Tata jendela kamu lalu klik Simpan.';
+        presetListEl.appendChild(empty);
+        return;
+      }
+
+      for (const p of presets) {
+        const row = document.createElement('div');
+        row.className = 'preset-item';
+
+        const main = document.createElement('div');
+        main.className = 'preset-main';
+        const nm = document.createElement('div');
+        nm.className = 'preset-name';
+        nm.textContent = p.name;
+        const appNames = [...new Set((p.windows || []).map((w) => w.processName))].slice(0, 4).join(', ');
+        const meta = document.createElement('div');
+        meta.className = 'preset-meta';
+        meta.textContent = `${(p.windows || []).length} jendela${appNames ? ` • ${appNames}` : ''}`;
+        main.appendChild(nm);
+        main.appendChild(meta);
+
+        const acts = document.createElement('div');
+        acts.className = 'rem-actions';
+
+        const applyBtn = document.createElement('button');
+        applyBtn.type = 'button';
+        applyBtn.className = 'btn btn-sm btn-primary';
+        applyBtn.textContent = '▶ Pulihkan';
+        applyBtn.addEventListener('click', async () => {
+          wfMsg.textContent = `Memulihkan "${p.name}"...`;
+          const res = await window.mikuAPI.workflowApplyPreset(p.id);
+          wfMsg.textContent = res && res.ok
+            ? `✓ ${res.restoredCount}/${res.totalCount} jendela dipulihkan`
+            : ((res && res.error) || 'Gagal memulihkan preset.');
+        });
+
+        const updBtn = document.createElement('button');
+        updBtn.type = 'button';
+        updBtn.className = 'btn btn-sm';
+        updBtn.textContent = '↻';
+        updBtn.title = 'Perbarui preset ini dengan posisi jendela saat ini';
+        updBtn.addEventListener('click', async () => {
+          wfMsg.textContent = `Menyimpan ulang "${p.name}"...`;
+          const res = await window.mikuAPI.workflowSavePreset({ id: p.id, name: p.name });
+          wfMsg.textContent = res && res.ok
+            ? `✓ Preset "${p.name}" diperbarui (${res.windowCount} jendela)`
+            : ((res && res.error) || 'Gagal memperbarui preset.');
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'icon-del';
+        delBtn.textContent = '✕';
+        delBtn.title = 'Hapus preset';
+        delBtn.addEventListener('click', () => {
+          window.mikuAPI.workflowDeletePreset(p.id);
+        });
+
+        acts.appendChild(applyBtn);
+        acts.appendChild(updBtn);
+        acts.appendChild(delBtn);
+
+        row.appendChild(main);
+        row.appendChild(acts);
+        presetListEl.appendChild(row);
+      }
+    }
+
     function applyHubState(state) {
       if (!state) return;
       hubState = state;
@@ -1062,6 +1363,7 @@
       renderPomodoro(state.pomodoro);
       renderNotes(state);
       renderReminders(state.reminders);
+      renderWorkflow(state);
     }
 
     // ---- Events ----
@@ -1202,6 +1504,54 @@
     });
     document.getElementById('btn-clear-rems').addEventListener('click', () => {
       window.mikuAPI.hubClearDoneReminders();
+    });
+
+    // Workflow & OCR bindings
+    document.getElementById('btn-snip-ocr').addEventListener('click', () => {
+      window.mikuAPI.startSnip('ocr');
+    });
+    document.getElementById('btn-snip-img').addEventListener('click', () => {
+      window.mikuAPI.startSnip('image');
+    });
+    document.getElementById('btn-ocr-copy').addEventListener('click', async () => {
+      const txt = (ocrPreview.value || '').trim();
+      if (!txt) return;
+      try {
+        await navigator.clipboard.writeText(txt);
+        wfMsg.textContent = '✓ Teks OCR disalin ke clipboard';
+      } catch (_) {}
+    });
+    document.getElementById('btn-ocr-to-note').addEventListener('click', async () => {
+      const txt = (ocrPreview.value || '').trim();
+      if (!txt) return;
+      await window.mikuAPI.workflowSendOcrToNote({ scope: noteScope, text: txt });
+      wfMsg.textContent = '✓ Ditambahkan ke Quick Note';
+    });
+    btnTogglePrivacy.addEventListener('click', () => {
+      window.mikuAPI.workflowTogglePrivacy();
+    });
+    btnToggleAwake.addEventListener('click', () => {
+      window.mikuAPI.workflowToggleKeepAwake();
+    });
+
+    async function submitSavePreset() {
+      const name = inpPresetName.value.trim();
+      if (!name) {
+        wfMsg.textContent = 'Masukkan nama preset terlebih dahulu.';
+        return;
+      }
+      wfMsg.textContent = 'Menyimpan tata letak jendela...';
+      const res = await window.mikuAPI.workflowSavePreset({ name });
+      if (res && res.ok) {
+        inpPresetName.value = '';
+        wfMsg.textContent = `✓ Preset "${name}" tersimpan (${res.windowCount} jendela)`;
+      } else {
+        wfMsg.textContent = (res && res.error) || 'Gagal menyimpan preset.';
+      }
+    }
+    document.getElementById('btn-save-preset').addEventListener('click', submitSavePreset);
+    inpPresetName.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitSavePreset();
     });
 
     // Refresh countdown text every second while Reminders tab is open
