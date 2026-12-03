@@ -23,8 +23,9 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   toggleMiniCmdFullscreen: () => ipcRenderer.invoke('minicmd:toggle-fullscreen'),
   dragMiniCmd: (delta) => ipcRenderer.send('minicmd:drag', delta),
   dragMiniCmdEnd: () => ipcRenderer.send('minicmd:drag-end'),
+  openFallbackCmd: () => ipcRenderer.invoke('minicmd:open-fallback'),
 
-  // Git Changes & Diff Viewer
+  // Git Changes, Diff Viewer & Rollback/Checkpoint
   toggleChanges: () => ipcRenderer.send('changes:toggle'),
   closeChanges: () => ipcRenderer.send('changes:close'),
   getGitChanges: () => ipcRenderer.invoke('changes:get-status'),
@@ -38,6 +39,12 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   generateCommitMessage: () => ipcRenderer.invoke('changes:generate-commit-msg'),
   commitGitChanges: (payload) => ipcRenderer.invoke('changes:commit', payload),
   pushGitChanges: () => ipcRenderer.invoke('changes:push'),
+  getRollbackHistory: () => ipcRenderer.invoke('changes:get-rollback-history'),
+  getRollbackPreview: (payload) => ipcRenderer.invoke('changes:get-rollback-preview', payload),
+  createCheckpoint: (payload) => ipcRenderer.invoke('changes:create-checkpoint', payload),
+  restoreCheckpoint: (payload) => ipcRenderer.invoke('changes:restore-checkpoint', payload),
+  deleteCheckpoint: (payload) => ipcRenderer.invoke('changes:delete-checkpoint', payload),
+  rollbackToCommit: (payload) => ipcRenderer.invoke('changes:rollback-commit', payload),
 
   // Settings
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -80,5 +87,10 @@ contextBridge.exposeInMainWorld('mikuAPI', {
     const handler = (_, payload) => cb(payload);
     ipcRenderer.on('changes:update', handler);
     return () => ipcRenderer.removeListener('changes:update', handler);
+  },
+  onChangesTabSelect: (cb) => {
+    const handler = (_, tab) => cb(tab);
+    ipcRenderer.on('changes:select-tab', handler);
+    return () => ipcRenderer.removeListener('changes:select-tab', handler);
   },
 });

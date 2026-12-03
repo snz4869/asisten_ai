@@ -735,6 +735,222 @@
       margin-right: 5px;
       vertical-align: middle;
     }
+
+    /* Sidebar Tabs & Rollback Pane */
+    .sidebar-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      padding: 6px 8px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(0, 0, 0, 0.16);
+      flex-shrink: 0;
+    }
+    .tab-btn {
+      height: 27px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--dim);
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: all 0.14s;
+    }
+    .tab-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text);
+    }
+    .tab-btn.active {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .tab-badge {
+      font-size: 10px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      color: inherit;
+    }
+
+    .sidebar-pane {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .sidebar-pane.hidden {
+      display: none;
+    }
+
+    .cp-create-box {
+      padding: 8px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: rgba(0, 0, 0, 0.14);
+      flex-shrink: 0;
+    }
+    .cp-create-row {
+      display: flex;
+      gap: 5px;
+    }
+    .cp-create-row .search-input {
+      flex: 1;
+      min-width: 0;
+    }
+    .cp-hint {
+      font-size: 10.5px;
+      color: var(--muted);
+      line-height: 1.35;
+    }
+
+    .rollback-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .rb-section-title {
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+      color: var(--muted);
+      padding: 6px 6px 3px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .rb-item {
+      border: 1px solid transparent;
+      border-radius: 7px;
+      padding: 7px 8px;
+      background: rgba(255, 255, 255, 0.025);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      transition: all 0.12s;
+    }
+    .rb-item:hover {
+      background: var(--bg-hover);
+      border-color: rgba(255, 255, 255, 0.08);
+    }
+    .rb-item.active {
+      background: var(--bg-active);
+      border-color: var(--accent-border);
+    }
+    .rb-top {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .rb-tag {
+      font-size: 9.5px;
+      font-weight: 800;
+      padding: 1px 5px;
+      border-radius: 4px;
+      flex-shrink: 0;
+      letter-spacing: 0.3px;
+      text-transform: uppercase;
+    }
+    .rb-tag.cp {
+      background: rgba(74, 222, 128, 0.18);
+      color: #86EFAC;
+      border: 1px solid rgba(74, 222, 128, 0.4);
+    }
+    .rb-tag.auto {
+      background: rgba(56, 189, 248, 0.18);
+      color: #7DD3FC;
+      border: 1px solid rgba(56, 189, 248, 0.4);
+    }
+    .rb-tag.stash {
+      background: rgba(244, 188, 102, 0.16);
+      color: var(--st-m);
+      border: 1px solid rgba(244, 188, 102, 0.35);
+    }
+    .rb-tag.hash {
+      font-family: Consolas, 'Cascadia Code', monospace;
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--accent);
+      border: 1px solid var(--border);
+      text-transform: none;
+    }
+    .rb-tag.head {
+      background: rgba(244, 188, 102, 0.22);
+      color: var(--accent);
+      border: 1px solid var(--accent-border);
+    }
+    .rb-title {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex: 1;
+      min-width: 0;
+    }
+    .rb-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 10px;
+      color: var(--muted);
+    }
+    .rb-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin-top: 1px;
+    }
+    .rb-btn {
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: rgba(10, 14, 34, 0.78);
+      color: var(--dim);
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.12s;
+    }
+    .rb-btn:hover:not(:disabled) {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .rb-btn.primary {
+      border-color: rgba(74, 222, 128, 0.42);
+      color: #86EFAC;
+      background: rgba(74, 222, 128, 0.1);
+    }
+    .rb-btn.primary:hover:not(:disabled) {
+      border-color: #4ADE80;
+      color: #DCFCE7;
+      background: rgba(74, 222, 128, 0.22);
+    }
+    .rb-btn.danger:hover:not(:disabled) {
+      border-color: #FB7185;
+      color: #FECDD3;
+      background: rgba(251, 113, 133, 0.2);
+    }
+    .rb-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
   </style>
 </head>
 <body data-theme="mao">
@@ -747,6 +963,7 @@
         <span id="summary-pill" class="summary-pill"></span>
       </div>
       <div class="title-actions">
+        <button id="btn-quick-cp" class="btn" title="Simpan checkpoint kondisi saat ini (tanpa menghapus perubahan aktif)">💾 Checkpoint</button>
         <button id="btn-cwd" class="btn" title="Ganti folder kerja">📁 Folder</button>
         <button id="btn-refresh" class="btn" title="Muat ulang sekarang (F5)">↻ Refresh</button>
         <button id="btn-close" class="btn close" title="Tutup (Esc)">✕</button>
@@ -755,37 +972,56 @@
 
     <div class="workspace">
       <aside class="sidebar">
-        <div class="sidebar-top">
-          <input id="inp-search" class="search-input" type="text" placeholder="Cari file berubah..." />
-          <div id="filter-row" class="filter-row">
-            <button class="chip active" data-filter="ALL">Semua <span class="cnt" id="cnt-all">0</span></button>
-            <button class="chip" data-filter="M">Diubah <span class="cnt" id="cnt-m">0</span></button>
-            <button class="chip" data-filter="ADD">Baru <span class="cnt" id="cnt-add">0</span></button>
-            <button class="chip" data-filter="D">Dihapus <span class="cnt" id="cnt-d">0</span></button>
-          </div>
+        <div class="sidebar-tabs">
+          <button id="tab-changes" class="tab-btn active" data-tab="changes">Perubahan <span id="tab-cnt-changes" class="tab-badge">0</span></button>
+          <button id="tab-rollback" class="tab-btn" data-tab="rollback">↺ Rollback <span id="tab-cnt-cp" class="tab-badge">0</span></button>
         </div>
-        <div id="stage-bar" class="stage-bar" style="display: none;">
-          <span id="stage-summary">0 staged</span>
-          <div class="stage-bar-actions">
-            <button id="btn-stage-all" class="link-btn" title="Stage semua file">+ Stage Semua</button>
-            <button id="btn-unstage-all" class="link-btn" title="Unstage semua file">− Unstage</button>
-          </div>
-        </div>
-        <div id="file-list" class="file-list"></div>
-        <div id="commit-panel" class="commit-panel" style="display: none;">
-          <div class="commit-header-row">
-            <span id="commit-scope-label" class="commit-scope-label">Commit semua file</span>
-            <button id="btn-auto-msg" class="btn btn-auto-msg" title="Buat pesan commit otomatis dari diff">✨ Auto Pesan</button>
-          </div>
-          <textarea id="inp-commit-msg" class="commit-input" rows="2" placeholder="Pesan commit... (Ctrl+Enter = Commit & Push)"></textarea>
-          <div class="commit-actions">
-            <button id="btn-commit-push" class="btn btn-commit primary" title="Stage semua perubahan, commit, lalu push (Ctrl+Enter)">↑ Commit &amp; Push</button>
-            <div class="commit-row">
-              <button id="btn-commit" class="btn btn-commit" title="Stage semua perubahan lalu commit lokal">✓ Commit</button>
-              <button id="btn-push" class="btn btn-commit" title="Push commit lokal ke remote">↑ Push</button>
+
+        <div id="pane-changes" class="sidebar-pane">
+          <div class="sidebar-top">
+            <input id="inp-search" class="search-input" type="text" placeholder="Cari file berubah..." />
+            <div id="filter-row" class="filter-row">
+              <button class="chip active" data-filter="ALL">Semua <span class="cnt" id="cnt-all">0</span></button>
+              <button class="chip" data-filter="M">Diubah <span class="cnt" id="cnt-m">0</span></button>
+              <button class="chip" data-filter="ADD">Baru <span class="cnt" id="cnt-add">0</span></button>
+              <button class="chip" data-filter="D">Dihapus <span class="cnt" id="cnt-d">0</span></button>
             </div>
           </div>
-          <div id="commit-feedback" class="commit-feedback"></div>
+          <div id="stage-bar" class="stage-bar" style="display: none;">
+            <span id="stage-summary">0 staged</span>
+            <div class="stage-bar-actions">
+              <button id="btn-stage-all" class="link-btn" title="Stage semua file">+ Stage Semua</button>
+              <button id="btn-unstage-all" class="link-btn" title="Unstage semua file">− Unstage</button>
+            </div>
+          </div>
+          <div id="file-list" class="file-list"></div>
+          <div id="commit-panel" class="commit-panel" style="display: none;">
+            <div class="commit-header-row">
+              <span id="commit-scope-label" class="commit-scope-label">Commit semua file</span>
+              <button id="btn-auto-msg" class="btn btn-auto-msg" title="Buat pesan commit otomatis dari diff">✨ Auto Pesan</button>
+            </div>
+            <textarea id="inp-commit-msg" class="commit-input" rows="2" placeholder="Pesan commit... (Ctrl+Enter = Commit & Push)"></textarea>
+            <div class="commit-actions">
+              <button id="btn-commit-push" class="btn btn-commit primary" title="Stage semua perubahan, commit, lalu push (Ctrl+Enter)">↑ Commit &amp; Push</button>
+              <div class="commit-row">
+                <button id="btn-commit" class="btn btn-commit" title="Stage semua perubahan lalu commit lokal">✓ Commit</button>
+                <button id="btn-push" class="btn btn-commit" title="Push commit lokal ke remote">↑ Push</button>
+              </div>
+            </div>
+            <div id="commit-feedback" class="commit-feedback"></div>
+          </div>
+        </div>
+
+        <div id="pane-rollback" class="sidebar-pane hidden">
+          <div class="cp-create-box">
+            <div class="cp-create-row">
+              <input id="inp-cp-label" class="search-input" type="text" placeholder="Label checkpoint (opsional)..." />
+              <button id="btn-create-cp" class="btn" title="Simpan snapshot perubahan saat ini">+ Simpan</button>
+            </div>
+            <div class="cp-hint">Setiap rollback otomatis mem-backup perubahan lokal ke Auto-Backup agar kerjaan tetap aman.</div>
+            <div id="rollback-feedback" class="commit-feedback"></div>
+          </div>
+          <div id="rollback-list" class="rollback-list"></div>
         </div>
       </aside>
 
@@ -821,9 +1057,20 @@
     const titleText = document.getElementById('title-text');
     const branchPill = document.getElementById('branch-pill');
     const summaryPill = document.getElementById('summary-pill');
+    const btnQuickCp = document.getElementById('btn-quick-cp');
     const btnCwd = document.getElementById('btn-cwd');
     const btnRefresh = document.getElementById('btn-refresh');
     const btnClose = document.getElementById('btn-close');
+    const tabChanges = document.getElementById('tab-changes');
+    const tabRollback = document.getElementById('tab-rollback');
+    const tabCntChanges = document.getElementById('tab-cnt-changes');
+    const tabCntCp = document.getElementById('tab-cnt-cp');
+    const paneChanges = document.getElementById('pane-changes');
+    const paneRollback = document.getElementById('pane-rollback');
+    const inpCpLabel = document.getElementById('inp-cp-label');
+    const btnCreateCp = document.getElementById('btn-create-cp');
+    const rollbackFeedback = document.getElementById('rollback-feedback');
+    const rollbackListEl = document.getElementById('rollback-list');
     const inpSearch = document.getElementById('inp-search');
     const filterRow = document.getElementById('filter-row');
     const fileListEl = document.getElementById('file-list');
@@ -856,6 +1103,9 @@
     const commitFeedback = document.getElementById('commit-feedback');
 
     let latestSummary = null;
+    let rollbackHistory = null;
+    let activeTab = 'changes'; // 'changes' | 'rollback'
+    let selectedRollbackItem = null; // { kind: 'checkpoint' | 'commit', ref, title, shortHash }
     let activeFilter = 'ALL';
     let searchQuery = '';
     let selectedPath = null;
@@ -866,6 +1116,7 @@
     let gitBusy = false;
     let activeGitOp = null;
     let feedbackTimer = null;
+    let rollbackFeedbackTimer = null;
 
     const STATUS_LABELS = {
       M: 'Diubah',
@@ -993,6 +1244,8 @@
       }
 
       diffHeaderEl.style.display = 'flex';
+      btnCopy.style.display = '';
+      btnReveal.style.display = '';
       diffStatusBadge.className = `diff-status-label badge-${fileObj.status}`;
       diffStatusBadge.textContent = `${fileObj.status} • ${STATUS_LABELS[fileObj.status] || fileObj.status}`;
       diffPathEl.textContent = fileObj.origPath ? `${fileObj.origPath} → ${fileObj.path}` : fileObj.path;
@@ -1346,12 +1599,424 @@
       }
     }
 
+    function formatRelativeTime(ms) {
+      const diffSec = Math.max(0, Math.floor((Date.now() - (Number(ms) || 0)) / 1000));
+      if (diffSec < 60) return 'baru saja';
+      const mins = Math.floor(diffSec / 60);
+      if (mins < 60) return `${mins}m lalu`;
+      const hrs = Math.floor(mins / 60);
+      if (hrs < 24) return `${hrs}j lalu`;
+      const days = Math.floor(hrs / 24);
+      return `${days}h lalu`;
+    }
+
+    function showRollbackFeedback(kind, text, autoHideMs = 0) {
+      if (rollbackFeedbackTimer) {
+        clearTimeout(rollbackFeedbackTimer);
+        rollbackFeedbackTimer = null;
+      }
+      if (!text) {
+        rollbackFeedback.className = 'commit-feedback';
+        rollbackFeedback.textContent = '';
+        return;
+      }
+      rollbackFeedback.className = `commit-feedback show ${kind}`;
+      rollbackFeedback.textContent = text;
+      if (autoHideMs > 0) {
+        rollbackFeedbackTimer = setTimeout(() => {
+          rollbackFeedback.className = 'commit-feedback';
+          rollbackFeedback.textContent = '';
+          rollbackFeedbackTimer = null;
+        }, autoHideMs);
+      }
+    }
+
+    function setActiveTab(tab) {
+      const next = tab === 'rollback' ? 'rollback' : 'changes';
+      activeTab = next;
+      tabChanges.classList.toggle('active', next === 'changes');
+      tabRollback.classList.toggle('active', next === 'rollback');
+      paneChanges.classList.toggle('hidden', next !== 'changes');
+      paneRollback.classList.toggle('hidden', next !== 'rollback');
+
+      if (next === 'rollback') {
+        refreshRollbackHistory({ selectDefault: true });
+      } else {
+        selectedRollbackItem = null;
+        btnCopy.style.display = '';
+        btnReveal.style.display = '';
+        if (latestSummary && latestSummary.isRepo && (latestSummary.files || []).length > 0) {
+          const filtered = getFilteredFiles();
+          const target = selectedPath && (latestSummary.files || []).some((f) => f.path === selectedPath)
+            ? selectedPath
+            : (filtered[0] ? filtered[0].path : latestSummary.files[0].path);
+          lastDiffSignature = '';
+          selectFile(target, true);
+        } else {
+          renderEmptyDiff();
+        }
+      }
+    }
+
+    async function refreshRollbackHistory({ selectDefault = false } = {}) {
+      try {
+        const data = await window.mikuAPI.getRollbackHistory();
+        rollbackHistory = data;
+        const cpCount = data && Array.isArray(data.checkpoints) ? data.checkpoints.length : 0;
+        tabCntCp.textContent = String(cpCount);
+        btnCreateCp.disabled = gitBusy || !data || !data.isRepo || !data.hasChanges;
+        inpCpLabel.disabled = gitBusy || !data || !data.isRepo;
+        btnQuickCp.disabled = gitBusy || !latestSummary || !latestSummary.isRepo || (latestSummary.files || []).length === 0;
+        renderRollbackList();
+
+        if (activeTab === 'rollback') {
+          if (!data || !data.isRepo) {
+            diffHeaderEl.style.display = 'none';
+            diffNoticeEl.style.display = 'none';
+            diffScrollEl.innerHTML = `
+              <div class="empty-state">
+                <div class="empty-icon">📁</div>
+                <div class="empty-title">Bukan Repository Git</div>
+                <div class="empty-desc">Pilih folder project Git untuk menggunakan fitur Checkpoint &amp; Rollback.</div>
+              </div>`;
+            return;
+          }
+          const hasCurrent = selectedRollbackItem && (
+            (selectedRollbackItem.kind === 'checkpoint' && (data.checkpoints || []).some((c) => c.hash === selectedRollbackItem.ref)) ||
+            (selectedRollbackItem.kind === 'commit' && (data.commits || []).some((c) => c.hash === selectedRollbackItem.ref))
+          );
+          if (hasCurrent) {
+            return;
+          }
+          if (selectDefault || !selectedRollbackItem) {
+            if ((data.checkpoints || []).length > 0) {
+              const cp = data.checkpoints[0];
+              selectRollbackPreview({ kind: 'checkpoint', ref: cp.hash, shortHash: cp.shortHash, title: cp.label });
+            } else if ((data.commits || []).length > 0) {
+              const cm = data.commits[0];
+              selectRollbackPreview({ kind: 'commit', ref: cm.hash, shortHash: cm.shortHash, title: cm.subject });
+            } else {
+              diffHeaderEl.style.display = 'none';
+              diffNoticeEl.style.display = 'none';
+              diffScrollEl.innerHTML = `
+                <div class="empty-state">
+                  <div class="empty-icon">↺</div>
+                  <div class="empty-title">Belum Ada Riwayat Rollback</div>
+                  <div class="empty-desc">Buat commit atau checkpoint terlebih dahulu agar bisa mengembalikan perubahan kapan saja.</div>
+                </div>`;
+            }
+          }
+        }
+      } catch (err) {
+        showRollbackFeedback('err', err.message || 'Gagal memuat riwayat rollback.');
+      }
+    }
+
+    function renderRollbackList() {
+      if (!rollbackHistory || !rollbackHistory.isRepo) {
+        rollbackListEl.innerHTML = '<div class="empty-state" style="padding:20px 10px;"><div class="empty-desc">Bukan repository Git.</div></div>';
+        return;
+      }
+
+      const frag = document.createDocumentFragment();
+      const cps = rollbackHistory.checkpoints || [];
+      const commits = rollbackHistory.commits || [];
+
+      const cpHeader = document.createElement('div');
+      cpHeader.className = 'rb-section-title';
+      cpHeader.innerHTML = `<span>Checkpoint &amp; Auto-Backup</span><span>${cps.length}</span>`;
+      frag.appendChild(cpHeader);
+
+      if (cps.length === 0) {
+        const emptyCp = document.createElement('div');
+        emptyCp.style.cssText = 'font-size:11px;color:var(--muted);padding:6px 8px 10px;';
+        emptyCp.textContent = 'Belum ada checkpoint tersimpan.';
+        frag.appendChild(emptyCp);
+      } else {
+        for (const cp of cps) {
+          const item = document.createElement('div');
+          const isActive = selectedRollbackItem && selectedRollbackItem.kind === 'checkpoint' && selectedRollbackItem.ref === cp.hash;
+          item.className = `rb-item${isActive ? ' active' : ''}`;
+          const tagClass = cp.kind === 'auto-backup' ? 'auto' : (cp.kind === 'checkpoint' ? 'cp' : 'stash');
+          const tagText = cp.kind === 'auto-backup' ? 'AUTO' : (cp.kind === 'checkpoint' ? 'CP' : 'STASH');
+
+          item.innerHTML = `
+            <div class="rb-top">
+              <span class="rb-tag ${tagClass}">${tagText}</span>
+              <span class="rb-title" title="${escapeHtml(cp.rawSubject)}">${escapeHtml(cp.label)}</span>
+            </div>
+            <div class="rb-meta">
+              <span>${escapeHtml(cp.shortHash)} • ${escapeHtml(formatRelativeTime(cp.timestampMs))}</span>
+              <span>${escapeHtml(cp.ref || '')}</span>
+            </div>
+            <div class="rb-actions">
+              <button class="rb-btn primary" data-act="restore-cp" ${gitBusy ? 'disabled' : ''} title="Pulihkan checkpoint ini (perubahan aktif akan otomatis di-backup terlebih dahulu)">↺ Pulihkan</button>
+              <button class="rb-btn danger" data-act="delete-cp" ${gitBusy ? 'disabled' : ''} title="Hapus checkpoint ini">✕</button>
+            </div>
+          `;
+
+          item.addEventListener('click', () => {
+            selectRollbackPreview({ kind: 'checkpoint', ref: cp.hash, shortHash: cp.shortHash, title: cp.label });
+          });
+          item.querySelector('[data-act="restore-cp"]').addEventListener('click', (e) => {
+            e.stopPropagation();
+            runRestoreCheckpoint(cp);
+          });
+          item.querySelector('[data-act="delete-cp"]').addEventListener('click', (e) => {
+            e.stopPropagation();
+            runDeleteCheckpoint(cp);
+          });
+          frag.appendChild(item);
+        }
+      }
+
+      const cmHeader = document.createElement('div');
+      cmHeader.className = 'rb-section-title';
+      cmHeader.style.marginTop = '6px';
+      cmHeader.innerHTML = `<span>Riwayat Commit</span><span>${commits.length}</span>`;
+      frag.appendChild(cmHeader);
+
+      if (commits.length === 0) {
+        const emptyCm = document.createElement('div');
+        emptyCm.style.cssText = 'font-size:11px;color:var(--muted);padding:6px 8px;';
+        emptyCm.textContent = 'Belum ada commit.';
+        frag.appendChild(emptyCm);
+      } else {
+        for (const cm of commits) {
+          const item = document.createElement('div');
+          const isActive = selectedRollbackItem && selectedRollbackItem.kind === 'commit' && selectedRollbackItem.ref === cm.hash;
+          item.className = `rb-item${isActive ? ' active' : ''}`;
+          item.innerHTML = `
+            <div class="rb-top">
+              <span class="rb-tag hash">${escapeHtml(cm.shortHash)}</span>
+              ${cm.isHead ? '<span class="rb-tag head">HEAD</span>' : ''}
+              <span class="rb-title" title="${escapeHtml(cm.subject)}">${escapeHtml(cm.subject || '(tanpa pesan)')}</span>
+            </div>
+            <div class="rb-meta">
+              <span>${escapeHtml(cm.author || '')}</span>
+              <span>${escapeHtml(formatRelativeTime(cm.timestampMs))}</span>
+            </div>
+            <div class="rb-actions">
+              <button class="rb-btn primary" data-act="restore-commit" ${gitBusy ? 'disabled' : ''} title="Kembalikan isi semua file ke commit ini tanpa mengubah riwayat Git (perubahan lokal otomatis di-backup)">↺ Pulihkan File</button>
+              ${!cm.isHead ? `<button class="rb-btn danger" data-act="reset-commit" ${gitBusy ? 'disabled' : ''} title="Pindahkan branch (git reset --hard) ke commit ini setelah auto-backup">Reset</button>` : ''}
+            </div>
+          `;
+
+          item.addEventListener('click', () => {
+            selectRollbackPreview({ kind: 'commit', ref: cm.hash, shortHash: cm.shortHash, title: cm.subject });
+          });
+          item.querySelector('[data-act="restore-commit"]').addEventListener('click', (e) => {
+            e.stopPropagation();
+            runRollbackCommit(cm, 'restore');
+          });
+          const resetBtn = item.querySelector('[data-act="reset-commit"]');
+          if (resetBtn) {
+            resetBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              runRollbackCommit(cm, 'reset');
+            });
+          }
+          frag.appendChild(item);
+        }
+      }
+
+      rollbackListEl.innerHTML = '';
+      rollbackListEl.appendChild(frag);
+    }
+
+    async function selectRollbackPreview(info) {
+      selectedRollbackItem = info;
+      renderRollbackList();
+
+      diffHeaderEl.style.display = 'flex';
+      btnCopy.style.display = 'none';
+      btnReveal.style.display = 'none';
+      diffStatusBadge.className = `diff-status-label ${info.kind === 'checkpoint' ? 'badge-A' : 'badge-M'}`;
+      diffStatusBadge.textContent = info.kind === 'checkpoint'
+        ? `CHECKPOINT • ${info.shortHash}`
+        : `COMMIT • ${info.shortHash}`;
+      diffPathEl.textContent = info.title || info.shortHash;
+
+      const token = ++loadingDiffToken;
+      diffScrollEl.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-icon">⏳</div>
+          <div class="empty-title">Memuat pratinjau ${info.shortHash}...</div>
+        </div>`;
+
+      const res = await window.mikuAPI.getRollbackPreview({ kind: info.kind, ref: info.ref });
+      if (token !== loadingDiffToken || activeTab !== 'rollback') return;
+
+      if (!res || !res.ok) {
+        diffNoticeEl.style.display = 'none';
+        diffScrollEl.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-icon">⚠</div>
+            <div class="empty-title">Gagal memuat pratinjau</div>
+            <div class="empty-desc">${escapeHtml((res && res.error) || 'Terjadi kesalahan.')}</div>
+          </div>`;
+        return;
+      }
+
+      if (res.truncated) {
+        diffNoticeEl.style.display = 'block';
+        diffNoticeEl.textContent = 'Pratinjau dipotong agar tetap ringan.';
+      } else {
+        diffNoticeEl.style.display = 'none';
+      }
+
+      if (!res.lines || res.lines.length === 0) {
+        diffScrollEl.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-icon">📄</div>
+            <div class="empty-title">Tidak ada diff teks</div>
+            <div class="empty-desc">Commit atau checkpoint ini tidak memiliki perubahan teks.</div>
+          </div>`;
+        return;
+      }
+
+      const rows = [];
+      for (const line of res.lines) {
+        const sign = line.type === 'add' ? '+' : line.type === 'del' ? '-' : '';
+        rows.push(
+          `<tr class="row-${line.type}">` +
+            `<td class="ln">${line.oldNum}</td>` +
+            `<td class="ln">${line.newNum}</td>` +
+            `<td class="sign">${sign}</td>` +
+            `<td class="code">${escapeHtml(line.text)}</td>` +
+          `</tr>`
+        );
+      }
+      diffScrollEl.innerHTML = `<table class="diff-table${wrapLines ? ' wrap' : ''}"><tbody>${rows.join('')}</tbody></table>`;
+      diffScrollEl.scrollTop = 0;
+    }
+
+    async function runCreateCheckpoint(customLabel = null) {
+      if (gitBusy) return;
+      const label = customLabel !== null ? customLabel : inpCpLabel.value.trim();
+      gitBusy = true;
+      updateCommitControls();
+      renderRollbackList();
+      showRollbackFeedback('info', 'Menyimpan checkpoint...');
+      if (activeTab === 'changes') showCommitFeedback('info', 'Menyimpan checkpoint...');
+
+      try {
+        const res = await window.mikuAPI.createCheckpoint({ label });
+        if (res && res.ok) {
+          inpCpLabel.value = '';
+          const msg = res.message || 'Checkpoint tersimpan!';
+          showRollbackFeedback('ok', msg, 4500);
+          if (activeTab === 'changes') showCommitFeedback('ok', msg, 4500);
+          await refreshRollbackHistory();
+        } else {
+          const msg = (res && res.error) || 'Gagal membuat checkpoint.';
+          showRollbackFeedback(res && res.clean ? 'info' : 'err', msg, 4500);
+          if (activeTab === 'changes') showCommitFeedback(res && res.clean ? 'info' : 'err', msg, 4500);
+        }
+      } catch (err) {
+        const msg = err.message || 'Gagal membuat checkpoint.';
+        showRollbackFeedback('err', msg);
+        if (activeTab === 'changes') showCommitFeedback('err', msg);
+      } finally {
+        gitBusy = false;
+        updateCommitControls();
+        renderRollbackList();
+      }
+    }
+
+    async function runRestoreCheckpoint(cp) {
+      if (gitBusy || !cp) return;
+      const dirtyWarn = rollbackHistory && rollbackHistory.hasChanges
+        ? 'Perubahan lokal yang belum disimpan akan otomatis di-backup ke Auto-Backup terlebih dahulu.\n\n'
+        : '';
+      if (!window.confirm(`Pulihkan checkpoint "${cp.label}" (${cp.shortHash})?\n\n${dirtyWarn}Lanjutkan?`)) return;
+
+      gitBusy = true;
+      updateCommitControls();
+      renderRollbackList();
+      showRollbackFeedback('info', `Memulihkan checkpoint ${cp.shortHash}...`);
+
+      try {
+        const res = await window.mikuAPI.restoreCheckpoint({ stashHash: cp.hash });
+        if (res && res.ok) {
+          showRollbackFeedback('ok', res.message || 'Checkpoint dipulihkan!', 5500);
+          await refreshRollbackHistory();
+        } else {
+          showRollbackFeedback('err', (res && res.error) || 'Gagal memulihkan checkpoint.');
+          await refreshRollbackHistory();
+        }
+      } catch (err) {
+        showRollbackFeedback('err', err.message || 'Gagal memulihkan checkpoint.');
+      } finally {
+        gitBusy = false;
+        updateCommitControls();
+        renderRollbackList();
+      }
+    }
+
+    async function runDeleteCheckpoint(cp) {
+      if (gitBusy || !cp) return;
+      if (!window.confirm(`Hapus checkpoint "${cp.label}" (${cp.shortHash}) dari daftar stash?`)) return;
+
+      gitBusy = true;
+      renderRollbackList();
+      try {
+        const res = await window.mikuAPI.deleteCheckpoint({ stashHash: cp.hash });
+        if (res && res.ok) {
+          if (selectedRollbackItem && selectedRollbackItem.ref === cp.hash) {
+            selectedRollbackItem = null;
+          }
+          showRollbackFeedback('ok', res.message || 'Checkpoint dihapus.', 3500);
+          await refreshRollbackHistory({ selectDefault: true });
+        } else {
+          showRollbackFeedback('err', (res && res.error) || 'Gagal menghapus checkpoint.');
+        }
+      } finally {
+        gitBusy = false;
+        renderRollbackList();
+      }
+    }
+
+    async function runRollbackCommit(cm, mode) {
+      if (gitBusy || !cm) return;
+      const dirtyWarn = rollbackHistory && rollbackHistory.hasChanges
+        ? 'Perubahan lokal saat ini akan di-backup otomatis ke Auto-Backup terlebih dahulu.\n\n'
+        : '';
+      const desc = mode === 'reset'
+        ? `Reset branch (git reset --hard) ke commit ${cm.shortHash} ("${cm.subject}")?\n\n${dirtyWarn}HEAD branch akan mundur ke commit ini.`
+        : `Kembalikan isi semua file ke kondisi commit ${cm.shortHash} ("${cm.subject}")?\n\n${dirtyWarn}Riwayat commit Git tetap aman (tidak di-rewrite). Kamu bisa memeriksa hasilnya di tab Perubahan.`;
+      if (!window.confirm(desc)) return;
+
+      gitBusy = true;
+      updateCommitControls();
+      renderRollbackList();
+      showRollbackFeedback('info', `Mengembalikan ke ${cm.shortHash}...`);
+
+      try {
+        const res = await window.mikuAPI.rollbackToCommit({ commitHash: cm.hash, mode });
+        if (res && res.ok) {
+          showRollbackFeedback('ok', res.message || `Rollback ke ${cm.shortHash} berhasil!`, 6000);
+          await refreshRollbackHistory();
+        } else {
+          showRollbackFeedback('err', (res && res.error) || 'Gagal melakukan rollback.');
+        }
+      } catch (err) {
+        showRollbackFeedback('err', err.message || 'Gagal melakukan rollback.');
+      } finally {
+        gitBusy = false;
+        updateCommitControls();
+        renderRollbackList();
+      }
+    }
+
     function applySummary(data) {
       if (!data) return;
       if (data.theme) {
         document.body.setAttribute('data-theme', data.theme);
       }
       latestSummary = data;
+      tabCntChanges.textContent = String((data && data.isRepo && data.totalCount) || 0);
+      btnQuickCp.disabled = gitBusy || !data.isRepo || (data.files || []).length === 0;
 
       if (!data.isRepo) {
         titleText.textContent = 'PERUBAHAN GIT';
@@ -1364,7 +2029,8 @@
         cntD.textContent = '0';
         selectedPath = null;
         renderFileList();
-        renderEmptyDiff();
+        if (activeTab === 'changes') renderEmptyDiff();
+        else refreshRollbackHistory();
         updateCommitControls();
         statusLeft.textContent = data.cwd || 'Tidak ada folder aktif';
         return;
@@ -1395,6 +2061,11 @@
       renderFileList();
       updateCommitControls();
 
+      if (activeTab === 'rollback') {
+        refreshRollbackHistory();
+        return;
+      }
+
       const filtered = getFilteredFiles();
       const stillExists = selectedPath && (data.files || []).some((f) => f.path === selectedPath);
       if (stillExists) {
@@ -1413,7 +2084,19 @@
     async function refreshNow() {
       const data = await window.mikuAPI.getGitChanges();
       applySummary(data);
+      await refreshRollbackHistory();
     }
+
+    tabChanges.addEventListener('click', () => setActiveTab('changes'));
+    tabRollback.addEventListener('click', () => setActiveTab('rollback'));
+    btnQuickCp.addEventListener('click', () => runCreateCheckpoint(''));
+    btnCreateCp.addEventListener('click', () => runCreateCheckpoint());
+    inpCpLabel.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        runCreateCheckpoint();
+      }
+    });
 
     btnRefresh.addEventListener('click', () => refreshNow());
     btnCwd.addEventListener('click', () => {
@@ -1477,7 +2160,7 @@
     });
 
     window.addEventListener('keydown', (e) => {
-      const inInput = document.activeElement === inpSearch || document.activeElement === inpCommitMsg;
+      const inInput = document.activeElement === inpSearch || document.activeElement === inpCommitMsg || document.activeElement === inpCpLabel;
       if (e.key === 'Escape') {
         if (inInput) {
           document.activeElement.blur();
@@ -1491,7 +2174,7 @@
         refreshNow();
         return;
       }
-      if (inInput) return;
+      if (inInput || activeTab !== 'changes') return;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         const files = getFilteredFiles();
         if (!files.length) return;
@@ -1507,6 +2190,9 @@
     });
 
     window.mikuAPI.onGitChangesUpdate((data) => applySummary(data));
+    if (window.mikuAPI.onChangesTabSelect) {
+      window.mikuAPI.onChangesTabSelect((tab) => setActiveTab(tab));
+    }
     refreshNow();
   </script>
 </body>

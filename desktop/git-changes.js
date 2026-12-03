@@ -792,6 +792,494 @@ async function commitGitChanges(cwd, { message = '', push = false } = {}) {
   };
 }
 
+const COMMIT_HASH_RE = /^[0-9a-f]{7,40}$/i;
+
+function parseMultiFileDiff(diffText) {
+  const lines = [];
+  if (!diffText) return { lines, isBinary: false, truncated: false };
+
+  const rawLines = diffText.split(/\r?\n/);
+  let oldLine = 0;
+  let newLine = 0;
+  let inPatch = false;
+  let inHunk = false;
+  let isBinary = false;
+  let truncated = false;
+
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i];
+    if (lines.length >= MAX_DIFF_LINES) {
+      truncated = true;
+      break;
+    }
+    if (line.startsWith('diff --git ')) {
+      inPatch = true;
+      inHunk = false;
+      lines.push({ type: 'meta', oldNum: '', newNum: '', text: line });
+      continue;
+    }
+    if (line.startsWith('Binary files ') || line.startsWith('GIT binary patch')) {
+      isBinary = true;
+      lines.push({ type: 'meta', oldNum: '', newNum: '', text: line });
+      continue;
+    }
+    if (line.startsWith('@@ ')) {
+      const m = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/);
+      if (m) {
+        oldLine = parseInt(m[1], 10);
+        newLine = parseInt(m[2], 10);
+      }
+      inPatch = true;
+      inHunk = true;
+      lines.push({ type: 'hunk', oldNum: '', newNum: '', text: line });
+      continue;
+    }
+    if (!inPatch) {
+      // Commit header or --stat summary lines
+      if (line.trim() !== '' || lines.length > 0) {
+        lines.push({ type: 'meta', oldNum: '', newNum: '', text: line });
+      }
+      continue;
+    }
+    if (!inHunk) continue;
+
+    if (line.startsWith('+')) {
+      lines.push({ type: 'add', oldNum: '', newNum: newLine++, text: line.slice(1) });
+    } else if (line.startsWith('-')) {
+      lines.push({ type: 'del', oldNum: oldLine++, newNum: '', text: line.slice(1) });
+    } else if (line.startsWith('\\')) {
+      lines.push({ type: 'meta', oldNum: '', newNum: '', text: line });
+    } else if (line.startsWith(' ')) {
+      lines.push({ type: 'ctx', oldNum: oldLine++, newNum: newLine++, text: line.slice(1) });
+    }
+  }
+
+  return { lines, isBinary, truncated };
+}
+
+async function getRepoHeadInfo(cwd) {
+  const root = await resolveRepoRoot(cwd);
+  if (!root.ok) return root;
+  const { repoRoot } = root;
+
+  const [headRes, branchRes, statusRes] = await Promise.all([
+    runGit(['log', '-1', '--format=%H%x1f%h%x1f%ct%x1f%s'], repoRoot),
+    runGit(['rev-parse', '--abbrev-ref', 'HEAD'], repoRoot),
+    runGit(['status', '--porcelain=v1', '-uall', '-z'], repoRoot),
+  ]);
+
+  if (!headRes.ok || !headRes.stdout.trim()) {
+    return { ok: false, isRepo: true, repoRoot, error: 'Repository belum memiliki commit.' };
+  }
+
+  const [hash, shortHash, ct, ...subjParts] = headRes.stdout.trim().split('\x1f');
+  const files = statusRes.ok ? parseStatusZ(statusRes.stdout) : [];
+  return {
+    ok: true,
+    isRepo: true,
+    repoRoot,
+    branch: branchRes.ok ? branchRes.stdout.trim() : 'HEAD',
+    hash: hash || '',
+    shortHash: shortHash || '',
+    timestampMs: (parseInt(ct, 10) || 0) * 1000,
+    subject: subjParts.join('\x1f').trim(),
+    isDirty: files.length > 0,
+    dirtyCount: files.length,
+  };
+}
+
+function parseStashKindAndLabel(rawSubject) {
+  const text = String(rawSubject || '').trim();
+  const autoMatch = text.match(/miku-auto-backup:\s*(.+)$/i);
+  if (autoMatch) {
+    return { kind: 'auto-backup', label: autoMatch[1].trim() };
+  }
+  const cpMatch = text.match(/miku-checkpoint:\s*(.+)$/i);
+  if (cpMatch) {
+    return { kind: 'checkpoint', label: cpMatch[1].trim() };
+  }
+  // Strip default "WIP on branch: " or "On branch: " prefix for cleaner display
+  const clean = text.replace(/^(?:WIP on|On)\s+[^:]+:\s*/i, '').trim() || text;
+  return { kind: 'stash', label: clean };
+}
+
+async function getRollbackHistory(cwd, { commitLimit = 15, stashLimit = 15 } = {}) {
+  const root = await resolveRepoRoot(cwd);
+  if (!root.ok) {
+    return { ok: false, isRepo: false, error: root.error, checkpoints: [], commits: [] };
+  }
+  const { repoRoot } = root;
+
+  const [statusRes, branchRes, headRes, stashRes, logRes] = await Promise.all([
+    runGit(['status', '--porcelain=v1', '-uall', '-z'], repoRoot),
+    runGit(['rev-parse', '--abbrev-ref', 'HEAD'], repoRoot),
+    runGit(['rev-parse', '--verify', 'HEAD'], repoRoot),
+    runGit(['stash', 'list', '-n', String(stashLimit), '--format=%H%x1f%gd%x1f%ct%x1f%gs'], repoRoot),
+    runGit(['log', '-n', String(commitLimit), '--format=%H%x1f%h%x1f%ct%x1f%an%x1f%s'], repoRoot),
+  ]);
+
+  const files = statusRes.ok ? parseStatusZ(statusRes.stdout) : [];
+  const hasChanges = files.length > 0;
+  const hasConflict = files.some((f) => f.status === 'C');
+  const branch = branchRes.ok && branchRes.stdout.trim() ? branchRes.stdout.trim() : 'HEAD';
+  const headHash = headRes.ok ? headRes.stdout.trim() : '';
+
+  const checkpoints = [];
+  if (stashRes.ok && stashRes.stdout.trim()) {
+    for (const line of stashRes.stdout.trim().split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const [hash, ref, ct, ...subjParts] = line.split('\x1f');
+      if (!hash) continue;
+      const rawSubject = subjParts.join('\x1f').trim();
+      const { kind, label } = parseStashKindAndLabel(rawSubject);
+      checkpoints.push({
+        hash: hash.trim(),
+        shortHash: hash.trim().slice(0, 7),
+        ref: (ref || '').trim(),
+        timestampMs: (parseInt(ct, 10) || 0) * 1000,
+        kind,
+        label,
+        rawSubject,
+      });
+    }
+  }
+
+  const commits = [];
+  if (logRes.ok && logRes.stdout.trim()) {
+    const rawLines = logRes.stdout.trim().split(/\r?\n/);
+    for (let i = 0; i < rawLines.length; i++) {
+      const line = rawLines[i];
+      if (!line.trim()) continue;
+      const [hash, shortHash, ct, author, ...subjParts] = line.split('\x1f');
+      if (!hash) continue;
+      commits.push({
+        hash: hash.trim(),
+        shortHash: (shortHash || hash.slice(0, 7)).trim(),
+        timestampMs: (parseInt(ct, 10) || 0) * 1000,
+        author: (author || '').trim(),
+        subject: subjParts.join('\x1f').trim(),
+        isHead: Boolean(headHash && hash.trim() === headHash) || i === 0,
+      });
+    }
+  }
+
+  return {
+    ok: true,
+    isRepo: true,
+    repoRoot,
+    repoName: path.basename(repoRoot),
+    branch,
+    headHash,
+    hasHead: Boolean(headHash),
+    hasChanges,
+    dirtyCount: files.length,
+    hasConflict,
+    checkpoints,
+    commits,
+  };
+}
+
+async function getRollbackPreview(cwd, { kind = 'commit', ref = '' } = {}) {
+  const root = await resolveRepoRoot(cwd);
+  if (!root.ok) return root;
+  const { repoRoot } = root;
+
+  const cleanRef = String(ref || '').trim();
+  if (!COMMIT_HASH_RE.test(cleanRef)) {
+    return { ok: false, error: 'Referensi commit/checkpoint tidak valid.' };
+  }
+
+  let res;
+  if (kind === 'checkpoint') {
+    res = await runGit(
+      ['stash', 'show', '--include-untracked', '--stat', '--patch', '--no-color', '-U2', cleanRef],
+      repoRoot,
+      { maxBuffer: 4 * 1024 * 1024, timeout: 15000 }
+    );
+    if (!res.ok) {
+      res = await runGit(
+        ['stash', 'show', '--stat', '--patch', '--no-color', '-U2', cleanRef],
+        repoRoot,
+        { maxBuffer: 4 * 1024 * 1024, timeout: 15000 }
+      );
+    }
+  } else {
+    res = await runGit(
+      ['show', '--stat', '--patch', '--no-color', '-U2', cleanRef],
+      repoRoot,
+      { maxBuffer: 4 * 1024 * 1024, timeout: 15000 }
+    );
+  }
+
+  if (!res.ok) {
+    return { ok: false, error: formatGitError(res, 'Gagal memuat pratinjau perubahan.') };
+  }
+
+  const parsed = parseMultiFileDiff(res.stdout);
+  return {
+    ok: true,
+    kind,
+    ref: cleanRef,
+    isBinary: parsed.isBinary,
+    truncated: parsed.truncated,
+    lines: parsed.lines,
+  };
+}
+
+async function createAutoBackupStash(repoRoot, reason) {
+  const statusRes = await runGit(['status', '--porcelain=v1', '-uall', '-z'], repoRoot);
+  if (!statusRes.ok) {
+    return { ok: false, error: formatGitError(statusRes, 'Gagal membaca status Git sebelum backup.') };
+  }
+  const files = parseStatusZ(statusRes.stdout);
+  if (files.length === 0) {
+    return { ok: true, created: false };
+  }
+  if (files.some((f) => f.status === 'C')) {
+    return { ok: false, error: 'Masih ada konflik merge. Selesaikan konflik terlebih dahulu.' };
+  }
+
+  const headCheck = await runGit(['rev-parse', '--verify', 'HEAD'], repoRoot);
+  if (!headCheck.ok) {
+    return { ok: false, error: 'Repository belum memiliki commit awal (HEAD) untuk membuat backup.' };
+  }
+
+  const msg = `miku-auto-backup: ${String(reason || 'backup otomatis').trim()}`;
+  const stashRes = await runGit(['stash', 'push', '-u', '-m', msg], repoRoot, { timeout: 30000 });
+  if (!stashRes.ok) {
+    return { ok: false, error: formatGitError(stashRes, 'Gagal membuat backup otomatis.') };
+  }
+
+  const hashRes = await runGit(['rev-parse', '--verify', 'stash@{0}'], repoRoot);
+  const stashHash = hashRes.ok ? hashRes.stdout.trim() : '';
+  return {
+    ok: true,
+    created: true,
+    stashHash,
+    shortHash: stashHash ? stashHash.slice(0, 7) : '',
+    message: msg,
+  };
+}
+
+async function createCheckpoint(cwd, { label = '' } = {}) {
+  const root = await resolveRepoRoot(cwd);
+  if (!root.ok) return root;
+  const { repoRoot } = root;
+
+  const headCheck = await runGit(['rev-parse', '--verify', 'HEAD'], repoRoot);
+  if (!headCheck.ok) {
+    return { ok: false, error: 'Repository belum memiliki commit awal (HEAD).' };
+  }
+
+  const statusRes = await runGit(['status', '--porcelain=v1', '-uall', '-z'], repoRoot);
+  if (!statusRes.ok) {
+    return { ok: false, error: formatGitError(statusRes, 'Gagal membaca status Git.') };
+  }
+  const files = parseStatusZ(statusRes.stdout);
+  if (files.length === 0) {
+    const shortHead = (await runGit(['rev-parse', '--short', 'HEAD'], repoRoot)).stdout.trim();
+    return {
+      ok: false,
+      clean: true,
+      error: shortHead
+        ? `Working tree bersih — kondisi saat ini sudah tersimpan di commit ${shortHead}.`
+        : 'Working tree bersih — tidak ada perubahan untuk disimpan ke checkpoint.',
+    };
+  }
+  if (files.some((f) => f.status === 'C')) {
+    return { ok: false, error: 'Masih ada konflik merge. Selesaikan konflik sebelum membuat checkpoint.' };
+  }
+
+  const nowTag = new Date().toLocaleTimeString('id-ID', { hour12: false });
+  const cleanLabel = String(label || '').trim() || `Checkpoint ${nowTag}`;
+  const stashRes = await runGit(
+    ['stash', 'push', '-u', '-m', `miku-checkpoint: ${cleanLabel}`],
+    repoRoot,
+    { timeout: 30000 }
+  );
+  if (!stashRes.ok) {
+    return { ok: false, error: formatGitError(stashRes, 'Gagal menyimpan checkpoint.') };
+  }
+
+  const hashRes = await runGit(['rev-parse', '--verify', 'stash@{0}'], repoRoot);
+  const stashHash = hashRes.ok ? hashRes.stdout.trim() : '';
+
+  // Re-apply immediately so the user's working tree stays untouched while the checkpoint is preserved
+  let applyRes = await runGit(['stash', 'apply', '--index', stashHash || 'stash@{0}'], repoRoot, { timeout: 30000 });
+  if (!applyRes.ok) {
+    applyRes = await runGit(['stash', 'apply', stashHash || 'stash@{0}'], repoRoot, { timeout: 30000 });
+  }
+  if (!applyRes.ok) {
+    return {
+      ok: true,
+      stashHash,
+      label: cleanLabel,
+      message: `Checkpoint "${cleanLabel}" tersimpan di stash, namun gagal di-apply ulang otomatis.`,
+    };
+  }
+
+  return {
+    ok: true,
+    stashHash,
+    shortHash: stashHash ? stashHash.slice(0, 7) : '',
+    label: cleanLabel,
+    message: `Checkpoint "${cleanLabel}" tersimpan aman.`,
+  };
+}
+
+async function restoreCheckpoint(cwd, { stashHash = '' } = {}) {
+  const root = await resolveRepoRoot(cwd);
+  if (!root.ok) return root;
+  const { repoRoot } = root;
+
+  const cleanHash = String(stashHash || '').trim();
+  if (!COMMIT_HASH_RE.test(cleanHash)) {
+    return { ok: false, error: 'Hash checkpoint tidak valid.' };
+  }
+
+  const verifyRes = await runGit(['rev-parse', '--verify', `${cleanHash}^{commit}`], repoRoot);
+  if (!verifyRes.ok) {
+    return { ok: false, error: 'Checkpoint tidak ditemukan di repository ini.' };
+  }
+
+  const shortHash = cleanHash.slice(0, 7);
+  const backup = await createAutoBackupStash(repoRoot, `sebelum pulihkan checkpoint ${shortHash}`);
+  if (!backup.ok) return backup;
+
+  let applyRes = await runGit(['stash', 'apply', '--index', cleanHash], repoRoot, { timeout: 30000 });
+  if (!applyRes.ok) {
+    applyRes = await runGit(['stash', 'apply', cleanHash], repoRoot, { timeout: 30000 });
+  }
+  if (!applyRes.ok) {
+    const backupNote = backup.created
+      ? ' Perubahan sebelumnya tetap aman di Auto-Backup.'
+      : '';
+    return {
+      ok: false,
+      backupCreated: backup.created,
+      backupHash: backup.stashHash || '',
+      error: `${formatGitError(applyRes, 'Gagal memulihkan checkpoint (kemungkinan konflik dengan HEAD saat ini).')}${backupNote}`,
+    };
+  }
+
+  return {
+    ok: true,
+    stashHash: cleanHash,
+    backupCreated: backup.created,
+    backupHash: backup.stashHash || '',
+    message: backup.created
+      ? `Checkpoint ${shortHash} dipulihkan (kondisi sebelumnya disimpan ke Auto-Backup).`
+      : `Checkpoint ${shortHash} berhasil dipulihkan.`,
+  };
+}
+
+async function deleteCheckpoint(cwd, { stashHash = '' } = {}) {
+  const root = await resolveRepoRoot(cwd);
+  if (!root.ok) return root;
+  const { repoRoot } = root;
+
+  const cleanHash = String(stashHash || '').trim();
+  if (!COMMIT_HASH_RE.test(cleanHash)) {
+    return { ok: false, error: 'Hash checkpoint tidak valid.' };
+  }
+
+  const listRes = await runGit(['stash', 'list', '--format=%H%x1f%gd'], repoRoot);
+  if (!listRes.ok) {
+    return { ok: false, error: formatGitError(listRes, 'Gagal membaca daftar checkpoint.') };
+  }
+
+  let matchedRef = '';
+  for (const line of listRes.stdout.trim().split(/\r?\n/)) {
+    const [h, ref] = line.split('\x1f');
+    if (h && h.trim().toLowerCase().startsWith(cleanHash.toLowerCase())) {
+      matchedRef = (ref || '').trim();
+      break;
+    }
+  }
+  if (!matchedRef) {
+    return { ok: false, error: 'Checkpoint sudah tidak ada di daftar stash.' };
+  }
+
+  const dropRes = await runGit(['stash', 'drop', matchedRef], repoRoot, { timeout: 15000 });
+  if (!dropRes.ok) {
+    return { ok: false, error: formatGitError(dropRes, 'Gagal menghapus checkpoint.') };
+  }
+  return { ok: true, message: `Checkpoint ${cleanHash.slice(0, 7)} dihapus.` };
+}
+
+async function rollbackToCommit(cwd, { commitHash = '', mode = 'restore' } = {}) {
+  const root = await resolveRepoRoot(cwd);
+  if (!root.ok) return root;
+  const { repoRoot } = root;
+
+  const cleanHash = String(commitHash || '').trim();
+  if (!COMMIT_HASH_RE.test(cleanHash)) {
+    return { ok: false, error: 'Hash commit tidak valid.' };
+  }
+
+  const verifyRes = await runGit(['rev-parse', '--verify', `${cleanHash}^{commit}`], repoRoot);
+  if (!verifyRes.ok) {
+    return { ok: false, error: 'Commit tujuan tidak ditemukan.' };
+  }
+  const fullTargetHash = verifyRes.stdout.trim();
+  const shortTarget = fullTargetHash.slice(0, 7);
+
+  const prevHeadRes = await runGit(['rev-parse', '--verify', 'HEAD'], repoRoot);
+  const prevHead = prevHeadRes.ok ? prevHeadRes.stdout.trim() : '';
+
+  const backup = await createAutoBackupStash(repoRoot, `sebelum rollback ke ${shortTarget}`);
+  if (!backup.ok) return backup;
+
+  if (mode === 'reset') {
+    const resetRes = await runGit(['reset', '--hard', fullTargetHash], repoRoot, { timeout: 30000 });
+    if (!resetRes.ok) {
+      return {
+        ok: false,
+        backupCreated: backup.created,
+        error: formatGitError(resetRes, 'Gagal melakukan git reset.'),
+      };
+    }
+    return {
+      ok: true,
+      mode: 'reset',
+      commitHash: fullTargetHash,
+      shortHash: shortTarget,
+      prevHead,
+      backupCreated: backup.created,
+      backupHash: backup.stashHash || '',
+      message: backup.created
+        ? `Branch di-reset ke ${shortTarget} (perubahan sebelumnya aman di Auto-Backup).`
+        : `Branch berhasil di-reset ke commit ${shortTarget}.`,
+    };
+  }
+
+  // Default mode: 'restore' (non-destructive file restore; preserves Git history)
+  const readTreeRes = await runGit(['read-tree', '--reset', '-u', fullTargetHash], repoRoot, { timeout: 30000 });
+  if (!readTreeRes.ok) {
+    return {
+      ok: false,
+      backupCreated: backup.created,
+      error: formatGitError(readTreeRes, 'Gagal memulihkan isi file dari commit tujuan.'),
+    };
+  }
+  if (prevHead) {
+    await runGit(['reset', '--mixed', prevHead], repoRoot, { timeout: 20000 });
+  }
+
+  return {
+    ok: true,
+    mode: 'restore',
+    commitHash: fullTargetHash,
+    shortHash: shortTarget,
+    prevHead,
+    backupCreated: backup.created,
+    backupHash: backup.stashHash || '',
+    message: backup.created
+      ? `Isi file dikembalikan ke commit ${shortTarget} (perubahan sebelumnya aman di Auto-Backup).`
+      : `Isi file berhasil dikembalikan ke commit ${shortTarget}.`,
+  };
+}
+
 module.exports = {
   getGitChanges,
   getFileDiff,
@@ -803,4 +1291,11 @@ module.exports = {
   generateCommitMessage,
   commitGitChanges,
   pushGitChanges,
+  getRepoHeadInfo,
+  getRollbackHistory,
+  getRollbackPreview,
+  createCheckpoint,
+  restoreCheckpoint,
+  deleteCheckpoint,
+  rollbackToCommit,
 };

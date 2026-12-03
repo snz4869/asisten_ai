@@ -12,6 +12,7 @@ const {
   net,
   shell,
 } = require('electron');
+const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -39,7 +40,16 @@ const {
   generateCommitMessage,
   commitGitChanges,
   pushGitChanges,
+  getRepoHeadInfo,
+  getRollbackHistory,
+  getRollbackPreview,
+  createCheckpoint,
+  restoreCheckpoint,
+  deleteCheckpoint,
+  rollbackToCommit,
 } = require('./git-changes');
+
+const APP_REPO_ROOT = path.resolve(__dirname, '..');
 
 // Register custom asset protocol before app ready so Live2D Cubism 4 loads local models cleanly
 protocol.registerSchemesAsPrivileged([
@@ -833,12 +843,35 @@ async function openMiniCmdMode({
     if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
     updateGitChangesPolling();
     refreshTrayMenu();
-    dialog.showErrorBox(
-      'Gagal membuka Mini CMD',
-      (res && res.error) || 'Tidak dapat menjalankan jendela CMD.'
-    );
-    return { ok: false, error: res && res.error };
+    const errMsg = (res && res.error) || 'Tidak dapat menjalankan jendela CMD.';
+    const stableLabel = config && config.lastKnownGoodAppCommit && config.lastKnownGoodAppCommit.shortHash
+      ? `Rollback Miku (${config.lastKnownGoodAppCommit.shortHash})`
+      : 'Rollback Miku ke Versi Sebelumnya';
+    const choice = await dialog.showMessageBox({
+      type: 'error',
+      title: 'Gagal membuka Mini CMD',
+      message: 'Mini CMD gagal dibuka.',
+      detail: `${errMsg}\n\nKamu bisa langsung membuka CMD standar (fallback) agar tetap bisa memakai AGY, atau rollback Miku ke versi stabil sebelumnya.`,
+      buttons: ['Buka CMD Fallback (Standar)', stableLabel, 'Tutup'],
+      defaultId: 0,
+      cancelId: 2,
+    });
+    if (choice.response === 0) {
+      openFallbackCmd({
+        cwd: activeCwd,
+        autoYes: activeAutoYes,
+        agyMode: activeAgyMode,
+        agyEffort: activeAgyEffort,
+        resumeConversationId,
+        continueLast: shouldContinueLast,
+      });
+    } else if (choice.response === 1) {
+      await rollbackMikuCompanion();
+    }
+    return { ok: false, error: errMsg };
   }
+
+  recordKnownGoodAppCommit();
 
   const readyPayload = {
     ...headerPayload,
@@ -1044,10 +1077,196 @@ function updateGitChangesPolling() {
   }
 }
 
-function openChangesWindow() {
+function openFallbackCmd({
+  cwd = null,
+  autoYes = null,
+  agyMode = null,
+  agyEffort = null,
+  resumeConversationId = '',
+  continueLast = false,
+} = {}) {
+  if (process.platform !== 'win32') {
+    return { ok: false, error: 'CMD Fallback hanya didukung di Windows.' };
+  }
+  try {
+    const activeCwd = (cwd && fs.existsSync(cwd)) ? cwd : getMiniCmdCwd();
+    const resolvedAgy = resolveAgyBinary(config);
+    const useAutoYes = typeof autoYes === 'boolean' ? autoYes : Boolean(config && config.miniCmdAutoYes);
+    const useMode = agyMode !== null ? agyMode : ((config && config.miniCmdAgyMode) || '');
+    const useEffort = agyEffort !== null ? agyEffort : ((config && config.miniCmdAgyEffort) || '');
+
+    const flags = [];
+    if (useAutoYes) flags.push('--dangerously-skip-permissions');
+    if (['auto', 'plan', 'accept-edits'].includes(useMode)) flags.push(`--mode ${useMode}`);
+    if (['low', 'medium', 'high', 'xhigh', 'max'].includes(useEffort)) flags.push(`--effort ${useEffort}`);
+    if (isValidConversationId(resumeConversationId)) {
+      flags.push(`--conversation ${resumeConversationId.trim()}`);
+    } else if (continueLast) {
+      flags.push('--continue');
+    }
+
+    const flagStr = flags.length ? ' ' + flags.join(' ') : '';
+    const cmdInner = resolvedAgy.path
+      ? `title MIKU Fallback CMD & call "%MIKU_CMD_AGY%"${flagStr}`
+      : 'title MIKU Fallback CMD';
+
+    const child = spawn('conhost.exe', [`cmd.exe /k "${cmdInner}"`], {
+      cwd: activeCwd,
+      env: {
+        ...process.env,
+        MIKU_IN_MINI_CMD: '1',
+        MIKU_CMD_AGY: resolvedAgy.path || '',
+      },
+      detached: true,
+      stdio: 'ignore',
+      windowsVerbatimArguments: true,
+    });
+    child.unref();
+    return { ok: true, cwd: activeCwd };
+  } catch (err) {
+    return { ok: false, error: err.message || 'Gagal membuka CMD fallback.' };
+  }
+}
+
+async function recordKnownGoodAppCommit({ forceIfEmpty = false } = {}) {
+  try {
+    if (!config) return;
+    const info = await getRepoHeadInfo(APP_REPO_ROOT);
+    if (!info || !info.ok || !info.hash) return;
+    const prev = config.lastKnownGoodAppCommit;
+    if (info.isDirty) {
+      // Never overwrite a verified commit while working tree is dirty; only seed if empty.
+      if (!forceIfEmpty || (prev && prev.hash)) return;
+    }
+    if (prev && prev.hash === info.hash) return;
+    config.lastKnownGoodAppCommit = {
+      hash: info.hash,
+      shortHash: info.shortHash,
+      subject: info.subject || '',
+      savedAt: Date.now(),
+    };
+    saveConfig(app.getPath('userData'), config);
+    refreshTrayMenu();
+  } catch (_) {
+    // ignore
+  }
+}
+
+async function createQuickCheckpoint(cwd = null) {
+  const targetCwd = cwd || getMiniCmdCwd();
+  const res = await createCheckpoint(targetCwd, {});
+  if (res && res.ok) {
+    emitMascotEvent({
+      type: 'celebrate',
+      text: res.message || 'Checkpoint tersimpan!',
+    });
+    await refreshGitChanges({ forceEmit: true });
+  } else {
+    dialog.showMessageBox({
+      type: res && res.clean ? 'info' : 'warning',
+      title: 'Checkpoint Git',
+      message: (res && res.error) || 'Tidak dapat membuat checkpoint.',
+    });
+  }
+  return res;
+}
+
+async function rollbackMikuCompanion() {
+  const history = await getRollbackHistory(APP_REPO_ROOT, { commitLimit: 8, stashLimit: 5 });
+  if (!history || !history.ok || !history.commits || history.commits.length === 0) {
+    dialog.showErrorBox(
+      'Rollback Miku Tidak Tersedia',
+      (history && history.error) || 'Folder Miku Companion bukan repository Git atau belum memiliki riwayat commit.'
+    );
+    return { ok: false };
+  }
+
+  const head = history.commits[0];
+  const savedGood = config && config.lastKnownGoodAppCommit;
+  let target = null;
+
+  if (savedGood && savedGood.hash) {
+    const found = history.commits.find((c) => c.hash === savedGood.hash);
+    if (found && (found.hash !== head.hash || history.hasChanges)) {
+      target = { hash: found.hash, shortHash: found.shortHash, subject: found.subject, source: 'versi stabil terakhir' };
+    } else if (savedGood.hash !== head.hash) {
+      target = { hash: savedGood.hash, shortHash: savedGood.shortHash, subject: savedGood.subject || '', source: 'versi stabil terakhir' };
+    }
+  }
+  if (!target) {
+    if (history.hasChanges) {
+      target = { hash: head.hash, shortHash: head.shortHash, subject: head.subject, source: 'commit HEAD saat ini (batalkan perubahan lokal)' };
+    } else if (history.commits.length >= 2) {
+      const prev = history.commits[1];
+      target = { hash: prev.hash, shortHash: prev.shortHash, subject: prev.subject, source: 'commit sebelumnya (HEAD~1)' };
+    }
+  }
+
+  if (!target) {
+    dialog.showMessageBox({
+      type: 'info',
+      title: 'Rollback Miku Companion',
+      message: 'Belum ada commit sebelumnya untuk di-rollback.',
+      detail: `Saat ini berada di commit awal ${head.shortHash} dan working tree bersih.`,
+    });
+    return { ok: false };
+  }
+
+  const dirtyNote = history.hasChanges
+    ? `\n• Ada ${history.dirtyCount} file belum di-commit — akan di-backup otomatis ke Git Stash sebelum rollback.`
+    : '\n• Working tree saat ini bersih.';
+
+  const choice = await dialog.showMessageBox({
+    type: 'warning',
+    title: 'Rollback Miku Companion',
+    message: `Kembalikan Miku ke ${target.shortHash} (${target.source})?`,
+    detail:
+      `Target: ${target.shortHash} — ${target.subject || '(tanpa pesan)'}\n` +
+      `Saat ini: ${head.shortHash} (${history.branch})${dirtyNote}\n\n` +
+      'Pilih "Kembalikan File & Restart (Aman)" untuk mengembalikan isi file tanpa mengubah riwayat commit Git, atau "Reset Branch & Restart" untuk memindahkan HEAD ke commit tersebut.',
+    buttons: [
+      'Kembalikan File & Restart (Aman)',
+      'Reset Branch & Restart',
+      'Pilih Manual di Panel Rollback',
+      'Batal',
+    ],
+    defaultId: 0,
+    cancelId: 3,
+  });
+
+  if (choice.response === 3) return { ok: false, canceled: true };
+  if (choice.response === 2) {
+    config.miniCmdCwd = APP_REPO_ROOT;
+    saveConfig(app.getPath('userData'), config);
+    openChangesWindow({ tab: 'rollback' });
+    return { ok: true, openedPanel: true };
+  }
+
+  const mode = choice.response === 1 ? 'reset' : 'restore';
+  const res = await rollbackToCommit(APP_REPO_ROOT, { commitHash: target.hash, mode });
+  if (!res || !res.ok) {
+    dialog.showErrorBox('Rollback Gagal', (res && res.error) || 'Gagal melakukan rollback Miku.');
+    return res || { ok: false };
+  }
+
+  await dialog.showMessageBox({
+    type: 'info',
+    title: 'Rollback Berhasil',
+    message: res.message || `Miku berhasil dikembalikan ke ${target.shortHash}.`,
+    detail: 'Miku Companion akan di-restart sekarang untuk memuat ulang kode yang sudah dipulihkan.',
+    buttons: ['Restart Sekarang'],
+  });
+  restartApp();
+  return res;
+}
+
+function openChangesWindow({ tab = '' } = {}) {
   if (changesWin && !changesWin.isDestroyed()) {
     changesWin.show();
     changesWin.focus();
+    if (tab) {
+      changesWin.webContents.send('changes:select-tab', tab);
+    }
     updateGitChangesPolling();
     refreshGitChanges({ forceEmit: true });
     return;
@@ -1071,6 +1290,13 @@ function openChangesWindow() {
   });
 
   changesWin.loadFile(path.join(__dirname, 'changes.html'));
+  if (tab) {
+    changesWin.webContents.once('did-finish-load', () => {
+      if (changesWin && !changesWin.isDestroyed()) {
+        changesWin.webContents.send('changes:select-tab', tab);
+      }
+    });
+  }
   changesWin.on('closed', () => {
     changesWin = null;
     updateGitChangesPolling();
@@ -1380,6 +1606,33 @@ function buildMenuTemplate() {
       click: () => resetMascotPosition(),
     },
     { type: 'separator' },
+    {
+      label: 'Recovery & Rollback',
+      submenu: [
+        {
+          label: 'Buka Panel Rollback & Checkpoint',
+          click: () => openChangesWindow({ tab: 'rollback' }),
+        },
+        {
+          label: 'Buat Checkpoint Cepat (Folder Aktif)',
+          click: () => createQuickCheckpoint(),
+        },
+        {
+          label: 'Buka CMD Fallback (Standar, Tanpa Dock)',
+          click: () => {
+            const r = openFallbackCmd();
+            if (!r.ok) dialog.showErrorBox('Gagal Membuka CMD Fallback', r.error || 'Terjadi kesalahan.');
+          },
+        },
+        { type: 'separator' },
+        {
+          label: config && config.lastKnownGoodAppCommit && config.lastKnownGoodAppCommit.shortHash
+            ? `Rollback Miku ke Versi Stabil (${config.lastKnownGoodAppCommit.shortHash})`
+            : 'Rollback Miku ke Versi Sebelumnya...',
+          click: () => rollbackMikuCompanion(),
+        },
+      ],
+    },
     {
       label: 'Restart Miku Companion',
       click: () => restartApp(),
@@ -1744,6 +1997,61 @@ function setupIPC() {
       await refreshGitChanges({ forceEmit: true });
     }
   });
+  ipcMain.handle('minicmd:open-fallback', () => openFallbackCmd());
+  ipcMain.handle('changes:get-rollback-history', () => getRollbackHistory(getMiniCmdCwd()));
+  ipcMain.handle('changes:get-rollback-preview', (_, payload) => getRollbackPreview(getMiniCmdCwd(), payload || {}));
+  ipcMain.handle('changes:create-checkpoint', async (_, payload) => {
+    if (gitActionBusy) return { ok: false, error: 'Operasi Git lain sedang berjalan.' };
+    gitActionBusy = true;
+    try {
+      const res = await createCheckpoint(getMiniCmdCwd(), payload || {});
+      if (res && res.ok) {
+        emitMascotEvent({ type: 'celebrate', text: 'Checkpoint tersimpan aman! ✨' });
+      }
+      return res;
+    } finally {
+      gitActionBusy = false;
+      await refreshGitChanges({ forceEmit: true });
+    }
+  });
+  ipcMain.handle('changes:restore-checkpoint', async (_, payload) => {
+    if (gitActionBusy) return { ok: false, error: 'Operasi Git lain sedang berjalan.' };
+    gitActionBusy = true;
+    try {
+      const res = await restoreCheckpoint(getMiniCmdCwd(), payload || {});
+      if (res && res.ok) {
+        emitMascotEvent({ type: 'celebrate', text: 'Checkpoint berhasil dipulihkan!' });
+      }
+      return res;
+    } finally {
+      gitActionBusy = false;
+      await refreshGitChanges({ forceEmit: true });
+    }
+  });
+  ipcMain.handle('changes:delete-checkpoint', async (_, payload) => {
+    if (gitActionBusy) return { ok: false, error: 'Operasi Git lain sedang berjalan.' };
+    gitActionBusy = true;
+    try {
+      return await deleteCheckpoint(getMiniCmdCwd(), payload || {});
+    } finally {
+      gitActionBusy = false;
+      await refreshGitChanges({ forceEmit: true });
+    }
+  });
+  ipcMain.handle('changes:rollback-commit', async (_, payload) => {
+    if (gitActionBusy) return { ok: false, error: 'Operasi Git lain sedang berjalan.' };
+    gitActionBusy = true;
+    try {
+      const res = await rollbackToCommit(getMiniCmdCwd(), payload || {});
+      if (res && res.ok) {
+        emitMascotEvent({ type: 'celebrate', text: `Rollback ke ${res.shortHash || 'commit'} selesai!` });
+      }
+      return res;
+    } finally {
+      gitActionBusy = false;
+      await refreshGitChanges({ forceEmit: true });
+    }
+  });
   ipcMain.handle('changes:push', async () => {
     if (gitActionBusy) {
       return { ok: false, error: 'Operasi Git lain sedang berjalan.' };
@@ -2044,6 +2352,7 @@ app.whenReady().then(() => {
   createTray(trayIcon);
   startAgyWatcher();
   startCursorTracking();
+  recordKnownGoodAppCommit({ forceIfEmpty: true });
 
   if (
     pendingRestart &&
@@ -2089,6 +2398,38 @@ app.whenReady().then(() => {
   } catch (err) {
     console.error('[Shortcut] Failed to register global shortcuts:', err.message);
   }
+});
+
+let handlingFatalError = false;
+process.on('uncaughtException', (err) => {
+  console.error('[Miku Recovery] Uncaught exception:', err);
+  if (handlingFatalError || !app.isReady()) return;
+  handlingFatalError = true;
+  try {
+    const msg = (err && (err.message || String(err))) || 'Terjadi error tak terduga.';
+    const idx = dialog.showMessageBoxSync({
+      type: 'error',
+      title: 'Miku Companion — Error Terdeteksi',
+      message: 'Terjadi error pada Miku Companion.',
+      detail: `${msg}\n\nKamu bisa melakukan rollback ke versi stabil sebelumnya, membuka CMD Fallback, atau me-restart aplikasi.`,
+      buttons: ['Rollback Miku ke Versi Stabil', 'Buka CMD Fallback', 'Restart Miku', 'Abaikan'],
+      defaultId: 0,
+      cancelId: 3,
+    });
+    if (idx === 0) {
+      rollbackMikuCompanion().finally(() => { handlingFatalError = false; });
+      return;
+    }
+    if (idx === 1) {
+      openFallbackCmd();
+    } else if (idx === 2) {
+      restartApp();
+      return;
+    }
+  } catch (_) {
+    // ignore
+  }
+  handlingFatalError = false;
 });
 
 app.on('will-quit', () => {
