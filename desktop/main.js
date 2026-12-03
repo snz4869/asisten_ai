@@ -90,6 +90,7 @@ let trayIcon = null;
 let activeConversationId = '';
 let activeConversationCwd = '';
 let awaitingNewConversation = false;
+let pendingResumeAfterRestart = null;
 
 const CONVERSATION_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
 
@@ -387,52 +388,17 @@ function conversationExistsInBrain(convId) {
   });
 }
 
-function getSavedConversationId(cwd) {
-  const sessions = (config && config.miniCmdLastSessions && typeof config.miniCmdLastSessions === 'object')
-    ? config.miniCmdLastSessions
-    : {};
-  const id = sessions[normalizeCwdKey(cwd)];
-  return isValidConversationId(id) ? id.trim() : '';
-}
-
 function rememberConversationId(convId, cwd = null) {
   if (!isValidConversationId(convId)) return;
-  const cleanId = convId.trim();
-  const targetCwd = cwd || (miniCmd && miniCmd.cwd) || getMiniCmdCwd();
-  const key = normalizeCwdKey(targetCwd);
-  activeConversationId = cleanId;
-  activeConversationCwd = targetCwd;
+  activeConversationId = convId.trim();
+  activeConversationCwd = cwd || (miniCmd && miniCmd.cwd) || getMiniCmdCwd();
   awaitingNewConversation = false;
-
-  const sessions = (config && config.miniCmdLastSessions && typeof config.miniCmdLastSessions === 'object')
-    ? { ...config.miniCmdLastSessions }
-    : {};
-  if (sessions[key] === cleanId) return;
-
-  delete sessions[key];
-  sessions[key] = cleanId;
-  const keys = Object.keys(sessions);
-  if (keys.length > 20) {
-    for (const oldKey of keys.slice(0, keys.length - 20)) {
-      delete sessions[oldKey];
-    }
-  }
-  config.miniCmdLastSessions = sessions;
-  saveConfig(app.getPath('userData'), config);
 }
 
-function clearSavedConversationId(cwd = null) {
-  const targetCwd = cwd || getMiniCmdCwd();
-  const key = normalizeCwdKey(targetCwd);
-  if (!activeConversationCwd || normalizeCwdKey(activeConversationCwd) === key) {
-    activeConversationId = '';
-  }
-  if (config && config.miniCmdLastSessions && config.miniCmdLastSessions[key]) {
-    const sessions = { ...config.miniCmdLastSessions };
-    delete sessions[key];
-    config.miniCmdLastSessions = sessions;
-    saveConfig(app.getPath('userData'), config);
-  }
+function clearActiveConversation() {
+  activeConversationId = '';
+  activeConversationCwd = '';
+  pendingResumeAfterRestart = null;
 }
 
 function computeTerminalLayout() {
@@ -575,7 +541,7 @@ async function openMiniCmdMode({
   restart = false,
   cwd = null,
   autoYes = null,
-  resume = null,
+  resume = false,
   newSession = false,
   conversationId = '',
   continueLast = false,
@@ -604,24 +570,33 @@ async function openMiniCmdMode({
   let resumeConversationId = '';
   let shouldContinueLast = false;
   if (newSession) {
-    clearSavedConversationId(activeCwd);
+    clearActiveConversation();
     awaitingNewConversation = true;
   } else {
     awaitingNewConversation = false;
-    const wantsResume = typeof resume === 'boolean' ? resume : (config.miniCmdAutoResume !== false);
+    // Consume one-shot deferred resume if user restarted while Mini CMD was hidden
+    let deferred = null;
+    if (!ctrl.hasSession && pendingResumeAfterRestart) {
+      if (!pendingResumeAfterRestart.cwd || normalizeCwdKey(pendingResumeAfterRestart.cwd) === normalizeCwdKey(activeCwd)) {
+        deferred = pendingResumeAfterRestart;
+      }
+      pendingResumeAfterRestart = null;
+    }
+
+    const wantsResume = Boolean(resume || deferred);
     if (wantsResume) {
       const activeForCwd = (activeConversationId && normalizeCwdKey(activeConversationCwd) === normalizeCwdKey(activeCwd))
         ? activeConversationId
         : '';
       const candidate = (isValidConversationId(conversationId) ? conversationId.trim() : '')
-        || activeForCwd
-        || getSavedConversationId(activeCwd);
+        || (deferred && isValidConversationId(deferred.conversationId) ? deferred.conversationId.trim() : '')
+        || activeForCwd;
 
       if (candidate && conversationExistsInBrain(candidate)) {
         resumeConversationId = candidate;
         activeConversationId = candidate;
         activeConversationCwd = activeCwd;
-      } else if (continueLast) {
+      } else if (continueLast || (deferred && deferred.continueLast)) {
         shouldContinueLast = true;
       }
     }
@@ -1067,16 +1042,16 @@ function resetMascotPosition() {
 
 function restartApp() {
   isQuitting = true;
-  const activeCwd = (miniCmd && miniCmd.cwd) || getMiniCmdCwd();
-  const hadSession = Boolean(miniCmd && miniCmd.hasSession);
+  const activeCwd = (miniCmd && miniCmd.cwd) || (pendingResumeAfterRestart && pendingResumeAfterRestart.cwd) || getMiniCmdCwd();
+  const hadSession = Boolean((miniCmd && miniCmd.hasSession) || pendingResumeAfterRestart);
   if (config && config.miniCmdAutoResume !== false && (terminalMode || hadSession)) {
     const activeForCwd = (activeConversationId && normalizeCwdKey(activeConversationCwd) === normalizeCwdKey(activeCwd))
       ? activeConversationId
       : '';
-    const convId = activeForCwd || getSavedConversationId(activeCwd);
-    if (convId) {
-      rememberConversationId(convId, activeCwd);
-    }
+    const deferredConvId = (pendingResumeAfterRestart && isValidConversationId(pendingResumeAfterRestart.conversationId))
+      ? pendingResumeAfterRestart.conversationId.trim()
+      : '';
+    const convId = activeForCwd || deferredConvId;
     config.pendingRestartSession = {
       openMiniCmd: Boolean(terminalMode),
       wasFullscreen: Boolean(terminalFullscreen),
@@ -1501,21 +1476,27 @@ app.whenReady().then(() => {
 
   if (
     pendingRestart &&
-    pendingRestart.openMiniCmd &&
     config.miniCmdAutoResume !== false &&
-    Date.now() - (pendingRestart.savedAt || 0) < 60000 &&
-    bubbleWin &&
-    !bubbleWin.isDestroyed()
+    Date.now() - (pendingRestart.savedAt || 0) < 60000
   ) {
-    bubbleWin.webContents.once('did-finish-load', () => {
-      terminalFullscreen = Boolean(pendingRestart.wasFullscreen);
-      openMiniCmdMode({
-        cwd: pendingRestart.cwd || null,
-        resume: true,
+    if (pendingRestart.openMiniCmd && bubbleWin && !bubbleWin.isDestroyed()) {
+      bubbleWin.webContents.once('did-finish-load', () => {
+        terminalFullscreen = Boolean(pendingRestart.wasFullscreen);
+        openMiniCmdMode({
+          cwd: pendingRestart.cwd || null,
+          resume: true,
+          conversationId: pendingRestart.conversationId || '',
+          continueLast: Boolean(pendingRestart.continueLast),
+        });
+      });
+    } else {
+      // Mini CMD was hidden with an active session before restart: resume once when opened next.
+      pendingResumeAfterRestart = {
+        cwd: pendingRestart.cwd || '',
         conversationId: pendingRestart.conversationId || '',
         continueLast: Boolean(pendingRestart.continueLast),
-      });
-    });
+      };
+    }
   }
 
   try {
