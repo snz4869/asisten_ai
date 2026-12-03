@@ -611,6 +611,176 @@ async function discardGitFile(cwd, filePath, { status = 'M' } = {}) {
   return { ok: true, message: `Perubahan ${filePath} dibatalkan.` };
 }
 
+const GENERIC_FILENAMES = new Set([
+  'main', 'index', 'app', 'preload', 'config', 'utils', 'helper', 'helpers', 'types', 'constants', 'init',
+]);
+
+const GENERIC_SYMBOLS = new Set([
+  'init', 'load', 'save', 'render', 'update', 'setup', 'start', 'stop', 'open', 'close',
+  'toggle', 'handle', 'apply', 'reset', 'clear', 'create', 'delete', 'remove', 'get', 'set',
+]);
+
+function humanizeToken(raw) {
+  return String(raw || '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_\-/.]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function summarizeFileLabel(filePath) {
+  const ext = path.extname(filePath);
+  const base = path.basename(filePath, ext);
+  return humanizeToken(base);
+}
+
+function extractFileSemanticHints(content, ext) {
+  const hints = [];
+  const text = String(content || '').slice(0, 14000);
+  if (ext === '.html' || ext === '.htm') {
+    const titleMatch = text.match(/<title>\s*([^<]{3,70})\s*<\/title>/i);
+    if (titleMatch) {
+      const cleaned = titleMatch[1].replace(/&amp;/g, '&').split(/[—–|]/)[0].trim();
+      if (cleaned) hints.push(humanizeToken(cleaned));
+    }
+  } else if (ext === '.md') {
+    const h1 = text.match(/^#\s+(.{3,70})$/m);
+    if (h1) hints.push(humanizeToken(h1[1]));
+  } else {
+    const classMatches = text.matchAll(/\bclass\s+([A-Z][A-Za-z0-9_]{3,})\b/g);
+    for (const m of classMatches) {
+      hints.push(humanizeToken(m[1]));
+      if (hints.length >= 2) break;
+    }
+  }
+  return hints;
+}
+
+function parseDiffPerFile(diffText) {
+  const fileMap = new Map();
+  let curFile = '';
+  let curInfo = null;
+  let totalAdded = 0;
+  let totalRemoved = 0;
+  let totalFixSignals = 0;
+  let styleOnlyHtml = true;
+  let inStyleBlock = false;
+
+  const ensureFile = (fp) => {
+    if (!fileMap.has(fp)) {
+      fileMap.set(fp, {
+        path: fp,
+        added: 0,
+        removed: 0,
+        fixSignals: 0,
+        addedSymbols: [],
+        modifiedSymbols: [],
+        cssLines: 0,
+        nonCssLines: 0,
+      });
+    }
+    return fileMap.get(fp);
+  };
+
+  for (const line of String(diffText || '').split(/\r?\n/)) {
+    if (line.startsWith('diff --git ')) {
+      const m = line.match(/^diff --git a\/.+ b\/(.+)$/);
+      curFile = m ? m[1].replace(/^"|"$/g, '') : '';
+      curInfo = curFile ? ensureFile(curFile) : null;
+      inStyleBlock = false;
+      continue;
+    }
+    if (!curInfo) continue;
+
+    if (line.startsWith('@@ ')) {
+      // Skip pure-insertion hunks (-X,0) whose hunk header shows the unrelated preceding function
+      const pureInsert = /^@@ -\d+,0 \+/.test(line);
+      if (!pureInsert) {
+        const ctxMatch = line.match(/@@\s+[^@]+@@\s*(.+)$/);
+        if (ctxMatch && ctxMatch[1]) {
+          const ctx = ctxMatch[1];
+          const fnCtx = ctx.match(/(?:function|class|def|func|public\s+(?:static\s+)?[\w<>]+\s+)\s*([A-Za-z_]\w{3,})/);
+          if (fnCtx && fnCtx[1]) {
+            const sym = fnCtx[1];
+            if (!GENERIC_SYMBOLS.has(sym.toLowerCase()) && !curInfo.modifiedSymbols.includes(sym)) {
+              curInfo.modifiedSymbols.push(sym);
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    if (line.startsWith('+++') || line.startsWith('---')) continue;
+
+    if (line.startsWith('+')) {
+      curInfo.added++;
+      totalAdded++;
+      const body = line.slice(1);
+      if (/<style\b/i.test(body)) inStyleBlock = true;
+      if (/<\/style>/i.test(body)) inStyleBlock = false;
+
+      const isCssLike = inStyleBlock || /^\s*(--[\w-]+|[.#]?[\w-]+\s*\{|[a-z-]+\s*:\s*[^;]+;|\}|\/\*)/.test(body);
+      if (isCssLike) curInfo.cssLines++;
+      else if (body.trim()) {
+        curInfo.nonCssLines++;
+        styleOnlyHtml = false;
+      }
+
+      if (/\b(fix|bug|error|catch|fallback|guard|clamp|null|undefined|retry|prevent|restore|escape|quote|race|leak|crash)\b/i.test(body)) {
+        curInfo.fixSignals++;
+        totalFixSignals++;
+      }
+
+      const declMatch = body.match(/^\s*(?:async\s+)?(?:function\s+([A-Za-z_]\w{3,})|class\s+([A-Z]\w{3,})|(?:const|let)\s+([A-Za-z_]\w{3,})\s*=\s*(?:async\s*)?\([^)]*\)\s*=>|public\s+(?:static\s+)?[\w<>\[\]]+\s+([A-Z]\w{3,})\s*\(|def\s+([a-zA-Z_]\w{3,})\s*\()/);
+      if (declMatch) {
+        const sym = declMatch[1] || declMatch[2] || declMatch[3] || declMatch[4] || declMatch[5];
+        if (sym && !GENERIC_SYMBOLS.has(sym.toLowerCase()) && !curInfo.addedSymbols.includes(sym)) {
+          curInfo.addedSymbols.push(sym);
+        }
+      }
+    } else if (line.startsWith('-')) {
+      curInfo.removed++;
+      totalRemoved++;
+      const body = line.slice(1);
+      const delDecl = body.match(/^\s*(?:async\s+)?(?:function\s+([A-Za-z_]\w{3,})|class\s+([A-Z]\w{3,})|(?:const|let)\s+([A-Za-z_]\w{3,})\s*=\s*(?:async\s*)?\([^)]*\)\s*=>|public\s+(?:static\s+)?[\w<>\[\]]+\s+([A-Z]\w{3,})\s*\(|def\s+([a-zA-Z_]\w{3,})\s*\()/);
+      if (delDecl) {
+        const sym = delDecl[1] || delDecl[2] || delDecl[3] || delDecl[4] || delDecl[5];
+        if (sym && !GENERIC_SYMBOLS.has(sym.toLowerCase()) && !curInfo.modifiedSymbols.includes(sym)) {
+          curInfo.modifiedSymbols.unshift(sym);
+        }
+      }
+    }
+  }
+
+  return { fileMap, totalAdded, totalRemoved, totalFixSignals, styleOnlyHtml };
+}
+
+function dedupeTopics(topics) {
+  const clean = [];
+  const seen = new Set();
+  for (const raw of topics) {
+    const t = humanizeToken(raw);
+    if (!t || t.length < 2) continue;
+    const words = t.split(' ');
+    // Skip if already covered by an existing topic
+    const dup = [...seen].some((s) => s === t || s.includes(t) || t.includes(s));
+    if (dup) continue;
+    if (words.length > 4) continue;
+    seen.add(t);
+    clean.push(t);
+  }
+  return clean;
+}
+
+function joinNatural(items) {
+  if (items.length === 0) return '';
+  if (items.length === 1) return items[0];
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
 async function generateCommitMessage(cwd) {
   const root = await resolveRepoRoot(cwd);
   if (!root.ok) return root;
@@ -624,89 +794,186 @@ async function generateCommitMessage(cwd) {
   const stagedFiles = allFiles.filter((f) => f.staged);
   const targetFiles = stagedFiles.length > 0 ? stagedFiles : allFiles;
 
+  // Prefer non-lockfiles when summarizing unless lockfiles are the only changes
+  const meaningfulFiles = targetFiles.filter((f) => !/(package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$/i.test(path.basename(f.path)));
+  const focusFiles = meaningfulFiles.length > 0 ? meaningfulFiles : targetFiles;
+
   const diffArgs = stagedFiles.length > 0
     ? ['diff', '--cached', '--no-color', '-U0']
     : ['diff', 'HEAD', '--no-color', '-U0'];
-  const diffRes = await runGit(diffArgs, repoRoot, { maxBuffer: 2 * 1024 * 1024, timeout: 10000 });
-  const diffText = (diffRes.ok ? diffRes.stdout : '').slice(0, 60000);
+  const diffRes = await runGit(diffArgs, repoRoot, { maxBuffer: 4 * 1024 * 1024, timeout: 10000 });
+  const diffText = (diffRes.ok ? diffRes.stdout : '').slice(0, 160000);
+  const parsed = parseDiffPerFile(diffText);
 
-  // Determine commit type
-  const exts = targetFiles.map((f) => path.extname(f.path).toLowerCase());
-  const allDocs = targetFiles.every((f) => /\.(md|txt|rst)$/i.test(f.path) || /^readme|license/i.test(path.basename(f.path)));
-  const allStyle = targetFiles.every((f) => /\.(css|scss|less)$/i.test(f.path));
-  const allConfig = targetFiles.every((f) => /(package(-lock)?\.json|\.gitignore|\.env|tsconfig|eslint|prettier|config\.js)$/i.test(f.path));
-  const allDeleted = targetFiles.every((f) => f.status === 'D');
-  const hasNewFiles = targetFiles.some((f) => f.status === 'A' || f.status === 'U');
+  // Also inspect untracked / newly added files (git diff HEAD skips untracked files)
+  const newFiles = focusFiles.filter((f) => f.status === 'A' || f.status === 'U');
+  const deletedFiles = focusFiles.filter((f) => f.status === 'D');
+  const modifiedFiles = focusFiles.filter((f) => f.status !== 'A' && f.status !== 'U' && f.status !== 'D');
 
-  let addedLines = 0;
-  let removedLines = 0;
-  let fixSignals = 0;
-  const addedSymbols = [];
-  for (const line of diffText.split(/\r?\n/)) {
-    if (line.startsWith('+++') || line.startsWith('---')) continue;
-    if (line.startsWith('+')) {
-      addedLines++;
-      if (/\b(fix|bug|error|catch|fallback|guard|clamp|null|undefined|retry|prevent)\b/i.test(line)) {
-        fixSignals++;
+  const newFileTopics = [];
+  let untrackedAddedLines = 0;
+  for (const nf of newFiles) {
+    const abs = path.join(repoRoot, nf.path);
+    const ext = path.extname(nf.path).toLowerCase();
+    const label = summarizeFileLabel(nf.path);
+    let content = '';
+    try {
+      if (fs.existsSync(abs)) {
+        const stat = fs.statSync(abs);
+        if (stat.isFile() && stat.size > 0 && stat.size <= MAX_DIFF_BYTES) {
+          content = fs.readFileSync(abs, 'utf8');
+          untrackedAddedLines += content.split(/\r?\n/).length;
+        }
       }
-      const fnMatch = line.match(/^\+\s*(?:async\s+)?(?:function\s+([A-Za-z_]\w*)|(?:const|let)\s+([A-Za-z_]\w*)\s*=\s*(?:async\s*)?\()/);
-      if (fnMatch) {
-        const sym = fnMatch[1] || fnMatch[2];
-        if (sym && sym.length > 3 && !addedSymbols.includes(sym)) addedSymbols.push(sym);
-      }
-    } else if (line.startsWith('-')) {
-      removedLines++;
+    } catch (_) {}
+    const hints = extractFileSemanticHints(content, ext);
+    // Prefer specific HTML title or humanized filename (skip generic "hub" if title is richer)
+    if (ext === '.html' && hints.length > 0 && label.length <= 5) {
+      newFileTopics.push(hints[0]);
+    } else if (label && !GENERIC_FILENAMES.has(label)) {
+      newFileTopics.push(label);
+    } else if (hints.length > 0) {
+      newFileTopics.push(hints[0]);
+    } else if (label) {
+      newFileTopics.push(label);
+    }
+  }
+
+  const totalAdded = parsed.totalAdded + untrackedAddedLines;
+  const totalRemoved = parsed.totalRemoved;
+
+  // Determine commit type accurately
+  const allDocs = focusFiles.every((f) => /\.(md|txt|rst)$/i.test(f.path) || /^readme|license/i.test(path.basename(f.path)));
+  const allTests = focusFiles.every((f) => /(^|\/)(test|tests|__tests__)\/|(\.(test|spec)\.[a-z]+$)/i.test(f.path));
+  const allStyle = focusFiles.every((f) => /\.(css|scss|less)$/i.test(f.path))
+    || (newFiles.length === 0 && focusFiles.every((f) => /\.html?$/i.test(f.path)) && parsed.styleOnlyHtml && totalAdded > 0);
+  const allConfig = focusFiles.every((f) => /(package(-lock)?\.json|\.gitignore|\.env|tsconfig|eslint|prettier|config\.js)$/i.test(f.path));
+  const allDeleted = focusFiles.every((f) => f.status === 'D');
+
+  const allAddedSymbols = [];
+  const allModifiedSymbols = [];
+  const rankedModified = modifiedFiles
+    .map((f) => {
+      const info = parsed.fileMap.get(f.path) || { added: 0, removed: 0, fixSignals: 0, addedSymbols: [], modifiedSymbols: [] };
+      return { file: f, info, churn: info.added + info.removed };
+    })
+    .sort((a, b) => b.churn - a.churn);
+
+  for (const item of rankedModified) {
+    for (const s of item.info.addedSymbols) {
+      if (!allAddedSymbols.includes(s)) allAddedSymbols.push(s);
+    }
+    for (const s of item.info.modifiedSymbols) {
+      if (!allModifiedSymbols.includes(s)) allModifiedSymbols.push(s);
     }
   }
 
   let type = 'chore';
   if (allDocs) type = 'docs';
+  else if (allTests) type = 'test';
   else if (allStyle) type = 'style';
-  else if (allConfig) type = 'chore';
-  else if (allDeleted) type = 'chore';
-  else if (hasNewFiles || (addedLines > removedLines * 1.6 && addedLines >= 15)) type = 'feat';
-  else if (fixSignals >= 2 && addedLines <= 60) type = 'fix';
-  else if (removedLines > addedLines * 1.3 && removedLines >= 15) type = 'refactor';
-  else type = 'feat';
+  else if (allConfig || allDeleted) type = 'chore';
+  else if (newFiles.length > 0) type = 'feat';
+  else if (
+    parsed.totalFixSignals >= 2 &&
+    (allAddedSymbols.length <= 2 || totalAdded <= Math.max(120, totalRemoved * 2.5))
+  ) {
+    type = 'fix';
+  } else if (totalRemoved > totalAdded * 1.3 && totalRemoved >= 15) {
+    type = 'refactor';
+  } else if (allAddedSymbols.length > 0 || totalAdded > totalRemoved * 1.5) {
+    type = 'feat';
+  } else {
+    type = 'fix';
+  }
 
   // Determine scope from common top-level directory or single file
-  const dirs = new Set(targetFiles.map((f) => {
+  const dirs = new Set(focusFiles.map((f) => {
     const parts = f.path.replace(/\\/g, '/').split('/');
     return parts.length > 1 ? parts[0] : '';
   }).filter(Boolean));
   let scope = '';
-  if (dirs.size === 1) {
+  if (focusFiles.length === 1) {
+    scope = path.basename(focusFiles[0].path, path.extname(focusFiles[0].path));
+  } else if (dirs.size === 1) {
     scope = [...dirs][0];
-  } else if (targetFiles.length === 1) {
-    scope = path.basename(targetFiles[0].path, exts[0] || '');
   }
   scope = scope.replace(/[^a-zA-Z0-9_-]/g, '').toLowerCase();
 
-  // Build concise human-readable description
-  const baseNames = [...new Set(targetFiles.map((f) => path.basename(f.path, path.extname(f.path))))];
+  // Pick verb aligned with type & file statuses
   let verb = 'update';
   if (allDeleted) verb = 'remove';
-  else if (targetFiles.every((f) => f.status === 'A' || f.status === 'U')) verb = 'add';
+  else if (newFiles.length > 0 && modifiedFiles.length === 0) verb = 'add';
+  else if (type === 'feat' && newFiles.length > 0) verb = 'add';
   else if (type === 'fix') verb = 'fix';
   else if (type === 'refactor') verb = 'refactor';
-  else if (type === 'feat' && baseNames.length === 1 && addedSymbols.length > 0 && addedLines > removedLines * 2) verb = 'add';
+  else if (type === 'style') verb = 'polish';
+  else if (type === 'docs') verb = 'update';
+  else if (type === 'feat' && allAddedSymbols.length > 0) verb = 'add';
 
-  let subject = '';
-  if (baseNames.length === 1) {
-    const targetName = baseNames[0];
-    if (addedSymbols.length > 0 && addedSymbols.length <= 2) {
-      subject = `${verb} ${addedSymbols.join(' and ')} in ${targetName}`;
-    } else {
-      subject = `${verb} ${targetName}`;
-    }
-  } else if (baseNames.length <= 3) {
-    subject = `${verb} ${baseNames.slice(0, -1).join(', ')} and ${baseNames[baseNames.length - 1]}`;
-  } else {
-    subject = `${verb} ${baseNames.slice(0, 2).join(', ')} and ${baseNames.length - 2} other files`;
+  // Build semantic topics rather than alphabetical raw filenames
+  const candidateTopics = [];
+  if (newFileTopics.length > 0) {
+    candidateTopics.push(...newFileTopics);
+  }
+  if (allDeleted) {
+    candidateTopics.push(...deletedFiles.map((f) => summarizeFileLabel(f.path)));
   }
 
+  if (focusFiles.length === 1) {
+    const only = rankedModified[0];
+    if (only) {
+      // When editing an existing file, prefer modified enclosing symbols (the main API being changed)
+      // over small newly added internal helper functions.
+      const modSyms = only.info.modifiedSymbols.slice(0, 2).map(humanizeToken);
+      const addSyms = only.info.addedSymbols.slice(0, 2).map(humanizeToken);
+      const syms = modSyms.length > 0 ? modSyms : addSyms;
+      if (syms.length > 0) {
+        if (modSyms.length > 0 && verb === 'add') verb = 'improve';
+        candidateTopics.push(...syms);
+      } else if (candidateTopics.length === 0) {
+        candidateTopics.push(summarizeFileLabel(focusFiles[0].path));
+      }
+    } else if (candidateTopics.length === 0) {
+      candidateTopics.push(summarizeFileLabel(focusFiles[0].path));
+    }
+  } else {
+    // Prefer specific symbols or non-generic high-churn filenames
+    const nonGenericMod = rankedModified
+      .map((x) => summarizeFileLabel(x.file.path))
+      .filter((lbl) => lbl && !GENERIC_FILENAMES.has(lbl));
+
+    if (newFileTopics.length === 0) {
+      const topSyms = [...allAddedSymbols, ...allModifiedSymbols].slice(0, 2).map(humanizeToken);
+      if (type === 'fix' && topSyms.length > 0) {
+        candidateTopics.push(...topSyms);
+        if (nonGenericMod.length > 0) candidateTopics.push(nonGenericMod[0]);
+      } else if (nonGenericMod.length > 0) {
+        candidateTopics.push(...nonGenericMod.slice(0, 3));
+      } else if (topSyms.length > 0) {
+        candidateTopics.push(...topSyms);
+      } else {
+        candidateTopics.push(...rankedModified.map((x) => summarizeFileLabel(x.file.path)).slice(0, 2));
+      }
+    } else if (newFileTopics.length < 3 && nonGenericMod.length > 0 && modifiedFiles.length <= 2) {
+      candidateTopics.push(nonGenericMod[0]);
+    }
+  }
+
+  const topics = dedupeTopics(candidateTopics).slice(0, 3);
+  const fallbackTopic = focusFiles.length === 1 ? summarizeFileLabel(focusFiles[0].path) : `${focusFiles.length} files`;
+  const subjectCore = topics.length > 0 ? joinNatural(topics) : fallbackTopic;
   const prefix = scope ? `${type}(${scope})` : type;
-  const message = `${prefix}: ${subject}`.slice(0, 72);
+
+  // Keep subject clean & <= 72 chars without mid-word truncation
+  let message = `${prefix}: ${verb} ${subjectCore}`;
+  if (message.length > 72 && topics.length > 2) {
+    message = `${prefix}: ${verb} ${joinNatural(topics.slice(0, 2))}`;
+  }
+  if (message.length > 72) {
+    message = message.slice(0, 72).replace(/\s+\S*$/, '').trim();
+  }
+
   return { ok: true, message, usedStaged: stagedFiles.length > 0, fileCount: targetFiles.length };
 }
 
