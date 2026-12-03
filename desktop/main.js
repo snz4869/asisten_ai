@@ -11,6 +11,8 @@ const {
   protocol,
   net,
   shell,
+  powerMonitor,
+  Notification,
 } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
@@ -29,6 +31,7 @@ const {
 } = require('./config');
 const { AgyTranscriptWatcher } = require('./agy-watcher');
 const { MiniCmdController } = require('./mini-cmd');
+const { CompanionManager } = require('./companion-manager');
 const {
   getGitChanges,
   getFileDiff,
@@ -100,9 +103,13 @@ let mascotWin = null;
 let bubbleWin = null;
 let settingsWin = null;
 let changesWin = null;
+let hubWin = null;
 let tray = null;
 let watcher = null;
 let miniCmd = null;
+let companion = null;
+let idleCompanionTimer = null;
+let startupGreetingTimer = null;
 let terminalMode = false;
 let terminalFullscreen = false;
 let terminalCustomPos = null;
@@ -309,6 +316,7 @@ function broadcastAvatarConfig() {
     };
     changesWin.webContents.send('changes:update', lastChangesSummary);
   }
+  pushHubState();
 }
 
 function startCursorTracking() {
@@ -1316,6 +1324,170 @@ function toggleChangesWindow() {
   }
 }
 
+function getEnrichedHubState() {
+  if (!companion) return null;
+  const { theme, assistantName } = getActiveThemeInfo();
+  return {
+    ...companion.getHubSnapshot(getMiniCmdCwd()),
+    theme,
+    assistantName,
+  };
+}
+
+function pushHubState() {
+  const payload = getEnrichedHubState();
+  if (!payload) return;
+  if (hubWin && !hubWin.isDestroyed()) {
+    hubWin.webContents.send('hub:update', payload);
+  }
+}
+
+function pushPomodoroTick(pomo) {
+  if (!pomo) return;
+  if (mascotWin && !mascotWin.isDestroyed()) {
+    mascotWin.webContents.send('hub:pomodoro-tick', pomo);
+  }
+  if (hubWin && !hubWin.isDestroyed()) {
+    hubWin.webContents.send('hub:pomodoro-tick', pomo);
+  }
+}
+
+function showDesktopNotification({ title, body, onClickTab = '' }) {
+  try {
+    if (Notification && typeof Notification.isSupported === 'function' && Notification.isSupported()) {
+      const n = new Notification({
+        title: title || 'MIKU Companion',
+        body: body || '',
+        silent: config && config.notifySound === false,
+      });
+      if (onClickTab) {
+        n.on('click', () => openHubWindow({ tab: onClickTab }));
+      }
+      n.show();
+    }
+  } catch (_) {
+    // ignore OS notification error
+  }
+}
+
+function openHubWindow({ tab = '' } = {}) {
+  if (hubWin && !hubWin.isDestroyed()) {
+    hubWin.show();
+    hubWin.focus();
+    if (tab) hubWin.webContents.send('hub:select-tab', tab);
+    pushHubState();
+    return;
+  }
+
+  hubWin = new BrowserWindow({
+    width: 470,
+    height: 610,
+    minWidth: 400,
+    minHeight: 480,
+    resizable: true,
+    frame: false,
+    backgroundColor: '#131632',
+    icon: trayIcon,
+    alwaysOnTop: Boolean(config.alwaysOnTop),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  hubWin.loadFile(path.join(__dirname, 'hub.html'));
+  hubWin.webContents.once('did-finish-load', () => {
+    if (hubWin && !hubWin.isDestroyed()) {
+      if (tab) hubWin.webContents.send('hub:select-tab', tab);
+      pushHubState();
+    }
+  });
+  hubWin.on('closed', () => {
+    hubWin = null;
+  });
+}
+
+function toggleHubWindow(tab = '') {
+  if (hubWin && !hubWin.isDestroyed() && hubWin.isVisible()) {
+    if (tab) {
+      hubWin.webContents.send('hub:select-tab', tab);
+      hubWin.focus();
+    } else {
+      hubWin.close();
+    }
+  } else {
+    openHubWindow({ tab });
+  }
+}
+
+function startCompanionManager() {
+  if (companion) companion.stop();
+  companion = new CompanionManager({
+    userDataDir: app.getPath('userData'),
+    getActiveCwd: () => getMiniCmdCwd(),
+    onHubChange: () => {
+      pushHubState();
+      refreshTrayMenu();
+    },
+    onPomodoroTick: (pomo) => {
+      pushPomodoroTick(pomo);
+    },
+    onPomodoroComplete: ({ finishedPhase, nextPhase, snapshot }) => {
+      const { assistantName } = getActiveThemeInfo();
+      const wasFocus = finishedPhase === 'focus';
+      const text = wasFocus
+        ? (nextPhase === 'long_break'
+          ? '🍅 Sesi fokus selesai! Saatnya istirahat panjang~'
+          : '🍅 Sesi fokus selesai! Istirahat sebentar & minum air yuk~')
+        : '☕ Istirahat selesai! Siap lanjut sesi fokus berikutnya?';
+      emitMascotEvent({ type: 'pomodoro-done', text });
+      showDesktopNotification({
+        title: `${assistantName} — Pomodoro`,
+        body: text,
+        onClickTab: 'pomodoro',
+      });
+      pushPomodoroTick(snapshot);
+      refreshTrayMenu();
+    },
+    onReminderFired: (rem) => {
+      const { assistantName } = getActiveThemeInfo();
+      const text = `⏰ ${rem.title}`;
+      emitMascotEvent({ type: 'reminder', text });
+      showDesktopNotification({
+        title: `${assistantName} — Pengingat`,
+        body: rem.title,
+        onClickTab: 'reminders',
+      });
+      refreshTrayMenu();
+    },
+    onCompanionMessage: ({ kind, text }) => {
+      if (!text) return;
+      if (kind === 'idle-nudge') {
+        emitMascotEvent({ type: 'idle-nudge', text, sound: false });
+      } else {
+        emitMascotEvent({ type: 'greeting', text });
+      }
+    },
+  });
+  companion.start();
+
+  if (idleCompanionTimer) clearInterval(idleCompanionTimer);
+  idleCompanionTimer = setInterval(() => {
+    if (!companion || !config || config.companionGreetings === false) return;
+    try {
+      const idleSec = powerMonitor.getSystemIdleTime();
+      const isBusy = currentState === 'thinking' || currentState === 'asking';
+      companion.checkIdleCompanion(idleSec, {
+        enabled: config.companionGreetings !== false,
+        isBusy,
+      });
+    } catch (_) {
+      // ignore
+    }
+  }, 5000);
+}
+
 function startAgyWatcher() {
   const resolved = resolveBrainDirs(config);
   const trackWatcherConversation = (payload) => {
@@ -1446,6 +1618,7 @@ function applyAlwaysOnTop(val) {
   if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.setAlwaysOnTop(config.alwaysOnTop, 'floating');
   if (settingsWin && !settingsWin.isDestroyed()) settingsWin.setAlwaysOnTop(config.alwaysOnTop);
   if (changesWin && !changesWin.isDestroyed()) changesWin.setAlwaysOnTop(config.alwaysOnTop);
+  if (hubWin && !hubWin.isDestroyed()) hubWin.setAlwaysOnTop(config.alwaysOnTop);
   if (miniCmd) miniCmd.setTopmost(config.alwaysOnTop);
   refreshTrayMenu();
 }
@@ -1522,6 +1695,11 @@ function restartApp() {
 function buildMenuTemplate() {
   const mascotVisible = mascotWin && !mascotWin.isDestroyed() && mascotWin.isVisible();
   const pendingChanges = lastChangesSummary && lastChangesSummary.isRepo ? lastChangesSummary.totalCount : 0;
+  const pomoSnap = companion ? companion.getPomodoroSnapshot() : null;
+  const { assistantName } = getActiveThemeInfo();
+  const pomoMenuLabel = pomoSnap && pomoSnap.status !== 'idle'
+    ? `Pomodoro (${pomoSnap.status === 'paused' ? 'Jeda ' : ''}${String(Math.floor(pomoSnap.remainingSec / 60)).padStart(2, '0')}:${String(pomoSnap.remainingSec % 60).padStart(2, '0')})`
+    : 'Pomodoro';
 
   return [
     {
@@ -1531,10 +1709,50 @@ function buildMenuTemplate() {
       click: () => toggleMiniCmd(),
     },
     {
+      label: 'Companion Hub: Pomodoro, Note & Pengingat (Ctrl+Shift+H)',
+      click: () => openHubWindow(),
+    },
+    {
+      label: pomoMenuLabel,
+      submenu: [
+        {
+          label: pomoSnap && pomoSnap.status === 'running' ? '⏸ Jeda Pomodoro' : '▶ Mulai / Lanjutkan Pomodoro',
+          click: () => { if (companion) companion.togglePomodoro(); },
+        },
+        {
+          label: '☕ Mulai Istirahat (5m)',
+          click: () => { if (companion) companion.startPomodoro('short_break'); },
+        },
+        {
+          label: '↺ Reset Pomodoro',
+          click: () => { if (companion) companion.resetPomodoro(); },
+        },
+        { type: 'separator' },
+        {
+          label: 'Buka Tab Pomodoro...',
+          click: () => openHubWindow({ tab: 'pomodoro' }),
+        },
+        {
+          label: 'Buka Quick Note (Ctrl+Shift+N)',
+          click: () => openHubWindow({ tab: 'notes' }),
+        },
+        {
+          label: 'Buka Pengingat & Alarm...',
+          click: () => openHubWindow({ tab: 'reminders' }),
+        },
+      ],
+    },
+    {
       label: pendingChanges > 0
         ? `Lihat Perubahan Git — ${pendingChanges} file (Ctrl+Shift+G)`
         : 'Lihat Perubahan Git (Ctrl+Shift+G)',
       click: () => toggleChangesWindow(),
+    },
+    {
+      label: `Sapa ${assistantName} ✨`,
+      click: () => {
+        if (companion) companion.triggerContextualGreeting({ force: true });
+      },
     },
     ...(terminalMode
       ? [
@@ -1711,6 +1929,7 @@ async function switchMiniCmdCwd(targetDir) {
     saveConfig(app.getPath('userData'), config);
   }
   await refreshGitChanges({ forceEmit: true });
+  pushHubState();
   return { canceled: false, path: targetDir };
 }
 
@@ -2324,6 +2543,58 @@ function setupIPC() {
   ipcMain.on('settings:close', () => {
     if (settingsWin && !settingsWin.isDestroyed()) settingsWin.close();
   });
+
+  // Companion Hub IPC
+  ipcMain.on('hub:open', (_, tab) => openHubWindow({ tab: tab || '' }));
+  ipcMain.on('hub:toggle', (_, tab) => toggleHubWindow(tab || ''));
+  ipcMain.on('hub:close', () => {
+    if (hubWin && !hubWin.isDestroyed()) hubWin.close();
+  });
+  ipcMain.handle('hub:get-state', () => getEnrichedHubState());
+  ipcMain.handle('hub:pomodoro-action', (_, payload) => {
+    if (!companion) return null;
+    const { action, phase } = payload || {};
+    if (action === 'start') return companion.startPomodoro(phase || null);
+    if (action === 'pause') return companion.pausePomodoro();
+    if (action === 'toggle') return companion.togglePomodoro();
+    if (action === 'reset') return companion.resetPomodoro(phase || null);
+    if (action === 'skip') return companion.skipPomodoroPhase();
+    return companion.getPomodoroSnapshot();
+  });
+  ipcMain.handle('hub:pomodoro-settings', (_, partial) => (
+    companion ? companion.updatePomodoroSettings(partial || {}) : null
+  ));
+  ipcMain.handle('hub:note-save', (_, payload) => (
+    companion ? companion.saveNoteText({ ...(payload || {}), cwd: getMiniCmdCwd() }) : { ok: false }
+  ));
+  ipcMain.handle('hub:todo-add', (_, payload) => (
+    companion ? companion.addTodo({ ...(payload || {}), cwd: getMiniCmdCwd() }) : { ok: false }
+  ));
+  ipcMain.handle('hub:todo-toggle', (_, payload) => (
+    companion ? companion.toggleTodo({ ...(payload || {}), cwd: getMiniCmdCwd() }) : { ok: false }
+  ));
+  ipcMain.handle('hub:todo-delete', (_, payload) => (
+    companion ? companion.deleteTodo({ ...(payload || {}), cwd: getMiniCmdCwd() }) : { ok: false }
+  ));
+  ipcMain.handle('hub:todo-clear-done', (_, payload) => (
+    companion ? companion.clearDoneTodos({ ...(payload || {}), cwd: getMiniCmdCwd() }) : { ok: false }
+  ));
+  ipcMain.handle('hub:reminder-add', (_, payload) => (
+    companion ? companion.addReminder(payload || {}) : { ok: false }
+  ));
+  ipcMain.handle('hub:reminder-snooze', (_, payload) => {
+    if (!companion || !payload) return { ok: false };
+    return companion.snoozeReminder(payload.id, payload.minutes);
+  });
+  ipcMain.handle('hub:reminder-dismiss', (_, id) => (
+    companion ? companion.dismissReminder(id) : { ok: false }
+  ));
+  ipcMain.handle('hub:reminder-delete', (_, id) => (
+    companion ? companion.deleteReminder(id) : { ok: false }
+  ));
+  ipcMain.handle('hub:reminder-clear-done', () => (
+    companion ? companion.clearDoneReminders() : { ok: false }
+  ));
 }
 
 app.whenReady().then(() => {
@@ -2358,8 +2629,18 @@ app.whenReady().then(() => {
   createBubbleWindow();
   createTray(trayIcon);
   startAgyWatcher();
+  startCompanionManager();
   startCursorTracking();
   recordKnownGoodAppCommit({ forceIfEmpty: true });
+
+  if (config.companionGreetings !== false) {
+    startupGreetingTimer = setTimeout(() => {
+      startupGreetingTimer = null;
+      if (companion && currentState === 'idle') {
+        companion.triggerContextualGreeting();
+      }
+    }, 2800);
+  }
 
   if (
     pendingRestart &&
@@ -2392,6 +2673,12 @@ app.whenReady().then(() => {
     });
     globalShortcut.register('CommandOrControl+Shift+G', () => {
       toggleChangesWindow();
+    });
+    globalShortcut.register('CommandOrControl+Shift+H', () => {
+      toggleHubWindow();
+    });
+    globalShortcut.register('CommandOrControl+Shift+N', () => {
+      toggleHubWindow('notes');
     });
     globalShortcut.register('CommandOrControl+Shift+P', () => {
       if (terminalMode && bubbleWin && !bubbleWin.isDestroyed()) {
@@ -2444,6 +2731,9 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   if (cursorTrackTimer) clearInterval(cursorTrackTimer);
   if (changesPollTimer) clearInterval(changesPollTimer);
+  if (idleCompanionTimer) clearInterval(idleCompanionTimer);
+  if (startupGreetingTimer) clearTimeout(startupGreetingTimer);
+  if (companion) companion.stop();
   if (watcher) watcher.stop();
   if (miniCmd) miniCmd.dispose();
 });

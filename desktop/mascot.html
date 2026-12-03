@@ -277,8 +277,61 @@
       border-color: rgba(74, 222, 128, 0.92);
       color: #DCFCE7;
     }
+    .mascot-toast.kind-reminder {
+      border-color: rgba(255, 107, 142, 0.95);
+      background: rgba(40, 14, 34, 0.95);
+      color: #FFE4EC;
+    }
     .mascot-toast:hover {
       filter: brightness(1.1);
+    }
+
+    /* Compact live Pomodoro pill at bottom-center of mascot */
+    .pomo-pill {
+      position: absolute;
+      bottom: 6px;
+      left: 50%;
+      transform: translateX(-50%) translateY(6px) scale(0.92);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: rgba(16, 20, 44, 0.92);
+      border: 1.5px solid rgba(244, 188, 102, 0.85);
+      color: #FAF6F0;
+      font-size: 11px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.4px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), 0 0 10px rgba(244, 188, 102, 0.28);
+      opacity: 0;
+      pointer-events: none;
+      cursor: pointer;
+      z-index: 24;
+      transition: opacity 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
+      white-space: nowrap;
+    }
+    body[data-theme="miku"] .pomo-pill {
+      background: rgba(9, 19, 38, 0.92);
+      border-color: rgba(0, 232, 255, 0.85);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), 0 0 10px rgba(0, 232, 255, 0.28);
+    }
+    .pomo-pill.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0) scale(1);
+      pointer-events: auto;
+    }
+    .pomo-pill.is-break {
+      border-color: rgba(74, 222, 128, 0.9);
+      color: #DCFCE7;
+    }
+    .pomo-pill.is-paused {
+      opacity: 0.85;
+      border-style: dashed;
+    }
+    .pomo-pill:hover {
+      filter: brightness(1.12);
     }
 
     /* Floating sparkle / heart particles on headpat & celebration */
@@ -328,7 +381,8 @@
       </div>
       <div class="speak-badge">NEW!</div>
       <div class="ask-badge">? ASK</div>
-      <div id="mascot-toast" class="mascot-toast" title="Klik untuk membuka Mini CMD"></div>
+      <div id="mascot-toast" class="mascot-toast" title="Klik untuk membuka"></div>
+      <div id="pomo-pill" class="pomo-pill" title="Pomodoro aktif — klik untuk buka Companion Hub"></div>
       <div id="fx-layer" class="fx-layer"></div>
     </div>
   </div>
@@ -343,6 +397,7 @@
     const charWrap = document.getElementById('char-wrap');
     const canvasEl = document.getElementById('live2d-canvas');
     const mascotToast = document.getElementById('mascot-toast');
+    const pomoPill = document.getElementById('pomo-pill');
     const fxLayer = document.getElementById('fx-layer');
     const sprites = {
       idle: document.getElementById('spr-idle'),
@@ -396,6 +451,13 @@
           pat: [
             { f: 1567.98, t: 0, d: 0.09, g: 0.035, w: 'sine' },
             { f: 1975.53, t: 0.06, d: 0.14, g: 0.035, w: 'sine' },
+          ],
+          alarm: [
+            { f: 880.0, t: 0, d: 0.12, g: 0.06, w: 'triangle' },
+            { f: 1174.66, t: 0.12, d: 0.12, g: 0.06, w: 'triangle' },
+            { f: 1760.0, t: 0.24, d: 0.24, g: 0.055, w: 'sine' },
+            { f: 1174.66, t: 0.44, d: 0.12, g: 0.05, w: 'triangle' },
+            { f: 1760.0, t: 0.56, d: 0.28, g: 0.05, w: 'sine' },
           ],
         };
         const notes = recipes[kind] || recipes.done;
@@ -482,12 +544,40 @@
       const act = toastAction;
       mascotToast.classList.remove('visible');
       toastAction = null;
-      if (act === 'send-compact') {
+      if (act === 'none') {
+        return;
+      } else if (act === 'send-compact') {
         window.mikuAPI.sendMiniCmdText('/compact', { submit: true });
+      } else if (typeof act === 'string' && act.startsWith('open-hub:')) {
+        window.mikuAPI.openHub(act.slice('open-hub:'.length));
       } else {
         window.mikuAPI.openMiniCmd({});
       }
     });
+
+    pomoPill.addEventListener('mousedown', (e) => {
+      e.stopPropagation();
+    });
+    pomoPill.addEventListener('click', (e) => {
+      e.stopPropagation();
+      window.mikuAPI.openHub('pomodoro');
+    });
+
+    function renderPomoPill(pomo) {
+      if (!pomo || pomo.status === 'idle') {
+        pomoPill.classList.remove('visible', 'is-break', 'is-paused');
+        return;
+      }
+      const s = Math.max(0, Math.round(Number(pomo.remainingSec) || 0));
+      const mm = String(Math.floor(s / 60)).padStart(2, '0');
+      const ss = String(s % 60).padStart(2, '0');
+      const isBreak = pomo.phase !== 'focus';
+      const icon = pomo.status === 'paused' ? '⏸' : (isBreak ? '☕' : '🍅');
+      pomoPill.textContent = `${icon} ${mm}:${ss}`;
+      pomoPill.classList.add('visible');
+      pomoPill.classList.toggle('is-break', isBreak);
+      pomoPill.classList.toggle('is-paused', pomo.status === 'paused');
+    }
 
     // Anime2D offscreen hitmap
     const hitCanvas = document.createElement('canvas');
@@ -694,8 +784,14 @@
       return clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom;
     }
 
+    function isPointInPomoPill(clientX, clientY) {
+      if (!pomoPill.classList.contains('visible')) return false;
+      const r = pomoPill.getBoundingClientRect();
+      return clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom;
+    }
+
     function isOpaqueAtPoint(clientX, clientY) {
-      if (isPointInToast(clientX, clientY)) return true;
+      if (isPointInToast(clientX, clientY) || isPointInPomoPill(clientX, clientY)) return true;
       if (activeMode === 'live2d' && pixiApp && live2dModel) {
         const gl = pixiApp.renderer && pixiApp.renderer.gl;
         if (!gl) return true;
@@ -773,8 +869,35 @@
         if (notifyBubbleEnabled && evt.text) {
           showMascotToast(evt.text, { kind: 'celebrate', durationMs: 4200, action: 'open-cmd' });
         }
+      } else if (evt.type === 'pomodoro-done') {
+        if (evt.sound !== false) playChime('celebrate');
+        triggerSpecialReaction({ expr: 'exp_03', fallbackIdx: 2, motionIdx: 4, durationMs: 3800 });
+        spawnParticles(['🍅', '✨', '♪', '✦'], 6);
+        if (notifyBubbleEnabled && evt.text) {
+          showMascotToast(evt.text, { kind: 'celebrate', durationMs: 8500, action: 'open-hub:pomodoro' });
+        }
+      } else if (evt.type === 'reminder') {
+        if (evt.sound !== false) playChime('alarm');
+        triggerSpecialReaction({ expr: 'exp_07', fallbackIdx: 6, motionIdx: 1, durationMs: 4200 });
+        spawnParticles(['⏰', '✦', '!'], 5);
+        if (evt.text) {
+          showMascotToast(evt.text, { kind: 'reminder', durationMs: 12000, action: 'open-hub:reminders' });
+        }
+      } else if (evt.type === 'greeting') {
+        if (evt.sound !== false) playChime('pat');
+        triggerSpecialReaction({ expr: 'exp_03', fallbackIdx: 2, motionIdx: 3, durationMs: 3200 });
+        spawnParticles(['✨', '♪', '✦'], 4);
+        if (notifyBubbleEnabled && evt.text) {
+          showMascotToast(evt.text, { kind: 'info', durationMs: 6000, action: 'none' });
+        }
+      } else if (evt.type === 'idle-nudge') {
+        triggerSpecialReaction({ expr: 'exp_02', fallbackIdx: 1, motionIdx: 5, durationMs: 2800 });
+        if (notifyBubbleEnabled && evt.text) {
+          showMascotToast(evt.text, { kind: 'info', durationMs: 6500, action: 'none' });
+        }
       }
     });
+    window.mikuAPI.onPomodoroTick((pomo) => renderPomoPill(pomo));
     window.mikuAPI.onCursorTrack(({ x, y }) => {
       if (!eyeTrackingEnabled || activeMode !== 'live2d' || !live2dModel) return;
       if (currentState === 'thinking') return; // Keep thoughtful upward gaze while thinking
@@ -869,7 +992,7 @@
       lastHitCheckMs = now;
 
       const overChar = isOpaqueAtPoint(e.clientX, e.clientY);
-      trackHeadpat(e.clientX, e.clientY, overChar && !isPointInToast(e.clientX, e.clientY));
+      trackHeadpat(e.clientX, e.clientY, overChar && !isPointInToast(e.clientX, e.clientY) && !isPointInPomoPill(e.clientX, e.clientY));
       const shouldIgnore = !overChar;
       if (shouldIgnore !== ignoringMouse) {
         ignoringMouse = shouldIgnore;
@@ -914,6 +1037,9 @@
     });
 
     window.mikuAPI.getAvatarConfig().then((cfg) => applyAvatarConfig(cfg));
+    window.mikuAPI.getHubState().then((state) => {
+      if (state && state.pomodoro) renderPomoPill(state.pomodoro);
+    }).catch(() => {});
   </script>
 </body>
 </html>

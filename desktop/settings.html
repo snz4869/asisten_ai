@@ -265,6 +265,11 @@
       </label>
 
       <label class="check-row">
+        <input type="checkbox" id="chk-companion-greetings" />
+        <span>Sapaan kontekstual (pagi/siang/malam) &amp; idle companion</span>
+      </label>
+
+      <label class="check-row">
         <input type="checkbox" id="chk-launch-login" />
         <span>Jalankan otomatis saat Windows menyala (Auto-Start)</span>
       </label>
@@ -294,6 +299,7 @@
     const chkAutoResume = document.getElementById('chk-auto-resume');
     const chkNotifySound = document.getElementById('chk-notify-sound');
     const chkNotifyBubble = document.getElementById('chk-notify-bubble');
+    const chkCompanionGreetings = document.getElementById('chk-companion-greetings');
     const chkLaunchLogin = document.getElementById('chk-launch-login');
     const toast = document.getElementById('toast');
 
@@ -313,6 +319,7 @@
       chkAutoResume.checked = cfg.miniCmdAutoResume !== false;
       chkNotifySound.checked = cfg.notifySound !== false;
       chkNotifyBubble.checked = cfg.notifyBubble !== false;
+      chkCompanionGreetings.checked = cfg.companionGreetings !== false;
       chkLaunchLogin.checked = Boolean(cfg.launchAtLogin);
 
       const src = cfg.resolvedSource === 'custom' ? 'Custom' : 'Auto-detect';
@@ -384,6 +391,7 @@
         miniCmdAutoResume: chkAutoResume.checked,
         notifySound: chkNotifySound.checked,
         notifyBubble: chkNotifyBubble.checked,
+        companionGreetings: chkCompanionGreetings.checked,
         launchAtLogin: chkLaunchLogin.checked,
       });
       await load();

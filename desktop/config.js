@@ -87,6 +87,7 @@ function getDefaultConfig() {
     eyeTracking: true,
     notifySound: true, // Soft anime chime when AGY finishes or asks permission
     notifyBubble: true, // Compact floating status bubble above mascot
+    companionGreetings: true, // Contextual time-of-day greetings & AFK/idle companion
     launchAtLogin: false, // Auto-start Miku Companion when Windows starts
     alwaysOnTop: true,
     mascotSize: 'normal', // 'small' | 'normal' | 'large'

@@ -57,6 +57,24 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   triggerDemoMascot: () => ipcRenderer.send('settings:demo-mascot'),
   closeSettings: () => ipcRenderer.send('settings:close'),
 
+  // Companion Hub (Pomodoro, Quick Notes & Reminders)
+  openHub: (tab) => ipcRenderer.send('hub:open', tab || ''),
+  toggleHub: (tab) => ipcRenderer.send('hub:toggle', tab || ''),
+  closeHub: () => ipcRenderer.send('hub:close'),
+  getHubState: () => ipcRenderer.invoke('hub:get-state'),
+  hubPomodoroAction: (payload) => ipcRenderer.invoke('hub:pomodoro-action', payload),
+  hubUpdatePomodoroSettings: (partial) => ipcRenderer.invoke('hub:pomodoro-settings', partial),
+  hubSaveNoteText: (payload) => ipcRenderer.invoke('hub:note-save', payload),
+  hubAddTodo: (payload) => ipcRenderer.invoke('hub:todo-add', payload),
+  hubToggleTodo: (payload) => ipcRenderer.invoke('hub:todo-toggle', payload),
+  hubDeleteTodo: (payload) => ipcRenderer.invoke('hub:todo-delete', payload),
+  hubClearDoneTodos: (payload) => ipcRenderer.invoke('hub:todo-clear-done', payload),
+  hubAddReminder: (payload) => ipcRenderer.invoke('hub:reminder-add', payload),
+  hubSnoozeReminder: (payload) => ipcRenderer.invoke('hub:reminder-snooze', payload),
+  hubDismissReminder: (id) => ipcRenderer.invoke('hub:reminder-dismiss', id),
+  hubDeleteReminder: (id) => ipcRenderer.invoke('hub:reminder-delete', id),
+  hubClearDoneReminders: () => ipcRenderer.invoke('hub:reminder-clear-done'),
+
   // Subscriptions
   onStateChange: (cb) => {
     const handler = (_, payload) => cb(payload);
@@ -92,5 +110,20 @@ contextBridge.exposeInMainWorld('mikuAPI', {
     const handler = (_, tab) => cb(tab);
     ipcRenderer.on('changes:select-tab', handler);
     return () => ipcRenderer.removeListener('changes:select-tab', handler);
+  },
+  onHubUpdate: (cb) => {
+    const handler = (_, payload) => cb(payload);
+    ipcRenderer.on('hub:update', handler);
+    return () => ipcRenderer.removeListener('hub:update', handler);
+  },
+  onPomodoroTick: (cb) => {
+    const handler = (_, payload) => cb(payload);
+    ipcRenderer.on('hub:pomodoro-tick', handler);
+    return () => ipcRenderer.removeListener('hub:pomodoro-tick', handler);
+  },
+  onHubTabSelect: (cb) => {
+    const handler = (_, tab) => cb(tab);
+    ipcRenderer.on('hub:select-tab', handler);
+    return () => ipcRenderer.removeListener('hub:select-tab', handler);
   },
 });

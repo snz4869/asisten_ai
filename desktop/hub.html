@@ -1,0 +1,1225 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>Companion Hub — Pomodoro, Notes & Pengingat</title>
+  <style>
+    :root {
+      --bg-base: #131632;
+      --bg-card: rgba(24, 28, 60, 0.86);
+      --bg-input: rgba(12, 15, 36, 0.72);
+      --border: rgba(244, 188, 102, 0.28);
+      --border-strong: rgba(244, 188, 102, 0.6);
+      --accent: #F4BC66;
+      --accent-2: #57B5F9;
+      --accent-soft: rgba(244, 188, 102, 0.14);
+      --text-main: #FAF6F0;
+      --text-dim: #A9AFD4;
+      --success: #4ADE80;
+      --danger: #FF6B8E;
+      --warn: #FBBF24;
+    }
+    body[data-theme="miku"] {
+      --bg-base: #0A1426;
+      --bg-card: rgba(14, 28, 52, 0.88);
+      --bg-input: rgba(8, 16, 32, 0.78);
+      --border: rgba(0, 232, 255, 0.28);
+      --border-strong: rgba(0, 232, 255, 0.62);
+      --accent: #00E8FF;
+      --accent-2: #FF4DB8;
+      --accent-soft: rgba(0, 232, 255, 0.14);
+      --text-main: #EDF6FF;
+      --text-dim: #92AECB;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--bg-base);
+      color: var(--text-main);
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+    }
+
+    .shell {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      border: 1.5px solid var(--border-strong);
+      background: radial-gradient(circle at top right, var(--accent-soft), transparent 55%), var(--bg-base);
+    }
+
+    /* Titlebar */
+    .titlebar {
+      height: 44px;
+      padding: 0 12px 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      background: rgba(10, 13, 30, 0.55);
+      -webkit-app-region: drag;
+      flex-shrink: 0;
+    }
+    .tb-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .tb-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+      flex-shrink: 0;
+    }
+    .tb-title {
+      font-size: 12.5px;
+      font-weight: 800;
+      letter-spacing: 0.6px;
+      color: var(--accent);
+      white-space: nowrap;
+    }
+    .tb-sub {
+      font-size: 11px;
+      color: var(--text-dim);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .tb-close {
+      -webkit-app-region: no-drag;
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-dim);
+      font-size: 14px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.14s;
+    }
+    .tb-close:hover {
+      background: rgba(255, 80, 120, 0.22);
+      border-color: rgba(255, 107, 142, 0.5);
+      color: #FFD2DE;
+    }
+
+    /* Tabs */
+    .tabs {
+      display: flex;
+      gap: 6px;
+      padding: 10px 14px 8px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .tab-btn {
+      flex: 1;
+      height: 32px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+      color: var(--text-dim);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: all 0.15s;
+    }
+    .tab-btn:hover {
+      color: var(--text-main);
+      border-color: var(--border-strong);
+    }
+    .tab-btn.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent);
+      box-shadow: 0 0 12px var(--accent-soft);
+    }
+    .tab-badge {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.1);
+      color: var(--text-main);
+    }
+    .tab-badge.alert {
+      background: var(--danger);
+      color: #fff;
+    }
+    .tab-badge.hidden { display: none; }
+
+    /* Content panes */
+    .content {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px;
+    }
+    .content::-webkit-scrollbar { width: 6px; }
+    .content::-webkit-scrollbar-thumb {
+      background: var(--border);
+      border-radius: 99px;
+    }
+    .pane { display: none; flex-direction: column; gap: 12px; }
+    .pane.active { display: flex; }
+
+    /* Shared controls */
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .btn {
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+      color: var(--text-main);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: all 0.14s;
+    }
+    .btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      border-color: transparent;
+      color: #101428;
+      font-weight: 800;
+    }
+    .btn-primary:hover {
+      color: #101428;
+      filter: brightness(1.08);
+    }
+    .btn-sm {
+      height: 26px;
+      padding: 0 9px;
+      font-size: 11px;
+      border-radius: 7px;
+    }
+    .btn-danger:hover {
+      border-color: var(--danger);
+      color: #FFD2DE;
+      background: rgba(255, 80, 120, 0.2);
+    }
+
+    input[type="text"], input[type="number"], input[type="time"], textarea {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text-main);
+      font: inherit;
+      font-size: 12.5px;
+      outline: none;
+      transition: border-color 0.14s;
+    }
+    input:focus, textarea:focus {
+      border-color: var(--accent);
+    }
+
+    /* ---- POMODORO ---- */
+    .pomo-phases {
+      display: flex;
+      gap: 6px;
+      justify-content: center;
+    }
+    .phase-pill {
+      flex: 1;
+      height: 28px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+      color: var(--text-dim);
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.14s;
+    }
+    .phase-pill.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .pomo-ring-wrap {
+      position: relative;
+      width: 196px;
+      height: 196px;
+      margin: 6px auto 2px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .pomo-ring {
+      transform: rotate(-90deg);
+      width: 196px;
+      height: 196px;
+    }
+    .pomo-ring-bg {
+      fill: none;
+      stroke: rgba(255, 255, 255, 0.08);
+      stroke-width: 9;
+    }
+    .pomo-ring-fg {
+      fill: none;
+      stroke: var(--accent);
+      stroke-width: 9;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 0.35s linear, stroke 0.25s ease;
+    }
+    .pomo-ring-wrap.is-break .pomo-ring-fg { stroke: var(--success); }
+    .pomo-center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+    }
+    .pomo-time {
+      font-size: 40px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 1px;
+    }
+    .pomo-phase-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: var(--text-dim);
+    }
+    .pomo-status-dot {
+      font-size: 10.5px;
+      color: var(--accent);
+      min-height: 15px;
+    }
+    .pomo-controls {
+      display: flex;
+      justify-content: center;
+      gap: 8px;
+      margin-top: 4px;
+    }
+    .pomo-controls .btn-primary { min-width: 116px; height: 36px; font-size: 13px; }
+    .pomo-controls .btn { height: 36px; }
+    .pomo-stats {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .stat-box {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 11px;
+      text-align: center;
+    }
+    .stat-val {
+      font-size: 18px;
+      font-weight: 800;
+      color: var(--accent);
+    }
+    .stat-lbl {
+      font-size: 11px;
+      color: var(--text-dim);
+      margin-top: 2px;
+    }
+    .pomo-settings-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .mini-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .mini-field label {
+      font-size: 10.5px;
+      color: var(--text-dim);
+      font-weight: 600;
+    }
+    .mini-field input {
+      width: 100%;
+      height: 30px;
+      padding: 0 8px;
+      text-align: center;
+    }
+    .check-inline {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11.5px;
+      color: var(--text-dim);
+      margin-top: 10px;
+      cursor: pointer;
+    }
+
+    /* ---- QUICK NOTES & TODO ---- */
+    .scope-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .scope-pills {
+      display: flex;
+      gap: 6px;
+      flex: 1;
+      min-width: 0;
+    }
+    .scope-pill {
+      height: 29px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+      color: var(--text-dim);
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      max-width: 240px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .scope-pill.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .note-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+    }
+    .section-label {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+      color: var(--text-dim);
+    }
+    .save-hint {
+      font-size: 10.5px;
+      color: var(--text-dim);
+    }
+    .note-textarea {
+      width: 100%;
+      min-height: 138px;
+      max-height: 220px;
+      padding: 10px;
+      resize: vertical;
+      line-height: 1.48;
+    }
+    .todo-add-row {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .todo-add-row input {
+      flex: 1;
+      height: 32px;
+      padding: 0 10px;
+    }
+    .todo-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      max-height: 190px;
+      overflow-y: auto;
+    }
+    .todo-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: var(--bg-input);
+      border: 1px solid transparent;
+    }
+    .todo-item:hover { border-color: var(--border); }
+    .todo-item input[type="checkbox"] {
+      accent-color: var(--accent);
+      width: 14px;
+      height: 14px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .todo-text {
+      flex: 1;
+      font-size: 12.5px;
+      line-height: 1.35;
+      word-break: break-word;
+    }
+    .todo-item.done .todo-text {
+      text-decoration: line-through;
+      color: var(--text-dim);
+      opacity: 0.72;
+    }
+    .icon-del {
+      border: none;
+      background: transparent;
+      color: var(--text-dim);
+      cursor: pointer;
+      font-size: 13px;
+      padding: 2px 5px;
+      border-radius: 5px;
+    }
+    .icon-del:hover { color: var(--danger); background: rgba(255, 80, 120, 0.16); }
+
+    /* ---- REMINDERS ---- */
+    .rem-quick-row {
+      display: flex;
+      gap: 6px;
+    }
+    .rem-quick-row input[type="text"] {
+      flex: 1;
+      height: 34px;
+      padding: 0 10px;
+    }
+    .rem-extra-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 8px;
+      flex-wrap: wrap;
+    }
+    .chip-row {
+      display: flex;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .chip {
+      height: 25px;
+      padding: 0 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+      color: var(--text-dim);
+      font: inherit;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .chip:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .rem-clock-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--text-dim);
+    }
+    .rem-clock-group input[type="time"] {
+      height: 26px;
+      padding: 0 6px;
+      font-size: 11.5px;
+    }
+    .rem-error {
+      margin-top: 6px;
+      font-size: 11px;
+      color: var(--danger);
+      min-height: 15px;
+    }
+    .rem-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .rem-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 11px;
+      border-radius: 10px;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+    }
+    .rem-item.fired {
+      border-color: var(--danger);
+      background: rgba(255, 80, 120, 0.14);
+      box-shadow: 0 0 12px rgba(255, 80, 120, 0.22);
+    }
+    .rem-item.done {
+      opacity: 0.56;
+    }
+    .rem-main { min-width: 0; flex: 1; }
+    .rem-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      word-break: break-word;
+    }
+    .rem-meta {
+      font-size: 11px;
+      color: var(--text-dim);
+      margin-top: 2px;
+    }
+    .rem-item.fired .rem-meta {
+      color: #FFD2DE;
+      font-weight: 700;
+    }
+    .rem-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .empty-state {
+      text-align: center;
+      padding: 20px 10px;
+      color: var(--text-dim);
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body data-theme="mao">
+  <div class="shell">
+    <div class="titlebar">
+      <div class="tb-left">
+        <span class="tb-dot"></span>
+        <span id="tb-title" class="tb-title">MAO // COMPANION HUB</span>
+        <span id="tb-sub" class="tb-sub">Ctrl+Shift+H</span>
+      </div>
+      <button id="btn-close" class="tb-close" type="button" title="Tutup (Esc)">✕</button>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="pomodoro" type="button">
+        <span>🍅 Pomodoro</span>
+        <span id="badge-pomo" class="tab-badge hidden"></span>
+      </button>
+      <button class="tab-btn" data-tab="notes" type="button">
+        <span>📝 Quick Note</span>
+        <span id="badge-notes" class="tab-badge hidden"></span>
+      </button>
+      <button class="tab-btn" data-tab="reminders" type="button">
+        <span>⏰ Pengingat</span>
+        <span id="badge-rem" class="tab-badge hidden"></span>
+      </button>
+    </div>
+
+    <div class="content">
+      <!-- TAB 1: POMODORO -->
+      <section id="pane-pomodoro" class="pane active">
+        <div class="card">
+          <div class="pomo-phases">
+            <button class="phase-pill active" data-phase="focus" type="button">Fokus</button>
+            <button class="phase-pill" data-phase="short_break" type="button">Istirahat</button>
+            <button class="phase-pill" data-phase="long_break" type="button">Istirahat Panjang</button>
+          </div>
+
+          <div id="pomo-ring-wrap" class="pomo-ring-wrap">
+            <svg class="pomo-ring" viewBox="0 0 200 200">
+              <circle class="pomo-ring-bg" cx="100" cy="100" r="88"></circle>
+              <circle id="pomo-ring-fg" class="pomo-ring-fg" cx="100" cy="100" r="88" stroke-dasharray="552.92" stroke-dashoffset="0"></circle>
+            </svg>
+            <div class="pomo-center">
+              <div id="pomo-time" class="pomo-time">25:00</div>
+              <div id="pomo-phase-lbl" class="pomo-phase-label">FOKUS</div>
+              <div id="pomo-status-txt" class="pomo-status-dot">Siap mulai</div>
+            </div>
+          </div>
+
+          <div class="pomo-controls">
+            <button id="btn-pomo-toggle" class="btn btn-primary" type="button">▶ Mulai</button>
+            <button id="btn-pomo-reset" class="btn" type="button">↺ Reset</button>
+            <button id="btn-pomo-skip" class="btn" type="button">⏭ Lewati</button>
+          </div>
+        </div>
+
+        <div class="pomo-stats">
+          <div class="stat-box">
+            <div id="stat-sessions" class="stat-val">0</div>
+            <div class="stat-lbl">Sesi fokus hari ini</div>
+          </div>
+          <div class="stat-box">
+            <div id="stat-minutes" class="stat-val">0m</div>
+            <div class="stat-lbl">Total fokus hari ini</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="note-header">
+            <span class="section-label">Durasi Pomodoro (menit)</span>
+            <span id="pomo-save-hint" class="save-hint"></span>
+          </div>
+          <div class="pomo-settings-grid">
+            <div class="mini-field">
+              <label for="inp-focus-min">Fokus</label>
+              <input id="inp-focus-min" type="number" min="1" max="120" value="25" />
+            </div>
+            <div class="mini-field">
+              <label for="inp-short-min">Istirahat</label>
+              <input id="inp-short-min" type="number" min="1" max="60" value="5" />
+            </div>
+            <div class="mini-field">
+              <label for="inp-long-min">Panjang</label>
+              <input id="inp-long-min" type="number" min="1" max="90" value="15" />
+            </div>
+          </div>
+          <label class="check-inline">
+            <input id="chk-pomo-auto" type="checkbox" />
+            <span>Otomatis lanjut ke fase berikutnya setelah selesai</span>
+          </label>
+        </div>
+      </section>
+
+      <!-- TAB 2: QUICK NOTE & TODO -->
+      <section id="pane-notes" class="pane">
+        <div class="scope-bar">
+          <div class="scope-pills">
+            <button id="btn-scope-project" class="scope-pill active" type="button">📁 Project</button>
+            <button id="btn-scope-global" class="scope-pill" type="button">🌐 Global</button>
+          </div>
+          <button id="btn-copy-note" class="btn btn-sm" type="button" title="Salin catatan ke clipboard">📋 Salin</button>
+        </div>
+
+        <div class="card">
+          <div class="note-header">
+            <span class="section-label">Catatan Cepat</span>
+            <span id="note-save-hint" class="save-hint">Auto-save lokal</span>
+          </div>
+          <textarea id="note-textarea" class="note-textarea" placeholder="Tulis ide, link, perintah penting, atau catatan sementara di sini..."></textarea>
+        </div>
+
+        <div class="card">
+          <div class="note-header">
+            <span class="section-label">Checklist Todo</span>
+            <button id="btn-clear-todos" class="btn btn-sm" type="button">Bersihkan selesai</button>
+          </div>
+          <div class="todo-add-row">
+            <input id="inp-todo" type="text" placeholder="Tambah tugas baru... (Enter)" />
+            <button id="btn-add-todo" class="btn btn-primary" type="button">+ Tambah</button>
+          </div>
+          <div id="todo-list" class="todo-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: PENGINGAT & ALARM -->
+      <section id="pane-reminders" class="pane">
+        <div class="card">
+          <div class="note-header">
+            <span class="section-label">Pengingat &amp; Alarm Cepat</span>
+            <span class="save-hint">Contoh: "15m meeting" atau "17:00 pulang"</span>
+          </div>
+          <div class="rem-quick-row">
+            <input id="inp-rem-quick" type="text" placeholder='Ketik mis. "15m standup" atau "17:00 push kode"...' />
+            <button id="btn-add-rem" class="btn btn-primary" type="button">+ Set</button>
+          </div>
+          <div class="rem-extra-row">
+            <div class="chip-row">
+              <button class="chip" data-delay="5" type="button">+5m</button>
+              <button class="chip" data-delay="15" type="button">+15m</button>
+              <button class="chip" data-delay="30" type="button">+30m</button>
+              <button class="chip" data-delay="60" type="button">+1j</button>
+            </div>
+            <div class="rem-clock-group">
+              <label for="inp-rem-clock">Jam:</label>
+              <input id="inp-rem-clock" type="time" />
+              <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+                <input id="chk-rem-repeat" type="checkbox" />
+                <span>Harian</span>
+              </label>
+            </div>
+          </div>
+          <div id="rem-error" class="rem-error"></div>
+        </div>
+
+        <div class="card">
+          <div class="note-header">
+            <span class="section-label">Daftar Pengingat</span>
+            <button id="btn-clear-rems" class="btn btn-sm" type="button">Bersihkan selesai</button>
+          </div>
+          <div id="rem-list" class="rem-list"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const RING_CIRC = 2 * Math.PI * 88;
+    let hubState = null;
+    let activeTab = 'pomodoro';
+    let noteScope = 'project';
+    let noteSaveTimer = null;
+    let noteDirty = false;
+
+    const tbTitle = document.getElementById('tb-title');
+    const tbSub = document.getElementById('tb-sub');
+    const badgePomo = document.getElementById('badge-pomo');
+    const badgeNotes = document.getElementById('badge-notes');
+    const badgeRem = document.getElementById('badge-rem');
+
+    const pomoRingWrap = document.getElementById('pomo-ring-wrap');
+    const pomoRingFg = document.getElementById('pomo-ring-fg');
+    const pomoTime = document.getElementById('pomo-time');
+    const pomoPhaseLbl = document.getElementById('pomo-phase-lbl');
+    const pomoStatusTxt = document.getElementById('pomo-status-txt');
+    const btnPomoToggle = document.getElementById('btn-pomo-toggle');
+    const statSessions = document.getElementById('stat-sessions');
+    const statMinutes = document.getElementById('stat-minutes');
+    const inpFocusMin = document.getElementById('inp-focus-min');
+    const inpShortMin = document.getElementById('inp-short-min');
+    const inpLongMin = document.getElementById('inp-long-min');
+    const chkPomoAuto = document.getElementById('chk-pomo-auto');
+    const pomoSaveHint = document.getElementById('pomo-save-hint');
+
+    const btnScopeProject = document.getElementById('btn-scope-project');
+    const btnScopeGlobal = document.getElementById('btn-scope-global');
+    const noteTextarea = document.getElementById('note-textarea');
+    const noteSaveHint = document.getElementById('note-save-hint');
+    const inpTodo = document.getElementById('inp-todo');
+    const todoListEl = document.getElementById('todo-list');
+
+    const inpRemQuick = document.getElementById('inp-rem-quick');
+    const inpRemClock = document.getElementById('inp-rem-clock');
+    const chkRemRepeat = document.getElementById('chk-rem-repeat');
+    const remErrorEl = document.getElementById('rem-error');
+    const remListEl = document.getElementById('rem-list');
+
+    function fmtMMSS(sec) {
+      const s = Math.max(0, Math.round(Number(sec) || 0));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+    }
+
+    function fmtClock(ms) {
+      const d = new Date(ms);
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+
+    function fmtCountdown(targetMs) {
+      const diffSec = Math.ceil((targetMs - Date.now()) / 1000);
+      if (diffSec <= 0) return 'Waktunya sekarang!';
+      if (diffSec < 60) return `dalam ${diffSec} detik`;
+      const mins = Math.floor(diffSec / 60);
+      const secs = diffSec % 60;
+      if (mins < 60) return `dalam ${mins}m ${String(secs).padStart(2, '0')}d`;
+      const hrs = Math.floor(mins / 60);
+      const remM = mins % 60;
+      if (hrs < 24) return `dalam ${hrs}j ${remM}m`;
+      const days = Math.floor(hrs / 24);
+      return `dalam ${days}h ${hrs % 24}j`;
+    }
+
+    function selectTab(tab) {
+      if (!['pomodoro', 'notes', 'reminders'].includes(tab)) return;
+      activeTab = tab;
+      document.querySelectorAll('.tab-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.tab === tab);
+      });
+      document.querySelectorAll('.pane').forEach((pane) => {
+        pane.classList.toggle('active', pane.id === `pane-${tab}`);
+      });
+    }
+
+    function renderPomodoro(pomo) {
+      if (!pomo) return;
+      const phaseLabels = {
+        focus: 'FOKUS',
+        short_break: 'ISTIRAHAT',
+        long_break: 'ISTIRAHAT PANJANG',
+      };
+      pomoTime.textContent = fmtMMSS(pomo.remainingSec);
+      pomoPhaseLbl.textContent = phaseLabels[pomo.phase] || 'FOKUS';
+      pomoRingWrap.classList.toggle('is-break', pomo.phase !== 'focus');
+
+      const ratio = pomo.totalSec > 0 ? Math.max(0, Math.min(1, pomo.remainingSec / pomo.totalSec)) : 1;
+      pomoRingFg.style.strokeDasharray = String(RING_CIRC);
+      pomoRingFg.style.strokeDashoffset = String(RING_CIRC * (1 - ratio));
+
+      if (pomo.status === 'running') {
+        btnPomoToggle.textContent = '⏸ Jeda';
+        pomoStatusTxt.textContent = pomo.phase === 'focus' ? 'Sedang fokus...' : 'Waktunya istirahat~';
+        badgePomo.textContent = fmtMMSS(pomo.remainingSec);
+        badgePomo.classList.remove('hidden');
+      } else if (pomo.status === 'paused') {
+        btnPomoToggle.textContent = '▶ Lanjutkan';
+        pomoStatusTxt.textContent = 'Dijeda';
+        badgePomo.textContent = '⏸';
+        badgePomo.classList.remove('hidden');
+      } else {
+        btnPomoToggle.textContent = '▶ Mulai';
+        pomoStatusTxt.textContent = 'Siap mulai';
+        badgePomo.classList.add('hidden');
+      }
+
+      document.querySelectorAll('.phase-pill').forEach((pill) => {
+        pill.classList.toggle('active', pill.dataset.phase === pomo.phase);
+      });
+
+      statSessions.textContent = String((pomo.stats && pomo.stats.completedToday) || 0);
+      statMinutes.textContent = `${(pomo.stats && pomo.stats.focusMinutesToday) || 0}m`;
+
+      if (pomo.settings) {
+        if (document.activeElement !== inpFocusMin) inpFocusMin.value = pomo.settings.focusMin;
+        if (document.activeElement !== inpShortMin) inpShortMin.value = pomo.settings.shortBreakMin;
+        if (document.activeElement !== inpLongMin) inpLongMin.value = pomo.settings.longBreakMin;
+        chkPomoAuto.checked = Boolean(pomo.settings.autoStartNext);
+      }
+    }
+
+    function renderNotes(state) {
+      if (!state || !state.notes) return;
+      const projBucket = state.notes.project || { name: 'Project', text: '', todos: [] };
+      const globBucket = state.notes.global || { text: '', todos: [] };
+      const projOpen = (projBucket.todos || []).filter((t) => !t.done).length;
+      const globOpen = (globBucket.todos || []).filter((t) => !t.done).length;
+      const totalOpen = projOpen + globOpen;
+
+      btnScopeProject.textContent = `📁 ${state.activeCwdName || projBucket.name || 'Project'}${projOpen ? ` (${projOpen})` : ''}`;
+      btnScopeProject.title = state.activeCwd || '';
+      btnScopeGlobal.textContent = `🌐 Global${globOpen ? ` (${globOpen})` : ''}`;
+      btnScopeProject.classList.toggle('active', noteScope === 'project');
+      btnScopeGlobal.classList.toggle('active', noteScope === 'global');
+
+      if (totalOpen > 0) {
+        badgeNotes.textContent = String(totalOpen);
+        badgeNotes.classList.remove('hidden');
+      } else {
+        badgeNotes.classList.add('hidden');
+      }
+
+      const activeBucket = noteScope === 'global' ? globBucket : projBucket;
+      if (!noteDirty && document.activeElement !== noteTextarea) {
+        noteTextarea.value = activeBucket.text || '';
+      }
+
+      todoListEl.innerHTML = '';
+      const todos = activeBucket.todos || [];
+      if (todos.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-state';
+        empty.textContent = 'Belum ada tugas di daftar ini.';
+        todoListEl.appendChild(empty);
+        return;
+      }
+
+      for (const item of todos) {
+        const row = document.createElement('div');
+        row.className = `todo-item${item.done ? ' done' : ''}`;
+
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.checked = Boolean(item.done);
+        chk.addEventListener('change', () => {
+          window.mikuAPI.hubToggleTodo({ scope: noteScope, id: item.id });
+        });
+
+        const txt = document.createElement('span');
+        txt.className = 'todo-text';
+        txt.textContent = item.text;
+
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'icon-del';
+        del.title = 'Hapus';
+        del.textContent = '✕';
+        del.addEventListener('click', () => {
+          window.mikuAPI.hubDeleteTodo({ scope: noteScope, id: item.id });
+        });
+
+        row.appendChild(chk);
+        row.appendChild(txt);
+        row.appendChild(del);
+        todoListEl.appendChild(row);
+      }
+    }
+
+    function renderReminders(reminders) {
+      const list = Array.isArray(reminders) ? reminders : [];
+      const firedCount = list.filter((r) => r.status === 'fired').length;
+      const activeCount = list.filter((r) => r.status === 'active').length;
+
+      if (firedCount > 0) {
+        badgeRem.textContent = `!${firedCount}`;
+        badgeRem.classList.add('alert');
+        badgeRem.classList.remove('hidden');
+      } else if (activeCount > 0) {
+        badgeRem.textContent = String(activeCount);
+        badgeRem.classList.remove('alert');
+        badgeRem.classList.remove('hidden');
+      } else {
+        badgeRem.classList.add('hidden');
+      }
+
+      remListEl.innerHTML = '';
+      if (list.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-state';
+        empty.textContent = 'Belum ada pengingat. Coba ketik "15m istirahat" atau klik +15m.';
+        remListEl.appendChild(empty);
+        return;
+      }
+
+      for (const rem of list) {
+        const card = document.createElement('div');
+        card.className = `rem-item ${rem.status}`;
+
+        const main = document.createElement('div');
+        main.className = 'rem-main';
+
+        const title = document.createElement('div');
+        title.className = 'rem-title';
+        title.textContent = `${rem.repeatDaily ? '🔁 ' : ''}${rem.title}`;
+
+        const meta = document.createElement('div');
+        meta.className = 'rem-meta';
+        if (rem.status === 'fired') {
+          meta.textContent = `🔔 WAKTUNYA! (${fmtClock(rem.triggerAt)})`;
+        } else if (rem.status === 'done') {
+          meta.textContent = `✓ Selesai (${fmtClock(rem.triggerAt)})`;
+        } else {
+          meta.textContent = `⏰ ${fmtClock(rem.triggerAt)} • ${fmtCountdown(rem.triggerAt)}`;
+        }
+        main.appendChild(title);
+        main.appendChild(meta);
+
+        const actions = document.createElement('div');
+        actions.className = 'rem-actions';
+
+        if (rem.status === 'fired' || rem.status === 'active') {
+          const snoozeBtn = document.createElement('button');
+          snoozeBtn.type = 'button';
+          snoozeBtn.className = 'btn btn-sm';
+          snoozeBtn.textContent = '+5m';
+          snoozeBtn.title = 'Tunda 5 menit';
+          snoozeBtn.addEventListener('click', () => {
+            window.mikuAPI.hubSnoozeReminder({ id: rem.id, minutes: 5 });
+          });
+          actions.appendChild(snoozeBtn);
+
+          const doneBtn = document.createElement('button');
+          doneBtn.type = 'button';
+          doneBtn.className = 'btn btn-sm';
+          doneBtn.textContent = '✓';
+          doneBtn.title = rem.repeatDaily ? 'Selesai hari ini (lanjut besok)' : 'Tandai selesai';
+          doneBtn.addEventListener('click', () => {
+            window.mikuAPI.hubDismissReminder(rem.id);
+          });
+          actions.appendChild(doneBtn);
+        }
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'icon-del';
+        delBtn.textContent = '✕';
+        delBtn.title = 'Hapus';
+        delBtn.addEventListener('click', () => {
+          window.mikuAPI.hubDeleteReminder(rem.id);
+        });
+        actions.appendChild(delBtn);
+
+        card.appendChild(main);
+        card.appendChild(actions);
+        remListEl.appendChild(card);
+      }
+    }
+
+    function applyHubState(state) {
+      if (!state) return;
+      hubState = state;
+      if (state.theme) document.body.setAttribute('data-theme', state.theme);
+      if (state.assistantName) tbTitle.textContent = `${state.assistantName} // COMPANION HUB`;
+      if (state.activeCwdName) tbSub.textContent = `📁 ${state.activeCwdName}`;
+      renderPomodoro(state.pomodoro);
+      renderNotes(state);
+      renderReminders(state.reminders);
+    }
+
+    // ---- Events ----
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => selectTab(btn.dataset.tab));
+    });
+
+    document.getElementById('btn-close').addEventListener('click', () => {
+      flushNoteSave();
+      window.mikuAPI.closeHub();
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        flushNoteSave();
+        window.mikuAPI.closeHub();
+      }
+    });
+
+    // Pomodoro bindings
+    document.querySelectorAll('.phase-pill').forEach((pill) => {
+      pill.addEventListener('click', () => {
+        window.mikuAPI.hubPomodoroAction({ action: 'reset', phase: pill.dataset.phase });
+      });
+    });
+    btnPomoToggle.addEventListener('click', () => {
+      window.mikuAPI.hubPomodoroAction({ action: 'toggle' });
+    });
+    document.getElementById('btn-pomo-reset').addEventListener('click', () => {
+      window.mikuAPI.hubPomodoroAction({ action: 'reset' });
+    });
+    document.getElementById('btn-pomo-skip').addEventListener('click', () => {
+      window.mikuAPI.hubPomodoroAction({ action: 'skip' });
+    });
+
+    function savePomoSettings() {
+      window.mikuAPI.hubUpdatePomodoroSettings({
+        focusMin: Number(inpFocusMin.value),
+        shortBreakMin: Number(inpShortMin.value),
+        longBreakMin: Number(inpLongMin.value),
+        autoStartNext: chkPomoAuto.checked,
+      });
+      pomoSaveHint.textContent = 'Tersimpan ✓';
+      setTimeout(() => { pomoSaveHint.textContent = ''; }, 1600);
+    }
+    [inpFocusMin, inpShortMin, inpLongMin, chkPomoAuto].forEach((el) => {
+      el.addEventListener('change', savePomoSettings);
+    });
+
+    // Notes bindings
+    function flushNoteSave() {
+      if (noteSaveTimer) {
+        clearTimeout(noteSaveTimer);
+        noteSaveTimer = null;
+      }
+      if (noteDirty) {
+        noteDirty = false;
+        window.mikuAPI.hubSaveNoteText({ scope: noteScope, text: noteTextarea.value });
+        noteSaveHint.textContent = 'Tersimpan ✓';
+      }
+    }
+
+    function switchNoteScope(nextScope) {
+      if (nextScope === noteScope) return;
+      flushNoteSave();
+      noteScope = nextScope;
+      noteDirty = false;
+      if (hubState && hubState.notes) {
+        const bucket = noteScope === 'global' ? hubState.notes.global : hubState.notes.project;
+        noteTextarea.value = (bucket && bucket.text) || '';
+      }
+      renderNotes(hubState);
+    }
+
+    btnScopeProject.addEventListener('click', () => switchNoteScope('project'));
+    btnScopeGlobal.addEventListener('click', () => switchNoteScope('global'));
+
+    noteTextarea.addEventListener('input', () => {
+      noteDirty = true;
+      noteSaveHint.textContent = 'Menyimpan...';
+      if (noteSaveTimer) clearTimeout(noteSaveTimer);
+      noteSaveTimer = setTimeout(() => {
+        noteSaveTimer = null;
+        noteDirty = false;
+        window.mikuAPI.hubSaveNoteText({ scope: noteScope, text: noteTextarea.value });
+        noteSaveHint.textContent = 'Tersimpan ✓';
+      }, 380);
+    });
+    noteTextarea.addEventListener('blur', flushNoteSave);
+
+    document.getElementById('btn-copy-note').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(noteTextarea.value || '');
+        noteSaveHint.textContent = 'Disalin ke clipboard ✓';
+        setTimeout(() => { noteSaveHint.textContent = 'Auto-save lokal'; }, 1600);
+      } catch (_) {}
+    });
+
+    async function submitTodo() {
+      const txt = inpTodo.value.trim();
+      if (!txt) return;
+      const res = await window.mikuAPI.hubAddTodo({ scope: noteScope, text: txt });
+      if (res && res.ok) inpTodo.value = '';
+    }
+    document.getElementById('btn-add-todo').addEventListener('click', submitTodo);
+    inpTodo.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitTodo();
+    });
+    document.getElementById('btn-clear-todos').addEventListener('click', () => {
+      window.mikuAPI.hubClearDoneTodos({ scope: noteScope });
+    });
+
+    // Reminders bindings
+    async function submitReminder(extra = {}) {
+      remErrorEl.textContent = '';
+      const payload = {
+        quickText: inpRemQuick.value.trim(),
+        clockTime: inpRemClock.value || '',
+        repeatDaily: chkRemRepeat.checked,
+        ...extra,
+      };
+      const res = await window.mikuAPI.hubAddReminder(payload);
+      if (res && res.ok) {
+        inpRemQuick.value = '';
+        inpRemClock.value = '';
+      } else {
+        remErrorEl.textContent = (res && res.error) || 'Gagal menambah pengingat.';
+      }
+    }
+    document.getElementById('btn-add-rem').addEventListener('click', () => submitReminder());
+    inpRemQuick.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitReminder();
+    });
+    document.querySelectorAll('.chip[data-delay]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        submitReminder({ delayMinutes: Number(chip.dataset.delay), clockTime: '' });
+      });
+    });
+    document.getElementById('btn-clear-rems').addEventListener('click', () => {
+      window.mikuAPI.hubClearDoneReminders();
+    });
+
+    // Refresh countdown text every second while Reminders tab is open
+    setInterval(() => {
+      if (activeTab === 'reminders' && hubState && hubState.reminders) {
+        renderReminders(hubState.reminders);
+      }
+    }, 1000);
+
+    // Subscriptions
+    window.mikuAPI.onHubUpdate((state) => applyHubState(state));
+    window.mikuAPI.onPomodoroTick((pomo) => {
+      if (hubState) hubState.pomodoro = pomo;
+      renderPomodoro(pomo);
+    });
+    window.mikuAPI.onHubTabSelect((tab) => selectTab(tab));
+
+    window.mikuAPI.getHubState().then((state) => applyHubState(state));
+  </script>
+</body>
+</html>
