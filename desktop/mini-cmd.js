@@ -1,0 +1,446 @@
+const { spawn } = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+// Persistent PowerShell + Win32 helper: 0 C++ compile, <2ms move/show/hide after first launch.
+const PS_HELPER_SCRIPT = `
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+
+public class MikuWin32 {
+  public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+
+  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr val);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc lpEnumFunc, IntPtr lParam);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+  [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+  public static IntPtr FindConsoleByTag(string tag) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, l) => {
+      var sb = new StringBuilder(256);
+      GetWindowText(h, sb, 256);
+      if (sb.ToString().IndexOf(tag, StringComparison.Ordinal) >= 0) {
+        var cs = new StringBuilder(64);
+        GetClassName(h, cs, 64);
+        if (cs.ToString() == "ConsoleWindowClass") {
+          found = h;
+          return false;
+        }
+      }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+}
+'@
+
+[MikuWin32]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null
+
+$GWL_STYLE = -16
+$GWL_EXSTYLE = -20
+$WS_CAPTION = 0x00C00000
+$WS_THICKFRAME = 0x00040000
+$WS_MINIMIZEBOX = 0x00020000
+$WS_MAXIMIZEBOX = 0x00010000
+$WS_SYSMENU = 0x00080000
+$WS_BORDER = 0x00800000
+$WS_EX_TOOLWINDOW = 0x00000080
+$WS_EX_APPWINDOW = 0x00040000
+$HWND_TOPMOST = [IntPtr](-1)
+$HWND_NOTOPMOST = [IntPtr](-2)
+$SWP_NOACTIVATE = 0x0010
+$SWP_FRAMECHANGED = 0x0020
+$SWP_SHOWWINDOW = 0x0040
+$SWP_NOMOVE = 0x0002
+$SWP_NOSIZE = 0x0001
+$SW_HIDE = 0
+$SW_SHOW = 5
+$WM_CLOSE = 0x0010
+
+$script:hwnd = [IntPtr]::Zero
+$script:conPid = 0
+
+function Send-Resp($obj) {
+  [Console]::Out.WriteLine(($obj | ConvertTo-Json -Compress))
+  [Console]::Out.Flush()
+}
+
+function Close-Current() {
+  try {
+    if ($script:hwnd -ne [IntPtr]::Zero -and [MikuWin32]::IsWindow($script:hwnd)) {
+      [MikuWin32]::PostMessage($script:hwnd, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    }
+    if ($script:conPid -gt 0) {
+      Stop-Process -Id $script:conPid -Force -ErrorAction SilentlyContinue
+    }
+  } catch {}
+  $script:hwnd = [IntPtr]::Zero
+  $script:conPid = 0
+}
+
+function Apply-DockStyle($h) {
+  [MikuWin32]::ShowWindow($h, $SW_HIDE) | Out-Null
+  $style = [MikuWin32]::GetWindowLong($h, $GWL_STYLE)
+  $mask = $WS_CAPTION -bor $WS_THICKFRAME -bor $WS_MINIMIZEBOX -bor $WS_MAXIMIZEBOX -bor $WS_SYSMENU
+  $newStyle = ($style -band (-bnot $mask)) -bor $WS_BORDER
+  [MikuWin32]::SetWindowLong($h, $GWL_STYLE, $newStyle) | Out-Null
+
+  $ex = [MikuWin32]::GetWindowLong($h, $GWL_EXSTYLE)
+  $newEx = ($ex -band (-bnot $WS_EX_APPWINDOW)) -bor $WS_EX_TOOLWINDOW
+  [MikuWin32]::SetWindowLong($h, $GWL_EXSTYLE, $newEx) | Out-Null
+}
+
+Send-Resp @{ ready = $true }
+
+while ($true) {
+  $line = [Console]::In.ReadLine()
+  if ($null -eq $line) { break }
+  if (-not $line.Trim()) { continue }
+
+  try {
+    $cmd = $line | ConvertFrom-Json
+  } catch {
+    continue
+  }
+
+  $op = $cmd.op
+  $id = $cmd.id
+
+  try {
+    if ($op -eq 'open') {
+      Close-Current
+      $tag = $cmd.tag
+      $cwd = $cmd.cwd
+      $agy = $cmd.agy
+      $env:MIKU_IN_MINI_CMD = '1'
+      $env:MIKU_CMD_AGY = $agy
+
+      $cmdArgs = if ($agy) {
+        'cmd.exe /k "title ' + $tag + ' & call "%MIKU_CMD_AGY%""'
+      } else {
+        'cmd.exe /k "title ' + $tag + '"'
+      }
+
+      $spParams = @{ FilePath = 'conhost.exe'; ArgumentList = $cmdArgs; PassThru = $true }
+      if ($cwd -and (Test-Path $cwd)) { $spParams.WorkingDirectory = $cwd }
+      $proc = Start-Process @spParams
+
+      $h = [IntPtr]::Zero
+      for ($i = 0; $i -lt 60; $i++) {
+        $h = [MikuWin32]::FindConsoleByTag($tag)
+        if ($h -ne [IntPtr]::Zero) { break }
+        Start-Sleep -Milliseconds 50
+      }
+
+      if ($h -eq [IntPtr]::Zero) {
+        if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+        Send-Resp @{ id = $id; ok = $false; error = 'Gagal menemukan jendela CMD.' }
+        continue
+      }
+
+      $script:hwnd = $h
+      $winPid = [uint32]0
+      [MikuWin32]::GetWindowThreadProcessId($h, [ref]$winPid) | Out-Null
+      $script:conPid = if ($winPid -gt 0) { [int]$winPid } elseif ($proc) { $proc.Id } else { 0 }
+
+      Apply-DockStyle $h
+      $insertAfter = if ($cmd.topmost) { $HWND_TOPMOST } else { $HWND_NOTOPMOST }
+      $flags = $SWP_FRAMECHANGED -bor $SWP_SHOWWINDOW
+      [MikuWin32]::SetWindowPos($h, $insertAfter, [int]$cmd.x, [int]$cmd.y, [int]$cmd.w, [int]$cmd.h, $flags) | Out-Null
+      [MikuWin32]::SetForegroundWindow($h) | Out-Null
+      Send-Resp @{ id = $id; ok = $true; hwnd = $h.ToInt64(); pid = $script:conPid }
+    }
+    elseif ($op -eq 'move') {
+      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      if ($alive) {
+        $insertAfter = if ($cmd.topmost) { $HWND_TOPMOST } else { $HWND_NOTOPMOST }
+        $flags = $SWP_NOACTIVATE
+        if ($cmd.show) { $flags = $flags -bor $SWP_SHOWWINDOW }
+        [MikuWin32]::SetWindowPos($script:hwnd, $insertAfter, [int]$cmd.x, [int]$cmd.y, [int]$cmd.w, [int]$cmd.h, $flags) | Out-Null
+      }
+      Send-Resp @{ id = $id; ok = $alive; alive = $alive }
+    }
+    elseif ($op -eq 'show') {
+      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      if ($alive) {
+        $insertAfter = if ($cmd.topmost) { $HWND_TOPMOST } else { $HWND_NOTOPMOST }
+        [MikuWin32]::SetWindowPos($script:hwnd, $insertAfter, [int]$cmd.x, [int]$cmd.y, [int]$cmd.w, [int]$cmd.h, $SWP_SHOWWINDOW) | Out-Null
+        [MikuWin32]::ShowWindow($script:hwnd, $SW_SHOW) | Out-Null
+        if ($cmd.focus) { [MikuWin32]::SetForegroundWindow($script:hwnd) | Out-Null }
+      }
+      Send-Resp @{ id = $id; ok = $alive; alive = $alive }
+    }
+    elseif ($op -eq 'hide') {
+      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      if ($alive) {
+        [MikuWin32]::ShowWindow($script:hwnd, $SW_HIDE) | Out-Null
+      }
+      Send-Resp @{ id = $id; ok = $true; alive = $alive }
+    }
+    elseif ($op -eq 'topmost') {
+      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      if ($alive) {
+        $insertAfter = if ($cmd.topmost) { $HWND_TOPMOST } else { $HWND_NOTOPMOST }
+        [MikuWin32]::SetWindowPos($script:hwnd, $insertAfter, 0, 0, 0, 0, $SWP_NOMOVE -bor $SWP_NOSIZE -bor $SWP_NOACTIVATE) | Out-Null
+      }
+      Send-Resp @{ id = $id; ok = $alive; alive = $alive }
+    }
+    elseif ($op -eq 'ping') {
+      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      Send-Resp @{ id = $id; ok = $true; alive = $alive }
+    }
+    elseif ($op -eq 'close') {
+      Close-Current
+      Send-Resp @{ id = $id; ok = $true }
+    }
+    elseif ($op -eq 'quit') {
+      Close-Current
+      break
+    }
+  } catch {
+    Send-Resp @{ id = $id; ok = $false; error = $_.Exception.Message }
+  }
+}
+`;
+
+class MiniCmdController {
+  constructor({ onExited } = {}) {
+    this.onExited = onExited || (() => {});
+    this.ps = null;
+    this.readyPromise = null;
+    this.pending = new Map();
+    this.nextId = 1;
+    this.hasSession = false;
+    this.visible = false;
+    this.cwd = '';
+    this.pollTimer = null;
+  }
+
+  _ensureHelper() {
+    if (this.ps && !this.ps.killed && this.readyPromise) return this.readyPromise;
+    if (process.platform !== 'win32') {
+      return Promise.reject(new Error('Mini CMD hanya didukung di Windows.'));
+    }
+
+    this.readyPromise = new Promise((resolve, reject) => {
+      const encoded = Buffer.from(PS_HELPER_SCRIPT, 'utf16le').toString('base64');
+      const ps = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-InputFormat', 'Text', '-OutputFormat', 'Text', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+        { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
+      );
+      this.ps = ps;
+
+      let buf = '';
+      let ready = false;
+      const startTimeout = setTimeout(() => {
+        if (!ready) reject(new Error('PowerShell helper timeout.'));
+      }, 15000);
+
+      ps.stdout.setEncoding('utf8');
+      ps.stdout.on('data', (chunk) => {
+        buf += chunk;
+        const lines = buf.split(/\r?\n/);
+        buf = lines.pop();
+        for (const raw of lines) {
+          const line = raw.trim();
+          if (!line) continue;
+          let msg;
+          try {
+            msg = JSON.parse(line);
+          } catch (_) {
+            continue;
+          }
+          if (!ready && msg.ready) {
+            ready = true;
+            clearTimeout(startTimeout);
+            resolve();
+            continue;
+          }
+          if (msg.id && this.pending.has(msg.id)) {
+            const p = this.pending.get(msg.id);
+            this.pending.delete(msg.id);
+            p.resolve(msg);
+          }
+        }
+      });
+
+      ps.on('exit', () => {
+        clearTimeout(startTimeout);
+        this.ps = null;
+        this.readyPromise = null;
+        this.hasSession = false;
+        this.visible = false;
+        this._stopPolling();
+        for (const [, p] of this.pending) p.resolve({ ok: false, error: 'Helper exited' });
+        this.pending.clear();
+        if (!ready) reject(new Error('PowerShell helper gagal dijalankan.'));
+      });
+    });
+
+    return this.readyPromise;
+  }
+
+  async _send(payload) {
+    await this._ensureHelper();
+    const id = this.nextId++;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.pending.has(id)) {
+          this.pending.delete(id);
+          resolve({ ok: false, error: 'Timeout' });
+        }
+      }, 10000);
+      this.pending.set(id, {
+        resolve: (val) => {
+          clearTimeout(timer);
+          resolve(val);
+        },
+      });
+      try {
+        this.ps.stdin.write(JSON.stringify({ ...payload, id }) + '\n');
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        resolve({ ok: false, error: err.message });
+      }
+    });
+  }
+
+  _startPolling() {
+    this._stopPolling();
+    this.pollTimer = setInterval(async () => {
+      if (!this.hasSession || !this.ps) return;
+      const res = await this._send({ op: 'ping' });
+      if (this.hasSession && !res.alive) {
+        this.hasSession = false;
+        this.visible = false;
+        this._stopPolling();
+        this.onExited();
+      }
+    }, 1500);
+  }
+
+  _stopPolling() {
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  async open({ cwd, agyPath, rect, topmost = true, restart = false }) {
+    const resolvedCwd = cwd && fs.existsSync(cwd) ? cwd : path.resolve(__dirname, '..');
+    if (this.hasSession && !restart && resolvedCwd === this.cwd) {
+      const shown = await this.show({ rect, topmost, focus: true });
+      if (shown.alive) return shown;
+    }
+
+    const tag = `MIKU_CMD_${crypto.randomBytes(4).toString('hex')}`;
+    const res = await this._send({
+      op: 'open',
+      tag,
+      cwd: resolvedCwd,
+      agy: agyPath || '',
+      x: Math.round(rect.x),
+      y: Math.round(rect.y),
+      w: Math.round(rect.width),
+      h: Math.round(rect.height),
+      topmost: Boolean(topmost),
+    });
+
+    if (res.ok) {
+      this.hasSession = true;
+      this.visible = true;
+      this.cwd = resolvedCwd;
+      this._startPolling();
+    }
+    return res;
+  }
+
+  async show({ rect, topmost = true, focus = true }) {
+    if (!this.hasSession) return { ok: false, alive: false };
+    const res = await this._send({
+      op: 'show',
+      x: Math.round(rect.x),
+      y: Math.round(rect.y),
+      w: Math.round(rect.width),
+      h: Math.round(rect.height),
+      topmost: Boolean(topmost),
+      focus: Boolean(focus),
+    });
+    if (!res.alive) {
+      this.hasSession = false;
+      this.visible = false;
+      this._stopPolling();
+    } else {
+      this.visible = true;
+    }
+    return res;
+  }
+
+  async move({ rect, topmost = true, show = false }) {
+    if (!this.hasSession || (!this.visible && !show)) return { ok: false };
+    return this._send({
+      op: 'move',
+      x: Math.round(rect.x),
+      y: Math.round(rect.y),
+      w: Math.round(rect.width),
+      h: Math.round(rect.height),
+      topmost: Boolean(topmost),
+      show: Boolean(show),
+    });
+  }
+
+  async hide() {
+    this.visible = false;
+    if (!this.hasSession || !this.ps) return { ok: true };
+    return this._send({ op: 'hide' });
+  }
+
+  async setTopmost(topmost) {
+    if (!this.hasSession || !this.ps) return { ok: true };
+    return this._send({ op: 'topmost', topmost: Boolean(topmost) });
+  }
+
+  async close() {
+    this._stopPolling();
+    this.hasSession = false;
+    this.visible = false;
+    if (!this.ps) return;
+    await this._send({ op: 'close' });
+  }
+
+  dispose() {
+    this._stopPolling();
+    this.hasSession = false;
+    this.visible = false;
+    if (this.ps) {
+      try {
+        this.ps.stdin.write(JSON.stringify({ op: 'quit' }) + '\n');
+      } catch (_) {}
+      const proc = this.ps;
+      this.ps = null;
+      setTimeout(() => {
+        try {
+          if (!proc.killed) proc.kill();
+        } catch (_) {}
+      }, 400);
+    }
+  }
+}
+
+module.exports = { MiniCmdController };

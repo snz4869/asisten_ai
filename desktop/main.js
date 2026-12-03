@@ -29,6 +29,7 @@ const {
 } = require('./config');
 const { AgyTranscriptWatcher } = require('./agy-watcher');
 const { MikuHookBridge, getHookStatus, installHook, uninstallHook } = require('./hook-manager');
+const { MiniCmdController } = require('./mini-cmd');
 
 // Register custom asset protocol before app ready so Live2D Cubism 4 loads local models cleanly
 protocol.registerSchemesAsPrivileged([
@@ -58,6 +59,9 @@ const BUBBLE_WIDTH = 405;
 const BUBBLE_MAX_HEIGHT = 430;
 const BUBBLE_ASK_HEIGHT = 485;
 const BUBBLE_COMPACT_HEIGHT = 152;
+const BUBBLE_TERMINAL_WIDTH = 680;
+const BUBBLE_TERMINAL_HEADER_HEIGHT = 48;
+const MINI_CMD_HEIGHT = 430;
 
 let config = null;
 let mascotWin = null;
@@ -66,6 +70,9 @@ let settingsWin = null;
 let tray = null;
 let watcher = null;
 let hookBridge = null;
+let miniCmd = null;
+let terminalMode = false;
+let terminalCustomPos = null;
 let activeHookRequestId = null;
 let isQuitting = false;
 let currentState = 'idle';
@@ -393,6 +400,11 @@ function positionBubbleNearMascot(sizeMode = 'normal') {
 
 function showBubble(payload, { compact = false, sizeMode = null, autoHideMs = null } = {}) {
   if (!bubbleWin || bubbleWin.isDestroyed()) return;
+  if (terminalMode) {
+    terminalMode = false;
+    if (miniCmd) miniCmd.hide();
+    refreshTrayMenu();
+  }
   const resolvedSize = sizeMode || (compact ? 'compact' : payload.mode === 'asking' ? 'asking' : 'normal');
   const side = positionBubbleNearMascot(resolvedSize);
   const { theme, assistantName } = getActiveThemeInfo();
@@ -455,10 +467,217 @@ function showBubbleWithLatest() {
   }
 }
 
+function getMiniCmdCwd() {
+  const saved = (config && config.miniCmdCwd || '').trim();
+  if (saved && fs.existsSync(saved)) return saved;
+  return path.resolve(__dirname, '..');
+}
+
+function computeTerminalLayout() {
+  const width = BUBBLE_TERMINAL_WIDTH;
+  const headerH = BUBBLE_TERMINAL_HEADER_HEIGHT;
+  const totalH = headerH + MINI_CMD_HEIGHT;
+
+  if (terminalCustomPos) {
+    const display = screen.getDisplayNearestPoint({
+      x: terminalCustomPos.x + width / 2,
+      y: terminalCustomPos.y + headerH / 2,
+    });
+    const wa = display.workArea;
+    const x = Math.round(Math.max(wa.x, Math.min(terminalCustomPos.x, wa.x + wa.width - width)));
+    const y = Math.round(Math.max(wa.y, Math.min(terminalCustomPos.y, wa.y + wa.height - totalH)));
+    return {
+      headerRect: { x, y, width, height: headerH },
+      cmdDipRect: { x, y: y + headerH, width, height: MINI_CMD_HEIGHT },
+      side: 'left',
+    };
+  }
+
+  if (mascotWin && !mascotWin.isDestroyed() && mascotWin.isVisible()) {
+    const mb = mascotWin.getBounds();
+    const display = screen.getDisplayNearestPoint({ x: mb.x + mb.width / 2, y: mb.y + mb.height / 2 });
+    const wa = display.workArea;
+    const gap = 8;
+    let x = mb.x - width - gap;
+    let side = 'left';
+    if (x < wa.x + 8) {
+      x = mb.x + mb.width + gap;
+      side = 'right';
+    }
+    if (x + width > wa.x + wa.width - 8) {
+      x = wa.x + wa.width - width - 8;
+    }
+    if (x < wa.x + 8) x = wa.x + 8;
+
+    let y = mb.y + mb.height - totalH - 10;
+    if (y < wa.y + 8) y = wa.y + 8;
+    if (y + totalH > wa.y + wa.height - 8) y = wa.y + wa.height - totalH - 8;
+
+    x = Math.round(x);
+    y = Math.round(y);
+    return {
+      headerRect: { x, y, width, height: headerH },
+      cmdDipRect: { x, y: y + headerH, width, height: MINI_CMD_HEIGHT },
+      side,
+    };
+  }
+
+  const wa = screen.getPrimaryDisplay().workArea;
+  const x = Math.round(wa.x + (wa.width - width) / 2);
+  const y = Math.round(wa.y + (wa.height - totalH) / 2);
+  return {
+    headerRect: { x, y, width, height: headerH },
+    cmdDipRect: { x, y: y + headerH, width, height: MINI_CMD_HEIGHT },
+    side: 'left',
+  };
+}
+
+function dipToPhysicalRect(dipRect) {
+  if (bubbleWin && !bubbleWin.isDestroyed() && typeof screen.dipToScreenRect === 'function') {
+    return screen.dipToScreenRect(bubbleWin, dipRect);
+  }
+  const d = screen.getDisplayNearestPoint({ x: dipRect.x, y: dipRect.y });
+  const s = d ? d.scaleFactor : 1;
+  return {
+    x: Math.round(dipRect.x * s),
+    y: Math.round(dipRect.y * s),
+    width: Math.round(dipRect.width * s),
+    height: Math.round(dipRect.height * s),
+  };
+}
+
+function ensureMiniCmdController() {
+  if (miniCmd) return miniCmd;
+  miniCmd = new MiniCmdController({
+    onExited: () => {
+      if (!terminalMode) return;
+      terminalMode = false;
+      refreshTrayMenu();
+      const { assistantName } = getActiveThemeInfo();
+      showBubble(
+        {
+          mode: 'info',
+          title: `${assistantName} // Mini Terminal Ditutup`,
+          text: 'Sesi CMD selesai. Klik tombol CMD di kanan atas untuk membuka lagi kapan saja.',
+        },
+        { compact: true, autoHideMs: 4000 }
+      );
+    },
+  });
+  return miniCmd;
+}
+
+function syncTerminalBounds({ show = false } = {}) {
+  if (!terminalMode || !bubbleWin || bubbleWin.isDestroyed()) return;
+  const { headerRect, cmdDipRect } = computeTerminalLayout();
+  bubbleWin.setBounds(headerRect);
+  if (miniCmd) {
+    miniCmd.move({
+      rect: dipToPhysicalRect(cmdDipRect),
+      topmost: Boolean(config.alwaysOnTop),
+      show,
+    });
+  }
+}
+
+async function openMiniCmdMode({ restart = false, cwd = null } = {}) {
+  if (!bubbleWin || bubbleWin.isDestroyed()) return { ok: false };
+  if (cwd && fs.existsSync(cwd)) {
+    config.miniCmdCwd = cwd;
+    saveConfig(app.getPath('userData'), config);
+  }
+  if (autoHideTimer) {
+    clearTimeout(autoHideTimer);
+    autoHideTimer = null;
+  }
+
+  const ctrl = ensureMiniCmdController();
+  const activeCwd = getMiniCmdCwd();
+  const { theme, assistantName } = getActiveThemeInfo();
+  const { headerRect, cmdDipRect, side } = computeTerminalLayout();
+
+  terminalMode = true;
+  bubbleWin.setBounds(headerRect);
+  const headerPayload = {
+    mode: 'terminal',
+    title: `${assistantName} // MINI CMD`,
+    cwd: activeCwd,
+    cwdName: path.basename(activeCwd) || activeCwd,
+    loading: !ctrl.hasSession || restart,
+    theme,
+    assistantName,
+    side,
+  };
+  latestBubblePayload = headerPayload;
+  bubbleWin.webContents.send('bubble:update', headerPayload);
+  if (!bubbleWin.isVisible()) bubbleWin.show();
+  refreshTrayMenu();
+
+  const resolvedAgy = resolveAgyBinary(config);
+  const res = await ctrl.open({
+    cwd: activeCwd,
+    agyPath: resolvedAgy.path,
+    rect: dipToPhysicalRect(cmdDipRect),
+    topmost: Boolean(config.alwaysOnTop),
+    restart,
+  });
+
+  if (!terminalMode) {
+    await ctrl.hide();
+    return { ok: false };
+  }
+
+  if (!res || !res.ok) {
+    terminalMode = false;
+    refreshTrayMenu();
+    showBubble(
+      {
+        mode: 'info',
+        title: 'Gagal membuka Mini CMD',
+        text: (res && res.error) || 'Tidak dapat menjalankan jendela CMD.',
+      },
+      { compact: true, autoHideMs: 5500 }
+    );
+    return { ok: false, error: res && res.error };
+  }
+
+  const readyPayload = { ...headerPayload, loading: false };
+  latestBubblePayload = readyPayload;
+  if (bubbleWin && !bubbleWin.isDestroyed()) {
+    bubbleWin.webContents.send('bubble:update', readyPayload);
+  }
+  return { ok: true };
+}
+
+function exitMiniCmdToChat() {
+  if (terminalMode) {
+    terminalMode = false;
+    if (miniCmd) miniCmd.hide();
+    refreshTrayMenu();
+  }
+  latestBubblePayload = null;
+  showBubbleWithLatest();
+}
+
+function hideBubbleAndCmd() {
+  if (terminalMode) {
+    terminalMode = false;
+    if (miniCmd) miniCmd.hide();
+    refreshTrayMenu();
+  }
+  if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
+  if (activeHookRequestId && hookBridge) {
+    hookBridge.resolveAllAsAsk(); // dismissed = decide everything in the CLI
+  }
+  if (currentState === 'asking') {
+    setMascotState('idle', '');
+  }
+}
+
 function toggleBubbleWindow() {
   if (!bubbleWin || bubbleWin.isDestroyed()) return;
   if (bubbleWin.isVisible()) {
-    bubbleWin.hide();
+    hideBubbleAndCmd();
   } else {
     showBubbleWithLatest();
   }
@@ -524,7 +743,7 @@ function createBubbleWindow() {
   bubbleWin.on('close', (e) => {
     if (!isQuitting) {
       e.preventDefault();
-      bubbleWin.hide();
+      hideBubbleAndCmd();
     }
   });
   bubbleWin.on('closed', () => {
@@ -570,6 +789,7 @@ function startAgyWatcher() {
         speakReturnTimer = null;
       }
       setMascotState('thinking', 'Memproses...');
+      if (terminalMode) return;
       showBubble(
         {
           mode: 'thinking',
@@ -583,6 +803,7 @@ function startAgyWatcher() {
     },
     onToolActivity: ({ label }) => {
       setMascotState('thinking', label);
+      if (terminalMode) return;
       if (config.showToolStatus && latestBubblePayload && latestBubblePayload.mode === 'thinking') {
         latestBubblePayload = {
           ...latestBubblePayload,
@@ -598,12 +819,13 @@ function startAgyWatcher() {
         clearTimeout(speakReturnTimer);
         speakReturnTimer = null;
       }
-      // If live hook bridge is already handling this confirmation, don't overwrite with delayed copy prompt
-      if (activeHookRequestId && item.sourceType === 'pending_command') {
+      // A live hook confirmation is on screen; the watcher's clipboard-only copy must not cover it.
+      if (activeHookRequestId) {
         return;
       }
       const { assistantName } = getActiveThemeInfo();
       setMascotState('asking', item.isPermission ? 'Butuh konfirmasi!' : 'Ada pertanyaan!');
+      if (terminalMode) return;
       showBubble(
         {
           mode: 'asking',
@@ -619,16 +841,19 @@ function startAgyWatcher() {
       );
     },
     onResponseReceived: (item) => {
+      if (activeHookRequestId) return; // keep the pending confirmation visible; reply stays in history
       setMascotState('speaking', 'Respon baru!');
-      showBubble(
-        {
-          mode: 'response',
-          prompt: item.prompt,
-          response: item.response,
-          timestamp: item.timestamp,
-        },
-        { compact: false }
-      );
+      if (!terminalMode) {
+        showBubble(
+          {
+            mode: 'response',
+            prompt: item.prompt,
+            response: item.response,
+            timestamp: item.timestamp,
+          },
+          { compact: false }
+        );
+      }
 
       if (speakReturnTimer) clearTimeout(speakReturnTimer);
       speakReturnTimer = setTimeout(() => {
@@ -645,6 +870,7 @@ function applyAlwaysOnTop(val) {
   if (mascotWin && !mascotWin.isDestroyed()) mascotWin.setAlwaysOnTop(config.alwaysOnTop, 'floating');
   if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.setAlwaysOnTop(config.alwaysOnTop, 'floating');
   if (settingsWin && !settingsWin.isDestroyed()) settingsWin.setAlwaysOnTop(config.alwaysOnTop);
+  if (miniCmd) miniCmd.setTopmost(config.alwaysOnTop);
   refreshTrayMenu();
 }
 
@@ -663,7 +889,12 @@ function applyMascotSize(sizeKey) {
     config.mascotPos = clamped;
     saveConfig(app.getPath('userData'), config);
     if (bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()) {
-      positionBubbleNearMascot(currentBubbleSizeMode());
+      if (terminalMode) {
+        terminalCustomPos = null;
+        syncTerminalBounds();
+      } else {
+        positionBubbleNearMascot(currentBubbleSizeMode());
+      }
     }
   }
   refreshTrayMenu();
@@ -678,7 +909,12 @@ function resetMascotPosition() {
     mascotWin.setPosition(pos.x, pos.y);
     mascotWin.show();
     if (bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()) {
-      positionBubbleNearMascot(currentBubbleSizeMode());
+      if (terminalMode) {
+        terminalCustomPos = null;
+        syncTerminalBounds();
+      } else {
+        positionBubbleNearMascot(currentBubbleSizeMode());
+      }
     }
   }
 }
@@ -763,6 +999,13 @@ function buildMenuTemplate() {
 
   return [
     {
+      label: terminalMode ? 'Sembunyikan Mini Terminal AGY' : 'Buka Mini Terminal AGY (CMD)',
+      click: () => {
+        if (terminalMode) hideBubbleAndCmd();
+        else openMiniCmdMode();
+      },
+    },
+    {
       label: bubbleVisible ? 'Sembunyikan Bubble Response (Ctrl+Shift+M)' : 'Lihat Response AGY Terakhir (Ctrl+Shift+M)',
       click: () => toggleBubbleWindow(),
     },
@@ -818,7 +1061,7 @@ function buildMenuTemplate() {
         if (!mascotWin || mascotWin.isDestroyed()) return;
         if (mascotWin.isVisible()) {
           mascotWin.hide();
-          if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
+          hideBubbleAndCmd();
         } else {
           mascotWin.show();
         }
@@ -858,22 +1101,41 @@ function setupIPC() {
   ipcMain.handle('miku:get-avatar-config', () => getAvatarConfigPayload());
 
   ipcMain.on('miku:toggle-bubble', () => toggleBubbleWindow());
-  ipcMain.on('miku:hide-bubble', () => {
-    if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
-    if (activeHookRequestId && hookBridge) {
-      hookBridge.resolveRequest(activeHookRequestId, 'ask');
-      activeHookRequestId = null;
-    }
-    if (currentState === 'asking') {
-      setMascotState('idle', '');
-    }
+  ipcMain.on('miku:hide-bubble', () => hideBubbleAndCmd());
+
+  ipcMain.handle('minicmd:open', (_, opts) => openMiniCmdMode(opts || {}));
+  ipcMain.handle('minicmd:to-chat', () => {
+    exitMiniCmdToChat();
+    return { ok: true };
+  });
+  ipcMain.handle('minicmd:pick-cwd', async () => {
+    const res = await dialog.showOpenDialog(bubbleWin, {
+      title: 'Pilih Folder Kerja untuk Mini Terminal AGY',
+      defaultPath: getMiniCmdCwd(),
+      properties: ['openDirectory'],
+    });
+    if (res.canceled || !res.filePaths[0]) return { canceled: true };
+    const picked = res.filePaths[0];
+    await openMiniCmdMode({ restart: true, cwd: picked });
+    return { canceled: false, path: picked };
+  });
+  ipcMain.on('minicmd:drag', (_, { dx, dy }) => {
+    if (!terminalMode || !bubbleWin || bubbleWin.isDestroyed()) return;
+    const b = bubbleWin.getBounds();
+    terminalCustomPos = { x: b.x + Math.round(dx || 0), y: b.y + Math.round(dy || 0) };
+    syncTerminalBounds();
   });
 
   ipcMain.on('miku:move-mascot', (_, { x, y }) => {
     if (!mascotWin || mascotWin.isDestroyed()) return;
     mascotWin.setPosition(Math.round(x), Math.round(y));
     if (bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()) {
-      positionBubbleNearMascot(currentBubbleSizeMode());
+      if (terminalMode) {
+        terminalCustomPos = null;
+        syncTerminalBounds();
+      } else {
+        positionBubbleNearMascot(currentBubbleSizeMode());
+      }
     }
   });
 
@@ -931,17 +1193,47 @@ function setupIPC() {
     const cleanText = String(text || '').trim();
     if (!cleanText) return { ok: false, action: 'empty' };
 
+    if (sourceType === 'hook_question') {
+      const targetId = requestId || activeHookRequestId;
+      if (!targetId || !hookBridge) {
+        return { ok: false, action: 'expired', message: 'Pertanyaan sudah kedaluwarsa / dijawab di CLI.' };
+      }
+      const resolved =
+        cleanText === '__cli__'
+          ? hookBridge.resolveRequest(targetId, 'ask')
+          : // The hook contract has no "answer" field; a deny reason is how the answer reaches the agent.
+            hookBridge.resolveRequest(
+              targetId,
+              'deny',
+              `The user already answered this question via the MIKU Desktop bubble. Their answer: "${cleanText}". Do not ask again; continue using this answer.`
+            );
+      if (!resolved) {
+        return { ok: false, action: 'expired', message: 'Pertanyaan sudah kedaluwarsa / dijawab di CLI.' };
+      }
+      if (!activeHookRequestId && cleanText !== '__cli__') {
+        setMascotState('thinking', 'Mengirim jawaban...');
+        showBubble(
+          { mode: 'thinking', title: 'Jawaban terkirim ke AGY', prompt: cleanText, text: 'AGY melanjutkan dengan jawaban kamu...' },
+          { compact: true, autoHideMs: 0 }
+        );
+      }
+      return { ok: true, action: 'resolved' };
+    }
+
     if (sourceType === 'hook_permission') {
       const targetId = requestId || activeHookRequestId;
       if (targetId && hookBridge) {
         const decision = ['allow', 'deny', 'ask'].includes(cleanText) ? cleanText : 'ask';
-        hookBridge.resolveRequest(
+        const resolved = hookBridge.resolveRequest(
           targetId,
           decision,
           decision === 'deny' ? 'Ditolak oleh pengguna melalui MIKU Desktop.' : ''
         );
-        if (activeHookRequestId === targetId) activeHookRequestId = null;
-
+        if (!resolved) {
+          return { ok: false, action: 'expired', message: 'Permintaan konfirmasi sudah kedaluwarsa / dijawab di CLI.' };
+        }
+        // Another queued confirmation is already on screen — don't cover it.
+        if (activeHookRequestId) return { ok: true, action: 'resolved' };
         if (decision === 'allow') {
           setMascotState('thinking', 'Menjalankan perintah...');
           showBubble(
@@ -1202,67 +1494,151 @@ function setupIPC() {
   });
 }
 
+// Tools AGY may stop and confirm. Anything else gets 'ask' instantly = AGY's normal behaviour.
+const HOOK_GATED_TOOLS = new Set([
+  'run_command',
+  'write_file',
+  'edit_file',
+  'write_to_file',
+  'replace_file_content',
+  'multi_replace_file_content',
+]);
+const hookQueue = []; // [{ requestId, payload }] — head is the one on screen
+
+function parseHookQuestions(args) {
+  try {
+    const q = typeof args.questions === 'string' ? JSON.parse(args.questions) : args.questions;
+    return Array.isArray(q) ? q : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function showHookQuestion({ requestId, payload }) {
+  const questions = parseHookQuestions(payload?.toolCall?.args || {});
+  const body = questions
+    .map((q, i) => {
+      const head = questions.length > 1 ? `**${i + 1}. ${q.question || 'Pertanyaan'}**` : `**${q.question || 'Pertanyaan'}**`;
+      const opts = Array.isArray(q.options) ? q.options.map((o) => `- ${o}`).join('\n') : '';
+      return opts ? `${head}\n${opts}` : head;
+    })
+    .join('\n\n');
+  const choices =
+    questions.length === 1 && Array.isArray(questions[0].options)
+      ? questions[0].options.map((opt, idx) => ({ label: `${idx + 1}. ${String(opt).slice(0, 56)}`, value: String(opt) }))
+      : [];
+  choices.push({ label: '⌨ Jawab di CLI', value: '__cli__', variant: 'neutral' });
+
+  setMascotState('asking', 'Ada pertanyaan!');
+  const { assistantName } = getActiveThemeInfo();
+  showBubble(
+    {
+      mode: 'asking',
+      title: `${assistantName} // PERTANYAAN AGY`,
+      conversationId: payload?.conversationId || '',
+      requestId,
+      prompt: payload?.lastUserInput || '',
+      response: body || 'AGY mengajukan pertanyaan.',
+      sourceType: 'hook_question',
+      choices,
+      timestamp: new Date().toISOString(),
+    },
+    { sizeMode: 'asking', autoHideMs: 0 }
+  );
+}
+
+function showHookRequest(item) {
+  activeHookRequestId = item.requestId;
+  if (item.payload?.toolCall?.name === 'ask_question') showHookQuestion(item);
+  else showHookPermission(item);
+}
+
 function startHookBridge() {
   hookBridge = new MikuHookBridge({
     onPermissionRequest: ({ requestId, payload }) => {
+      const name = payload?.toolCall?.name || '';
+      if (!HOOK_GATED_TOOLS.has(name) && name !== 'ask_question') {
+        hookBridge.resolveRequest(requestId, 'ask');
+        return;
+      }
       if (speakReturnTimer) {
         clearTimeout(speakReturnTimer);
         speakReturnTimer = null;
       }
-      activeHookRequestId = requestId;
-
-      const toolName = payload?.toolCall?.name || 'run_command';
-      const args = payload?.toolCall?.args || {};
-      const summary = args.toolSummary ? `**${args.toolSummary}**\n\n` : '';
-      const cwdLine = payload?.cwd ? `\nFolder: \`${payload.cwd}\`` : '';
-
-      let bodyDetail = '';
-      let titleSuffix = 'TOOL';
-      if (toolName === 'run_command' || args.CommandLine) {
-        const cmd = args.CommandLine || args.command || '';
-        titleSuffix = 'RUN COMMAND';
-        bodyDetail = `AGY CLI ingin menjalankan perintah:\n\`\`\`powershell\n${cmd}\n\`\`\``;
-      } else if (toolName === 'write_file' || toolName === 'write_to_file' || args.Path || args.path) {
-        const p = args.Path || args.path || '';
-        titleSuffix = 'TULIS FILE';
-        const preview = typeof args.Content === 'string' ? args.Content.slice(0, 360) : '';
-        bodyDetail = `AGY CLI ingin menulis file: \`${p}\`\n\`\`\`\n${preview}${args.Content && args.Content.length > 360 ? '\n...(truncated)' : ''}\n\`\`\``;
-      } else if (toolName === 'edit_file' || toolName === 'replace_file_content') {
-        const p = args.Path || args.path || '';
-        titleSuffix = 'EDIT FILE';
-        bodyDetail = `AGY CLI ingin mengedit file: \`${p}\``;
-      } else {
-        titleSuffix = toolName.toUpperCase();
-        bodyDetail = `AGY CLI meminta konfirmasi untuk tool (\`${toolName}\`):\n\`\`\`json\n${JSON.stringify(args, null, 2).slice(0, 400)}\n\`\`\``;
+      hookQueue.push({ requestId, payload });
+      if (hookQueue.length === 1) showHookRequest(hookQueue[0]);
+    },
+    onRequestClosed: (requestId) => {
+      const idx = hookQueue.findIndex((it) => it.requestId === requestId);
+      if (idx === -1) return;
+      hookQueue.splice(idx, 1);
+      if (idx !== 0) return;
+      if (hookQueue.length) {
+        showHookRequest(hookQueue[0]);
+        return;
       }
-
-      const bodyMd = `${summary}${bodyDetail}${cwdLine}`;
-      setMascotState('asking', 'Konfirmasi izin!');
-      const { assistantName } = getActiveThemeInfo();
-      showBubble(
-        {
-          mode: 'asking',
-          title: `${assistantName} // KONFIRMASI ${titleSuffix}`,
-          conversationId: payload?.conversationId || '',
-          requestId,
-          prompt: payload?.lastUserInput || '',
-          response: bodyMd,
-          sourceType: 'hook_permission',
-          choices: [
-            { label: '✓ Izinkan (Run)', value: 'allow', variant: 'allow' },
-            { label: '✕ Tolak', value: 'deny', variant: 'deny' },
-            { label: '⌨ Pilih di CLI', value: 'ask', variant: 'neutral' },
-          ],
-          timestamp: new Date().toISOString(),
-        },
-        { sizeMode: 'asking', autoHideMs: 0 }
-      );
+      activeHookRequestId = null;
+      // Answered in the CLI / timed out: drop the stale prompt from the bubble.
+      if (latestBubblePayload?.requestId === requestId) {
+        latestBubblePayload = null;
+        if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
+        setMascotState('idle', '');
+      }
     },
   });
 
   hookBridge.start().catch((err) => {
     console.error('[HookBridge] Failed to start:', err.message);
   });
+}
+
+function showHookPermission({ requestId, payload }) {
+  const toolName = payload?.toolCall?.name || 'run_command';
+  const args = payload?.toolCall?.args || {};
+  const summary = args.toolSummary ? `**${args.toolSummary}**\n\n` : '';
+  const cwdLine = payload?.cwd ? `\nFolder: \`${payload.cwd}\`` : '';
+
+  let bodyDetail = '';
+  let titleSuffix = 'TOOL';
+  if (toolName === 'run_command' || args.CommandLine) {
+    const cmd = args.CommandLine || args.command || '';
+    titleSuffix = 'RUN COMMAND';
+    bodyDetail = `AGY CLI ingin menjalankan perintah:\n\`\`\`powershell\n${cmd}\n\`\`\``;
+  } else if (toolName === 'write_file' || toolName === 'write_to_file' || args.Path || args.path) {
+    const p = args.Path || args.path || '';
+    titleSuffix = 'TULIS FILE';
+    const preview = typeof args.Content === 'string' ? args.Content.slice(0, 360) : '';
+    bodyDetail = `AGY CLI ingin menulis file: \`${p}\`\n\`\`\`\n${preview}${args.Content && args.Content.length > 360 ? '\n...(truncated)' : ''}\n\`\`\``;
+  } else if (toolName === 'edit_file' || toolName === 'replace_file_content') {
+    const p = args.Path || args.path || '';
+    titleSuffix = 'EDIT FILE';
+    bodyDetail = `AGY CLI ingin mengedit file: \`${p}\``;
+  } else {
+    titleSuffix = toolName.toUpperCase();
+    bodyDetail = `AGY CLI meminta konfirmasi untuk tool (\`${toolName}\`):\n\`\`\`json\n${JSON.stringify(args, null, 2).slice(0, 400)}\n\`\`\``;
+  }
+
+  const bodyMd = `${summary}${bodyDetail}${cwdLine}`;
+  setMascotState('asking', 'Konfirmasi izin!');
+  const { assistantName } = getActiveThemeInfo();
+  showBubble(
+    {
+      mode: 'asking',
+      title: `${assistantName} // KONFIRMASI ${titleSuffix}`,
+      conversationId: payload?.conversationId || '',
+      requestId,
+      prompt: payload?.lastUserInput || '',
+      response: bodyMd,
+      sourceType: 'hook_permission',
+      choices: [
+        { label: '✓ Izinkan (Run)', value: 'allow', variant: 'allow' },
+        { label: '✕ Tolak', value: 'deny', variant: 'deny' },
+        { label: '⌨ Pilih di CLI', value: 'ask', variant: 'neutral' },
+      ],
+      timestamp: new Date().toISOString(),
+    },
+    { sizeMode: 'asking', autoHideMs: 0 }
+  );
 }
 
 app.whenReady().then(() => {
@@ -1305,6 +1681,7 @@ app.on('will-quit', () => {
   if (cursorTrackTimer) clearInterval(cursorTrackTimer);
   if (watcher) watcher.stop();
   if (hookBridge) hookBridge.stop();
+  if (miniCmd) miniCmd.dispose();
 });
 
 app.on('window-all-closed', () => {

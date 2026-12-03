@@ -91,6 +91,45 @@
     .wrapper.side-right {
       padding: 8px 8px 10px 14px;
     }
+    .wrapper.terminal {
+      padding: 0;
+      align-items: stretch;
+    }
+    .wrapper.terminal .tail {
+      display: none;
+    }
+    .bubble-card.terminal {
+      height: 100%;
+      border-radius: 12px 12px 0 0;
+      border-bottom: none;
+      box-shadow: none;
+      animation: none;
+    }
+    .bubble-card.terminal .bubble-header {
+      height: 100%;
+      padding: 0 12px;
+      cursor: grab;
+      user-select: none;
+    }
+    .bubble-card.terminal .bubble-header:active {
+      cursor: grabbing;
+    }
+    .bubble-card.terminal .prompt-strip,
+    .bubble-card.terminal .bubble-body,
+    .bubble-card.terminal .choices-panel {
+      display: none !important;
+    }
+    .mini-btn.cmd-btn {
+      border-color: var(--border-main);
+      color: var(--accent);
+    }
+    .mini-btn.cwd-btn {
+      max-width: 190px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      display: none;
+    }
 
     /* Assistant-matched anime speech bubble container */
     .bubble-card {
@@ -535,6 +574,10 @@
           <span id="nav-label" class="nav-label" style="display:none;">1/1</span>
           <button id="btn-next" class="mini-btn" title="Response lebih baru" style="display:none;">›</button>
           <button id="btn-copy" class="mini-btn" title="Salin teks response" style="display:none;">Copy</button>
+          <button id="btn-cmd-open" class="mini-btn cmd-btn" title="Buka Mini Terminal AGY (CMD)">CMD</button>
+          <button id="btn-cmd-cwd" class="mini-btn cwd-btn" title="Pilih folder kerja Mini CMD"></button>
+          <button id="btn-cmd-restart" class="mini-btn" title="Restart AGY di Mini CMD" style="display:none;">↻</button>
+          <button id="btn-cmd-chat" class="mini-btn cmd-btn" title="Kembali ke Bubble Chat (CMD tetap jalan)" style="display:none;">Chat</button>
           <button id="btn-close" class="mini-btn close" title="Tutup Bubble (Esc)">✕</button>
         </div>
       </div>
@@ -568,6 +611,11 @@
     const btnNext = document.getElementById('btn-next');
     const navLabel = document.getElementById('nav-label');
     const btnCopy = document.getElementById('btn-copy');
+    const btnCmdOpen = document.getElementById('btn-cmd-open');
+    const btnCmdCwd = document.getElementById('btn-cmd-cwd');
+    const btnCmdRestart = document.getElementById('btn-cmd-restart');
+    const btnCmdChat = document.getElementById('btn-cmd-chat');
+    const bubbleHeader = document.querySelector('.bubble-header');
     const choicesPanel = document.getElementById('choices-panel');
     const choicesGrid = document.getElementById('choices-grid');
     const customReplyForm = document.getElementById('custom-reply-form');
@@ -738,6 +786,9 @@
       if (isHookPermission) {
         choiceNote.textContent = 'Klik Izinkan / Tolak langsung di sini (otomatis dieksekusi tanpa sentuh CLI), atau klik Pilih di CLI.';
         choiceNote.classList.add('visible');
+      } else if (sourceType === 'hook_question') {
+        choiceNote.textContent = 'Pilih atau ketik jawaban — langsung dikirim ke AGY tanpa perlu menjawab di CLI.';
+        choiceNote.classList.add('visible');
       } else if (sourceType === 'pending_command') {
         choiceNote.textContent = 'Perintah sedang menunggu konfirmasi di terminal CLI kamu ("Run this command?"). Klik opsi di atas untuk salin ke clipboard.';
         choiceNote.classList.add('visible');
@@ -795,6 +846,28 @@
 
       if (Array.isArray(data.history)) {
         historyList = data.history;
+      }
+
+      const isTerminal = data.mode === 'terminal';
+      card.classList.toggle('terminal', isTerminal);
+      wrapper.classList.toggle('terminal', isTerminal);
+      btnCmdOpen.style.display = isTerminal ? 'none' : 'flex';
+      btnCmdCwd.style.display = isTerminal ? 'flex' : 'none';
+      btnCmdRestart.style.display = isTerminal ? 'flex' : 'none';
+      btnCmdChat.style.display = isTerminal ? 'flex' : 'none';
+
+      if (isTerminal) {
+        hideChoicesPanel();
+        card.classList.remove('thinking', 'asking');
+        wrapper.classList.remove('thinking', 'asking');
+        headerTitle.textContent = data.loading
+          ? `${currentAssistantName} // MEMBUKA MINI CMD...`
+          : (data.title || `${currentAssistantName} // MINI CMD`);
+        btnCmdCwd.textContent = `📁 ${data.cwdName || 'Folder'}`;
+        btnCmdCwd.title = `Folder kerja: ${data.cwd || ''}\nKlik untuk ganti folder`;
+        btnCopy.style.display = 'none';
+        updateHistoryNav(false);
+        return;
       }
 
       if (data.mode === 'thinking') {
@@ -879,6 +952,46 @@
         btnCopy.textContent = 'Copied!';
         setTimeout(() => (btnCopy.textContent = 'Copy'), 1300);
       });
+    });
+
+    btnCmdOpen.addEventListener('click', () => {
+      window.mikuAPI.openMiniCmd();
+    });
+
+    btnCmdCwd.addEventListener('click', () => {
+      window.mikuAPI.pickMiniCmdCwd();
+    });
+
+    btnCmdRestart.addEventListener('click', () => {
+      window.mikuAPI.openMiniCmd({ restart: true });
+    });
+
+    btnCmdChat.addEventListener('click', () => {
+      window.mikuAPI.closeMiniCmdToChat();
+    });
+
+    // Dragging the Miku header bar moves both the header and docked CMD together
+    let draggingHeader = false;
+    let lastScreenX = 0;
+    let lastScreenY = 0;
+    bubbleHeader.addEventListener('mousedown', (e) => {
+      if (!card.classList.contains('terminal') || e.button !== 0 || e.target.closest('button')) return;
+      draggingHeader = true;
+      lastScreenX = e.screenX;
+      lastScreenY = e.screenY;
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!draggingHeader) return;
+      const dx = e.screenX - lastScreenX;
+      const dy = e.screenY - lastScreenY;
+      if (dx || dy) {
+        lastScreenX = e.screenX;
+        lastScreenY = e.screenY;
+        window.mikuAPI.dragMiniCmd({ dx, dy });
+      }
+    });
+    window.addEventListener('mouseup', () => {
+      draggingHeader = false;
     });
 
     document.getElementById('btn-close').addEventListener('click', () => {

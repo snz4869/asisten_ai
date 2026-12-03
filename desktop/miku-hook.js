@@ -56,6 +56,10 @@ function loadBridgeConfig() {
 
 async function main() {
   try {
+    // AGY running inside Miku's docked Mini CMD already handles prompts natively in-place.
+    if (process.env.MIKU_IN_MINI_CMD === '1') {
+      return fallbackAsk();
+    }
     const bridge = loadBridgeConfig();
     if (!bridge) {
       return fallbackAsk();

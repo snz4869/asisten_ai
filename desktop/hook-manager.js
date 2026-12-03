@@ -98,16 +98,13 @@ function installHook() {
     ],
   };
 
-  for (const hPath of HOOKS_JSON_PATHS) {
-    try {
-      fs.mkdirSync(path.dirname(hPath), { recursive: true });
-      const hooks = readHooksJson(hPath);
-      hooks[HOOK_KEY] = hookDef;
-      fs.writeFileSync(hPath, JSON.stringify(hooks, null, 2) + '\n', 'utf8');
-    } catch (_) {
-      // ignore individual directory errors
-    }
-  }
+  // Install once, globally; copies in other roots would run the hook twice per tool call.
+  const globalPath = path.join(AGY_CONFIG_DIR, 'hooks.json');
+  uninstallHook();
+  fs.mkdirSync(path.dirname(globalPath), { recursive: true });
+  const hooks = readHooksJson(globalPath);
+  hooks[HOOK_KEY] = hookDef;
+  fs.writeFileSync(globalPath, JSON.stringify(hooks, null, 2) + '\n', 'utf8');
   return getHookStatus();
 }
 
@@ -136,8 +133,9 @@ function uninstallHook() {
 }
 
 class MikuHookBridge {
-  constructor({ onPermissionRequest }) {
+  constructor({ onPermissionRequest, onRequestClosed }) {
     this.onPermissionRequest = onPermissionRequest || (() => {});
+    this.onRequestClosed = onRequestClosed || (() => {});
     this.server = null;
     this.token = crypto.randomBytes(24).toString('hex');
     this.port = 0;
@@ -190,6 +188,7 @@ class MikuHookBridge {
             } catch (_) {
               // connection closed
             }
+            this.onRequestClosed(requestId);
           };
 
           const timer = setTimeout(() => {
@@ -198,11 +197,13 @@ class MikuHookBridge {
 
           this.pending.set(requestId, { resolve: finish, timer });
 
-          req.on('close', () => {
+          // res 'close' = hook process gone; req 'close' fires right after the body is read on Node 16+.
+          res.on('close', () => {
             if (!res.writableEnded && this.pending.has(requestId)) {
               const entry = this.pending.get(requestId);
               clearTimeout(entry.timer);
               this.pending.delete(requestId);
+              this.onRequestClosed(requestId);
             }
           });
 

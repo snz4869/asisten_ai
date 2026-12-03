@@ -16,6 +16,12 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   submitReply: (payload) => ipcRenderer.invoke('bubble:submit-reply', payload),
   openExternal: (url) => ipcRenderer.send('app:open-external', url),
 
+  // Docked Mini CMD
+  openMiniCmd: (opts) => ipcRenderer.invoke('minicmd:open', opts),
+  closeMiniCmdToChat: () => ipcRenderer.invoke('minicmd:to-chat'),
+  pickMiniCmdCwd: () => ipcRenderer.invoke('minicmd:pick-cwd'),
+  dragMiniCmd: (delta) => ipcRenderer.send('minicmd:drag', delta),
+
   // Settings
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (partial) => ipcRenderer.invoke('settings:save', partial),
