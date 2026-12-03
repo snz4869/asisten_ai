@@ -78,6 +78,7 @@ let watcher = null;
 let hookBridge = null;
 let miniCmd = null;
 let terminalMode = false;
+let terminalFullscreen = false;
 let terminalCustomPos = null;
 let activeHookRequestId = null;
 let isQuitting = false;
@@ -411,6 +412,7 @@ function showBubble(payload, { compact = false, sizeMode = null, autoHideMs = nu
   if (!bubbleWin || bubbleWin.isDestroyed()) return;
   if (terminalMode) {
     terminalMode = false;
+    terminalFullscreen = false;
     if (miniCmd) miniCmd.hide();
     refreshTrayMenu();
   }
@@ -483,8 +485,24 @@ function getMiniCmdCwd() {
 }
 
 function computeTerminalLayout() {
-  const width = BUBBLE_TERMINAL_WIDTH;
   const headerH = BUBBLE_TERMINAL_HEADER_HEIGHT;
+
+  if (terminalFullscreen) {
+    const display = (bubbleWin && !bubbleWin.isDestroyed())
+      ? screen.getDisplayMatching(bubbleWin.getBounds())
+      : (mascotWin && !mascotWin.isDestroyed())
+        ? screen.getDisplayMatching(mascotWin.getBounds())
+        : screen.getPrimaryDisplay();
+    const wa = display.workArea;
+    const cmdH = Math.max(120, wa.height - headerH);
+    return {
+      headerRect: { x: wa.x, y: wa.y, width: wa.width, height: headerH },
+      cmdDipRect: { x: wa.x, y: wa.y + headerH, width: wa.width, height: cmdH },
+      side: 'left',
+    };
+  }
+
+  const width = BUBBLE_TERMINAL_WIDTH;
   const totalH = headerH + MINI_CMD_HEIGHT;
 
   if (terminalCustomPos) {
@@ -561,6 +579,7 @@ function ensureMiniCmdController() {
     onExited: () => {
       if (!terminalMode) return;
       terminalMode = false;
+      terminalFullscreen = false;
       refreshTrayMenu();
       const { assistantName } = getActiveThemeInfo();
       showBubble(
@@ -576,23 +595,47 @@ function ensureMiniCmdController() {
   return miniCmd;
 }
 
-function syncTerminalBounds({ show = false } = {}) {
+function syncTerminalBounds({ show = false, focus = false } = {}) {
   if (!terminalMode || !bubbleWin || bubbleWin.isDestroyed()) return;
   const { headerRect, cmdDipRect } = computeTerminalLayout();
   bubbleWin.setBounds(headerRect);
   if (miniCmd) {
-    miniCmd.move({
-      rect: dipToPhysicalRect(cmdDipRect),
-      topmost: Boolean(config.alwaysOnTop),
-      show,
-    });
+    const rect = dipToPhysicalRect(cmdDipRect);
+    const topmost = Boolean(config.alwaysOnTop);
+    if (focus) {
+      miniCmd.show({ rect, topmost, focus: true });
+    } else {
+      miniCmd.move({ rect, topmost, show });
+    }
   }
 }
 
-async function openMiniCmdMode({ restart = false, cwd = null } = {}) {
+function toggleMiniCmdFullscreen(forceState) {
+  if (!terminalMode || !bubbleWin || bubbleWin.isDestroyed()) {
+    return { ok: false, fullscreen: false };
+  }
+  terminalFullscreen = typeof forceState === 'boolean' ? forceState : !terminalFullscreen;
+  syncTerminalBounds({ focus: true });
+  if (latestBubblePayload && latestBubblePayload.mode === 'terminal') {
+    latestBubblePayload = { ...latestBubblePayload, fullscreen: terminalFullscreen };
+    bubbleWin.webContents.send('bubble:update', latestBubblePayload);
+  }
+  refreshTrayMenu();
+  return { ok: true, fullscreen: terminalFullscreen };
+}
+
+async function openMiniCmdMode({ restart = false, cwd = null, autoYes = null } = {}) {
   if (!bubbleWin || bubbleWin.isDestroyed()) return { ok: false };
+  let configChanged = false;
   if (cwd && fs.existsSync(cwd)) {
     config.miniCmdCwd = cwd;
+    configChanged = true;
+  }
+  if (typeof autoYes === 'boolean') {
+    config.miniCmdAutoYes = autoYes;
+    configChanged = true;
+  }
+  if (configChanged) {
     saveConfig(app.getPath('userData'), config);
   }
   if (autoHideTimer) {
@@ -602,6 +645,7 @@ async function openMiniCmdMode({ restart = false, cwd = null } = {}) {
 
   const ctrl = ensureMiniCmdController();
   const activeCwd = getMiniCmdCwd();
+  const activeAutoYes = Boolean(config.miniCmdAutoYes);
   const { theme, assistantName } = getActiveThemeInfo();
   const { headerRect, cmdDipRect, side } = computeTerminalLayout();
 
@@ -612,7 +656,9 @@ async function openMiniCmdMode({ restart = false, cwd = null } = {}) {
     title: `${assistantName} // MINI CMD`,
     cwd: activeCwd,
     cwdName: path.basename(activeCwd) || activeCwd,
-    loading: !ctrl.hasSession || restart,
+    loading: !ctrl.hasSession || restart || ctrl.autoYes !== activeAutoYes,
+    fullscreen: terminalFullscreen,
+    autoYes: activeAutoYes,
     theme,
     assistantName,
     side,
@@ -629,6 +675,7 @@ async function openMiniCmdMode({ restart = false, cwd = null } = {}) {
     rect: dipToPhysicalRect(cmdDipRect),
     topmost: Boolean(config.alwaysOnTop),
     restart,
+    autoYes: activeAutoYes,
   });
 
   if (!terminalMode) {
@@ -638,6 +685,7 @@ async function openMiniCmdMode({ restart = false, cwd = null } = {}) {
 
   if (!res || !res.ok) {
     terminalMode = false;
+    terminalFullscreen = false;
     refreshTrayMenu();
     showBubble(
       {
@@ -650,7 +698,12 @@ async function openMiniCmdMode({ restart = false, cwd = null } = {}) {
     return { ok: false, error: res && res.error };
   }
 
-  const readyPayload = { ...headerPayload, loading: false };
+  const readyPayload = {
+    ...headerPayload,
+    loading: false,
+    fullscreen: terminalFullscreen,
+    autoYes: Boolean(config.miniCmdAutoYes),
+  };
   latestBubblePayload = readyPayload;
   if (bubbleWin && !bubbleWin.isDestroyed()) {
     bubbleWin.webContents.send('bubble:update', readyPayload);
@@ -661,6 +714,7 @@ async function openMiniCmdMode({ restart = false, cwd = null } = {}) {
 function exitMiniCmdToChat() {
   if (terminalMode) {
     terminalMode = false;
+    terminalFullscreen = false;
     if (miniCmd) miniCmd.hide();
     refreshTrayMenu();
   }
@@ -671,6 +725,7 @@ function exitMiniCmdToChat() {
 function hideBubbleAndCmd() {
   if (terminalMode) {
     terminalMode = false;
+    terminalFullscreen = false;
     if (miniCmd) miniCmd.hide();
     refreshTrayMenu();
   }
@@ -899,8 +954,10 @@ function applyMascotSize(sizeKey) {
     saveConfig(app.getPath('userData'), config);
     if (bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()) {
       if (terminalMode) {
-        terminalCustomPos = null;
-        syncTerminalBounds();
+        if (!terminalFullscreen) {
+          terminalCustomPos = null;
+          syncTerminalBounds();
+        }
       } else {
         positionBubbleNearMascot(currentBubbleSizeMode());
       }
@@ -919,8 +976,10 @@ function resetMascotPosition() {
     mascotWin.show();
     if (bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()) {
       if (terminalMode) {
-        terminalCustomPos = null;
-        syncTerminalBounds();
+        if (!terminalFullscreen) {
+          terminalCustomPos = null;
+          syncTerminalBounds();
+        }
       } else {
         positionBubbleNearMascot(currentBubbleSizeMode());
       }
@@ -1014,6 +1073,15 @@ function sendReplyToAgy({ conversationId, text }) {
   });
 }
 
+function restartApp() {
+  isQuitting = true;
+  if (watcher) watcher.stop();
+  // Release lock before relaunch so the new instance doesn't collide with this exiting process.
+  app.releaseSingleInstanceLock();
+  app.relaunch();
+  app.quit();
+}
+
 function buildMenuTemplate() {
   const mascotVisible = mascotWin && !mascotWin.isDestroyed() && mascotWin.isVisible();
   const bubbleVisible = bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible();
@@ -1026,6 +1094,14 @@ function buildMenuTemplate() {
         else openMiniCmdMode();
       },
     },
+    ...(terminalMode
+      ? [
+          {
+            label: terminalFullscreen ? 'Keluar Fullscreen Mini CMD' : 'Fullscreen Mini CMD',
+            click: () => toggleMiniCmdFullscreen(),
+          },
+        ]
+      : []),
     {
       label: bubbleVisible ? 'Sembunyikan Bubble Response (Ctrl+Shift+M)' : 'Lihat Response AGY Terakhir (Ctrl+Shift+M)',
       click: () => toggleBubbleWindow(),
@@ -1095,6 +1171,10 @@ function buildMenuTemplate() {
     },
     { type: 'separator' },
     {
+      label: 'Restart Miku Companion',
+      click: () => restartApp(),
+    },
+    {
       label: 'Keluar dari Miku Companion',
       click: () => {
         isQuitting = true;
@@ -1140,8 +1220,18 @@ function setupIPC() {
     await openMiniCmdMode({ restart: true, cwd: picked });
     return { canceled: false, path: picked };
   });
+  ipcMain.handle('minicmd:set-autoyes', async (_, enabled) => {
+    const next = Boolean(enabled);
+    config.miniCmdAutoYes = next;
+    saveConfig(app.getPath('userData'), config);
+    if (terminalMode) {
+      return openMiniCmdMode({ restart: true, autoYes: next });
+    }
+    return { ok: true, autoYes: next };
+  });
+  ipcMain.handle('minicmd:toggle-fullscreen', () => toggleMiniCmdFullscreen());
   ipcMain.on('minicmd:drag', (_, { dx, dy }) => {
-    if (!terminalMode || !bubbleWin || bubbleWin.isDestroyed()) return;
+    if (!terminalMode || terminalFullscreen || !bubbleWin || bubbleWin.isDestroyed()) return;
     const b = bubbleWin.getBounds();
     terminalCustomPos = { x: b.x + Math.round(dx || 0), y: b.y + Math.round(dy || 0) };
     syncTerminalBounds();
@@ -1152,8 +1242,10 @@ function setupIPC() {
     mascotWin.setPosition(Math.round(x), Math.round(y));
     if (bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()) {
       if (terminalMode) {
-        terminalCustomPos = null;
-        syncTerminalBounds();
+        if (!terminalFullscreen) {
+          terminalCustomPos = null;
+          syncTerminalBounds();
+        }
       } else {
         positionBubbleNearMascot(currentBubbleSizeMode());
       }

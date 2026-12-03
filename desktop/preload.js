@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   openMiniCmd: (opts) => ipcRenderer.invoke('minicmd:open', opts),
   closeMiniCmdToChat: () => ipcRenderer.invoke('minicmd:to-chat'),
   pickMiniCmdCwd: () => ipcRenderer.invoke('minicmd:pick-cwd'),
+  setMiniCmdAutoYes: (enabled) => ipcRenderer.invoke('minicmd:set-autoyes', enabled),
+  toggleMiniCmdFullscreen: () => ipcRenderer.invoke('minicmd:toggle-fullscreen'),
   dragMiniCmd: (delta) => ipcRenderer.send('minicmd:drag', delta),
 
   // Settings

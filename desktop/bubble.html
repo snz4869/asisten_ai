@@ -105,6 +105,12 @@
       box-shadow: none;
       animation: none;
     }
+    .bubble-card.terminal.fullscreen {
+      border-radius: 0;
+      border-top: none;
+      border-left: none;
+      border-right: none;
+    }
     .bubble-card.terminal .bubble-header {
       height: 100%;
       padding: 0 12px;
@@ -113,6 +119,9 @@
     }
     .bubble-card.terminal .bubble-header:active {
       cursor: grabbing;
+    }
+    .bubble-card.terminal.fullscreen .bubble-header {
+      cursor: default;
     }
     .bubble-card.terminal .prompt-strip,
     .bubble-card.terminal .bubble-body,
@@ -124,11 +133,53 @@
       color: var(--accent);
     }
     .mini-btn.cwd-btn {
-      max-width: 190px;
+      max-width: 155px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
       display: none;
+    }
+    .mini-check {
+      height: 24px;
+      padding: 0 7px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: rgba(14, 17, 40, 0.72);
+      color: var(--text-dim);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      display: none;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      user-select: none;
+      transition: all 0.15s;
+    }
+    .mini-check:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: rgba(244, 188, 102, 0.14);
+    }
+    body[data-theme="miku"] .mini-check:hover {
+      background: rgba(0, 232, 255, 0.14);
+    }
+    .mini-check.active {
+      border-color: var(--amber);
+      color: var(--amber);
+      background: rgba(248, 201, 119, 0.16);
+      box-shadow: 0 0 8px rgba(248, 201, 119, 0.22);
+    }
+    .mini-check.disabled {
+      opacity: 0.45;
+      pointer-events: none;
+    }
+    .mini-check input {
+      width: 12px;
+      height: 12px;
+      margin: 0;
+      accent-color: var(--amber);
+      cursor: pointer;
     }
 
     /* Assistant-matched anime speech bubble container */
@@ -576,7 +627,12 @@
           <button id="btn-copy" class="mini-btn" title="Salin teks response" style="display:none;">Copy</button>
           <button id="btn-cmd-open" class="mini-btn cmd-btn" title="Buka Mini Terminal AGY (CMD)">CMD</button>
           <button id="btn-cmd-cwd" class="mini-btn cwd-btn" title="Pilih folder kerja Mini CMD"></button>
+          <label id="lbl-cmd-autoyes" class="mini-check" title="Auto Yes: jalankan AGY dengan --dangerously-skip-permissions (ubah akan me-restart sesi CMD)">
+            <input id="chk-cmd-autoyes" type="checkbox" />
+            <span>Auto Yes</span>
+          </label>
           <button id="btn-cmd-restart" class="mini-btn" title="Restart AGY di Mini CMD" style="display:none;">↻</button>
+          <button id="btn-cmd-fullscreen" class="mini-btn" title="Fullscreen Mini CMD (F11)" style="display:none;"></button>
           <button id="btn-cmd-chat" class="mini-btn cmd-btn" title="Kembali ke Bubble Chat (CMD tetap jalan)" style="display:none;">Chat</button>
           <button id="btn-close" class="mini-btn close" title="Tutup Bubble (Esc)">✕</button>
         </div>
@@ -613,8 +669,13 @@
     const btnCopy = document.getElementById('btn-copy');
     const btnCmdOpen = document.getElementById('btn-cmd-open');
     const btnCmdCwd = document.getElementById('btn-cmd-cwd');
+    const lblCmdAutoYes = document.getElementById('lbl-cmd-autoyes');
+    const chkCmdAutoYes = document.getElementById('chk-cmd-autoyes');
     const btnCmdRestart = document.getElementById('btn-cmd-restart');
+    const btnCmdFullscreen = document.getElementById('btn-cmd-fullscreen');
     const btnCmdChat = document.getElementById('btn-cmd-chat');
+    const ICON_FULLSCREEN = '<svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5V2h3M9 2h3v3M12 9v3H9M5 12H2V9"/></svg>';
+    const ICON_RESTORE = '<svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2v3H2M12 5H9V2M9 12V9h3M2 9h3v3"/></svg>';
     const bubbleHeader = document.querySelector('.bubble-header');
     const choicesPanel = document.getElementById('choices-panel');
     const choicesGrid = document.getElementById('choices-grid');
@@ -849,11 +910,15 @@
       }
 
       const isTerminal = data.mode === 'terminal';
+      const isFullscreen = isTerminal && Boolean(data.fullscreen);
       card.classList.toggle('terminal', isTerminal);
+      card.classList.toggle('fullscreen', isFullscreen);
       wrapper.classList.toggle('terminal', isTerminal);
       btnCmdOpen.style.display = isTerminal ? 'none' : 'flex';
       btnCmdCwd.style.display = isTerminal ? 'flex' : 'none';
+      lblCmdAutoYes.style.display = isTerminal ? 'flex' : 'none';
       btnCmdRestart.style.display = isTerminal ? 'flex' : 'none';
+      btnCmdFullscreen.style.display = isTerminal ? 'flex' : 'none';
       btnCmdChat.style.display = isTerminal ? 'flex' : 'none';
 
       if (isTerminal) {
@@ -865,6 +930,13 @@
           : (data.title || `${currentAssistantName} // MINI CMD`);
         btnCmdCwd.textContent = `📁 ${data.cwdName || 'Folder'}`;
         btnCmdCwd.title = `Folder kerja: ${data.cwd || ''}\nKlik untuk ganti folder`;
+        const isAutoYes = Boolean(data.autoYes);
+        chkCmdAutoYes.checked = isAutoYes;
+        chkCmdAutoYes.disabled = Boolean(data.loading);
+        lblCmdAutoYes.classList.toggle('active', isAutoYes);
+        lblCmdAutoYes.classList.toggle('disabled', Boolean(data.loading));
+        btnCmdFullscreen.innerHTML = isFullscreen ? ICON_RESTORE : ICON_FULLSCREEN;
+        btnCmdFullscreen.title = isFullscreen ? 'Keluar Fullscreen (F11 / Esc)' : 'Fullscreen Mini CMD (F11)';
         btnCopy.style.display = 'none';
         updateHistoryNav(false);
         return;
@@ -962,8 +1034,18 @@
       window.mikuAPI.pickMiniCmdCwd();
     });
 
+    chkCmdAutoYes.addEventListener('change', () => {
+      const enabled = chkCmdAutoYes.checked;
+      lblCmdAutoYes.classList.toggle('active', enabled);
+      window.mikuAPI.setMiniCmdAutoYes(enabled);
+    });
+
     btnCmdRestart.addEventListener('click', () => {
       window.mikuAPI.openMiniCmd({ restart: true });
+    });
+
+    btnCmdFullscreen.addEventListener('click', () => {
+      window.mikuAPI.toggleMiniCmdFullscreen();
     });
 
     btnCmdChat.addEventListener('click', () => {
@@ -975,10 +1057,14 @@
     let lastScreenX = 0;
     let lastScreenY = 0;
     bubbleHeader.addEventListener('mousedown', (e) => {
-      if (!card.classList.contains('terminal') || e.button !== 0 || e.target.closest('button')) return;
+      if (!card.classList.contains('terminal') || card.classList.contains('fullscreen') || e.button !== 0 || e.target.closest('button, label, input')) return;
       draggingHeader = true;
       lastScreenX = e.screenX;
       lastScreenY = e.screenY;
+    });
+    bubbleHeader.addEventListener('dblclick', (e) => {
+      if (!card.classList.contains('terminal') || e.target.closest('button, label, input')) return;
+      window.mikuAPI.toggleMiniCmdFullscreen();
     });
     window.addEventListener('mousemove', (e) => {
       if (!draggingHeader) return;
@@ -999,8 +1085,17 @@
     });
 
     window.addEventListener('keydown', (e) => {
+      if (e.key === 'F11' && card.classList.contains('terminal')) {
+        e.preventDefault();
+        window.mikuAPI.toggleMiniCmdFullscreen();
+        return;
+      }
       if (e.key === 'Escape') {
-        window.mikuAPI.hideBubble();
+        if (card.classList.contains('terminal') && card.classList.contains('fullscreen')) {
+          window.mikuAPI.toggleMiniCmdFullscreen();
+        } else {
+          window.mikuAPI.hideBubble();
+        }
       }
     });
 

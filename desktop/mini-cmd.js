@@ -128,9 +128,10 @@ while ($true) {
       $agy = $cmd.agy
       $env:MIKU_IN_MINI_CMD = '1'
       $env:MIKU_CMD_AGY = $agy
+      $autoYesFlag = if ($cmd.autoYes) { ' --dangerously-skip-permissions' } else { '' }
 
       $cmdArgs = if ($agy) {
-        'cmd.exe /k "title ' + $tag + ' & call "%MIKU_CMD_AGY%""'
+        'cmd.exe /k "title ' + $tag + ' & call "%MIKU_CMD_AGY%"' + $autoYesFlag + '"'
       } else {
         'cmd.exe /k "title ' + $tag + '"'
       }
@@ -227,6 +228,7 @@ class MiniCmdController {
     this.hasSession = false;
     this.visible = false;
     this.cwd = '';
+    this.autoYes = false;
     this.pollTimer = null;
   }
 
@@ -342,9 +344,10 @@ class MiniCmdController {
     }
   }
 
-  async open({ cwd, agyPath, rect, topmost = true, restart = false }) {
+  async open({ cwd, agyPath, rect, topmost = true, restart = false, autoYes = false }) {
     const resolvedCwd = cwd && fs.existsSync(cwd) ? cwd : path.resolve(__dirname, '..');
-    if (this.hasSession && !restart && resolvedCwd === this.cwd) {
+    const resolvedAutoYes = Boolean(autoYes);
+    if (this.hasSession && !restart && resolvedCwd === this.cwd && resolvedAutoYes === this.autoYes) {
       const shown = await this.show({ rect, topmost, focus: true });
       if (shown.alive) return shown;
     }
@@ -355,6 +358,7 @@ class MiniCmdController {
       tag,
       cwd: resolvedCwd,
       agy: agyPath || '',
+      autoYes: resolvedAutoYes,
       x: Math.round(rect.x),
       y: Math.round(rect.y),
       w: Math.round(rect.width),
@@ -366,6 +370,7 @@ class MiniCmdController {
       this.hasSession = true;
       this.visible = true;
       this.cwd = resolvedCwd;
+      this.autoYes = resolvedAutoYes;
       this._startPolling();
     }
     return res;
