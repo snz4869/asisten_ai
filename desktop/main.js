@@ -1105,9 +1105,10 @@ function openFallbackCmd({
       flags.push('--continue');
     }
 
+    const cleanAgyPath = (resolvedAgy.path || '').trim().replace(/^"+|"+$/g, '');
     const flagStr = flags.length ? ' ' + flags.join(' ') : '';
-    const cmdInner = resolvedAgy.path
-      ? `title MIKU Fallback CMD & call "%MIKU_CMD_AGY%"${flagStr}`
+    const cmdInner = cleanAgyPath
+      ? `title MIKU Fallback CMD & call %MIKU_CMD_AGY_Q%${flagStr}`
       : 'title MIKU Fallback CMD';
 
     const child = spawn('conhost.exe', [`cmd.exe /k "${cmdInner}"`], {
@@ -1115,7 +1116,8 @@ function openFallbackCmd({
       env: {
         ...process.env,
         MIKU_IN_MINI_CMD: '1',
-        MIKU_CMD_AGY: resolvedAgy.path || '',
+        MIKU_CMD_AGY: cleanAgyPath,
+        MIKU_CMD_AGY_Q: cleanAgyPath ? `"${cleanAgyPath}"` : '',
       },
       detached: true,
       stdio: 'ignore',
@@ -1835,6 +1837,11 @@ function showToolsMenu(parentWin = null) {
             },
           }
     ),
+    { type: 'separator' },
+    {
+      label: 'Restart AGY (Lanjutkan Chat Terakhir)',
+      click: () => openMiniCmdMode({ restart: true, resume: true, continueLast: true }),
+    },
     { type: 'separator' },
     {
       label: 'Ukuran Mini CMD',

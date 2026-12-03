@@ -257,9 +257,10 @@ while ($true) {
       Close-Current
       $tag = $cmd.tag
       $cwd = $cmd.cwd
-      $agy = $cmd.agy
+      $agy = ([string]$cmd.agy).Trim().Trim('"')
       $env:MIKU_IN_MINI_CMD = '1'
       $env:MIKU_CMD_AGY = $agy
+      $env:MIKU_CMD_AGY_Q = if ($agy) { '"' + $agy + '"' } else { '' }
       $autoYesFlag = if ($cmd.autoYes) { ' --dangerously-skip-permissions' } else { '' }
       $modeFlag = ''
       if ($cmd.agyMode -and (@('auto', 'plan', 'accept-edits') -contains [string]$cmd.agyMode)) {
@@ -277,7 +278,7 @@ while ($true) {
       }
 
       $cmdArgs = if ($agy) {
-        'cmd.exe /k "title ' + $tag + ' & call "%MIKU_CMD_AGY%"' + $autoYesFlag + $modeFlag + $effortFlag + $resumeFlag + '"'
+        'cmd.exe /k "title ' + $tag + ' & call %MIKU_CMD_AGY_Q%' + $autoYesFlag + $modeFlag + $effortFlag + $resumeFlag + '"'
       } else {
         'cmd.exe /k "title ' + $tag + '"'
       }

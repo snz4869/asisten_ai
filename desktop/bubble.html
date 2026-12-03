@@ -16,6 +16,9 @@
       --border-subtle: rgba(244, 188, 102, 0.28);
       --header-bg-1: rgba(244, 169, 91, 0.18);
       --header-bg-2: rgba(87, 181, 249, 0.12);
+      --pill-bg: rgba(12, 15, 36, 0.56);
+      --hover-bg: rgba(244, 188, 102, 0.14);
+      --sep-color: rgba(244, 188, 102, 0.24);
       --text-main: #FAF6F0;
       --text-dim: #B5B9DA;
     }
@@ -32,6 +35,9 @@
       --border-subtle: rgba(0, 232, 255, 0.28);
       --header-bg-1: rgba(0, 232, 255, 0.14);
       --header-bg-2: rgba(255, 77, 184, 0.1);
+      --pill-bg: rgba(8, 15, 32, 0.58);
+      --hover-bg: rgba(0, 232, 255, 0.14);
+      --sep-color: rgba(0, 232, 255, 0.24);
       --text-main: #EDF6FF;
       --text-dim: #9AB2D0;
     }
@@ -77,11 +83,11 @@
     .cmd-header {
       height: 46px;
       flex-shrink: 0;
-      padding: 0 12px;
+      padding: 0 10px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 10px;
       background: linear-gradient(90deg, var(--header-bg-1), var(--header-bg-2));
       border-bottom: 1px solid var(--border-subtle);
       cursor: grab;
@@ -111,15 +117,23 @@
       display: none;
     }
 
+    /* Left: Brand + Workspace Folder Breadcrumb */
     .header-left {
       display: flex;
       align-items: center;
-      gap: 7px;
+      gap: 6px;
       min-width: 0;
+      flex: 1 1 auto;
+    }
+    .brand-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
     }
     .pill-dot {
-      width: 8px;
-      height: 8px;
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
       background: var(--accent);
       box-shadow: 0 0 8px var(--accent);
@@ -137,66 +151,90 @@
 
     .header-title {
       font-size: 11.5px;
-      font-weight: 700;
-      letter-spacing: 0.5px;
+      font-weight: 800;
+      letter-spacing: 0.7px;
       color: var(--accent);
       white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+    }
+    .brand-slash {
+      color: var(--text-dim);
+      opacity: 0.32;
+      font-size: 12px;
+      font-weight: 500;
+      flex-shrink: 0;
     }
 
+    .cwd-trigger {
+      height: 26px;
+      min-width: 0;
+      max-width: 145px;
+      padding: 0 7px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-main);
+      opacity: 0.86;
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.14s ease;
+    }
+    .header-card.fullscreen .cwd-trigger {
+      max-width: 280px;
+    }
+    .cwd-trigger:hover {
+      opacity: 1;
+      color: var(--accent);
+      background: var(--hover-bg);
+      border-color: var(--border-subtle);
+    }
+    .cwd-trigger svg {
+      flex-shrink: 0;
+    }
+    .cwd-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .cwd-chevron {
+      opacity: 0.55;
+    }
+
+    /* Right: Grouped Status Pills + Icon Controls */
     .header-actions {
       display: flex;
       align-items: center;
-      gap: 4px;
+      gap: 6px;
       flex-shrink: 0;
     }
-    .mini-btn {
-      height: 24px;
-      min-width: 24px;
-      padding: 0 6px;
-      border-radius: 6px;
-      border: 1px solid var(--border-subtle);
-      background: rgba(14, 17, 40, 0.72);
-      color: var(--text-dim);
-      font-size: 11px;
-      font-weight: 600;
-      cursor: pointer;
-      display: flex;
+    .hdr-group {
+      display: inline-flex;
       align-items: center;
-      justify-content: center;
-      transition: all 0.15s;
+      gap: 4px;
     }
-    .mini-btn:hover:not(:disabled) {
-      border-color: var(--accent);
-      color: var(--accent);
-      background: rgba(244, 188, 102, 0.14);
+    .hdr-group.icon-group {
+      gap: 2px;
     }
-    body[data-theme="miku"] .mini-btn:hover:not(:disabled) {
-      background: rgba(0, 232, 255, 0.14);
+    .hdr-sep {
+      width: 1px;
+      height: 16px;
+      background: var(--sep-color);
+      flex-shrink: 0;
     }
-    .mini-btn:disabled {
-      opacity: 0.35;
-      cursor: default;
-    }
-    .mini-btn.close:hover {
-      border-color: #FF6B8E;
-      color: #FFB3C6;
-      background: rgba(255, 65, 110, 0.22);
-    }
-    .mini-btn.cwd-btn {
-      max-width: 96px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .token-pill {
+
+    /* Status pills (Token, Git Changes, Auto Yes) */
+    .status-pill {
       height: 24px;
       padding: 0 7px;
       border-radius: 6px;
       border: 1px solid var(--border-subtle);
-      background: rgba(14, 17, 40, 0.72);
+      background: var(--pill-bg);
       color: var(--text-dim);
+      font: inherit;
       font-size: 10.5px;
       font-weight: 700;
       font-variant-numeric: tabular-nums;
@@ -204,10 +242,18 @@
       align-items: center;
       gap: 4px;
       white-space: nowrap;
-      flex-shrink: 0;
-      cursor: default;
-      transition: all 0.2s;
+      cursor: pointer;
+      transition: all 0.15s ease;
     }
+    .status-pill:hover:not(:disabled) {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--hover-bg);
+    }
+    .status-pill svg {
+      flex-shrink: 0;
+    }
+
     .token-pill.has-usage {
       color: var(--accent);
       border-color: rgba(244, 188, 102, 0.45);
@@ -227,79 +273,103 @@
       border-color: rgba(244, 63, 94, 0.72);
       background: rgba(244, 63, 94, 0.2);
     }
-    .mini-btn.changes-btn {
-      gap: 4px;
-      padding: 0 7px;
-    }
-    .mini-btn.changes-btn.has-changes {
-      border-color: rgba(74, 222, 128, 0.55);
+
+    .changes-btn.has-changes {
+      border-color: rgba(74, 222, 128, 0.52);
       color: #86EFAC;
       background: rgba(74, 222, 128, 0.14);
     }
-    .mini-btn.changes-btn.has-changes:hover {
+    .changes-btn.has-changes:hover {
       border-color: #4ADE80;
-      color: #BBF7D0;
+      color: #DCFCE7;
       background: rgba(74, 222, 128, 0.22);
     }
-    .changes-badge {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      min-width: 16px;
-      height: 15px;
-      padding: 0 4px;
-      border-radius: 999px;
-      font-size: 10px;
-      font-weight: 800;
-      background: rgba(255, 255, 255, 0.1);
-      color: var(--text-dim);
-    }
-    .mini-btn.changes-btn.has-changes .changes-badge {
-      background: rgba(74, 222, 128, 0.28);
-      color: #DCFCE7;
-    }
 
-    .mini-check {
-      height: 24px;
-      padding: 0 7px;
-      border-radius: 6px;
-      border: 1px solid var(--border-subtle);
-      background: rgba(14, 17, 40, 0.72);
-      color: var(--text-dim);
-      font-size: 11px;
-      font-weight: 600;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
+    /* Sleek Auto Yes Toggle Pill */
+    .autoyes-toggle {
+      position: relative;
       gap: 5px;
-      white-space: nowrap;
       user-select: none;
-      transition: all 0.15s;
     }
-    .mini-check:hover {
-      border-color: var(--accent);
-      color: var(--accent);
-      background: rgba(244, 188, 102, 0.14);
+    .autoyes-toggle:focus-within {
+      outline: 1px solid var(--accent);
+      outline-offset: 1px;
     }
-    body[data-theme="miku"] .mini-check:hover {
-      background: rgba(0, 232, 255, 0.14);
-    }
-    .mini-check.active {
+    .autoyes-toggle.active {
       border-color: var(--amber);
       color: var(--amber);
       background: rgba(248, 201, 119, 0.16);
-      box-shadow: 0 0 8px rgba(248, 201, 119, 0.22);
+      box-shadow: 0 0 8px rgba(248, 201, 119, 0.2);
     }
-    .mini-check.disabled {
+    .autoyes-toggle.disabled {
       opacity: 0.45;
       pointer-events: none;
     }
-    .mini-check input {
-      width: 12px;
-      height: 12px;
-      margin: 0;
-      accent-color: var(--amber);
+    .toggle-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      border: 1.5px solid currentColor;
+      opacity: 0.65;
+      flex-shrink: 0;
+      transition: all 0.15s ease;
+    }
+    .autoyes-toggle.active .toggle-dot {
+      background: var(--amber);
+      border-color: var(--amber);
+      opacity: 1;
+      box-shadow: 0 0 6px var(--amber);
+    }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      margin: -1px;
+      padding: 0;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      border: 0;
+    }
+
+    /* Borderless Ghost Icon Buttons */
+    .icon-btn {
+      position: relative;
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-dim);
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.14s ease;
+    }
+    .icon-btn:hover:not(:disabled) {
+      border-color: var(--border-subtle);
+      color: var(--accent);
+      background: var(--hover-bg);
+    }
+    .icon-btn:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
+    .icon-btn.has-preset::after {
+      content: '';
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+    .icon-btn.close:hover {
+      border-color: rgba(255, 107, 142, 0.55);
+      color: #FFB3C6;
+      background: rgba(255, 65, 110, 0.22);
     }
   </style>
 </head>
@@ -308,27 +378,58 @@
     <div id="header-card" class="header-card">
       <div id="cmd-header" class="cmd-header">
         <div class="header-left">
-          <span class="theme-star">✦</span>
-          <span class="pill-dot"></span>
-          <span id="header-title" class="header-title">MAO // MINI CMD</span>
-        </div>
-        <div class="header-actions">
-          <span id="token-pill" class="token-pill" title="Pemakaian token & context window AGY (otomatis update setelah prompt)">⚡ 0 · 0%</span>
-          <button id="btn-cmd-cwd" class="mini-btn cwd-btn" title="Folder kerja & riwayat folder terakhir"></button>
-          <button id="btn-cmd-sessions" class="mini-btn" title="Riwayat & pindah sesi chat AGY">🕒</button>
-          <button id="btn-cmd-tools" class="mini-btn" title="Quick Prompts, Ukuran Mini CMD & Mode/Effort AGY (Ctrl+Shift+P)">⌘</button>
-          <button id="btn-cmd-changes" class="mini-btn changes-btn" title="Lihat perubahan Git yang belum di-commit (Ctrl+Shift+G)">
-            <span>±</span>
-            <span id="changes-badge" class="changes-badge">0</span>
+          <div class="brand-badge">
+            <span class="theme-star">✦</span>
+            <span class="pill-dot"></span>
+            <span id="header-title" class="header-title">MAO</span>
+          </div>
+          <span class="brand-slash">/</span>
+          <button id="btn-cmd-cwd" type="button" class="cwd-trigger" aria-label="Pilih folder kerja" title="Folder kerja & riwayat folder terakhir">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.4 1.6H12.5A1.5 1.5 0 0 1 14 6.1v5.4a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z"/></svg>
+            <span id="cwd-name" class="cwd-name">Folder</span>
+            <svg class="cwd-chevron" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5L6 7.5L9 4.5"/></svg>
           </button>
-          <label id="lbl-cmd-autoyes" class="mini-check" title="Auto Yes: jalankan AGY dengan --dangerously-skip-permissions (tetap melanjutkan chat terakhir)">
-            <input id="chk-cmd-autoyes" type="checkbox" />
-            <span>Auto Yes</span>
-          </label>
-          <button id="btn-cmd-new" class="mini-btn" title="Chat Baru (mulai sesi AGY baru)">+</button>
-          <button id="btn-cmd-restart" class="mini-btn" title="Restart AGY & lanjutkan chat terakhir">↻</button>
-          <button id="btn-cmd-fullscreen" class="mini-btn" title="Fullscreen Mini CMD (F11)"></button>
-          <button id="btn-close" class="mini-btn close" title="Tutup Mini CMD (Esc)">✕</button>
+        </div>
+
+        <div class="header-actions">
+          <div class="hdr-group">
+            <button id="token-pill" type="button" class="status-pill token-pill" aria-label="Pemakaian token" title="Pemakaian token & context window AGY (klik untuk Quick Prompts / /compact)">
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 1.5L3.5 9h4.3L7 14.5 12.5 7H8.2L9 1.5Z"/></svg>
+              <span id="token-text">0 · 0%</span>
+            </button>
+            <button id="btn-cmd-changes" type="button" class="status-pill changes-btn" aria-label="Perubahan Git" title="Lihat perubahan Git yang belum di-commit (Ctrl+Shift+G)">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3.2v5.6M5.2 6h5.6M5.2 12.2h5.6"/></svg>
+              <span id="changes-badge">0</span>
+            </button>
+            <label id="lbl-cmd-autoyes" class="status-pill autoyes-toggle" title="Auto Yes: jalankan AGY dengan --dangerously-skip-permissions (tetap melanjutkan chat terakhir)">
+              <input id="chk-cmd-autoyes" class="sr-only" type="checkbox" />
+              <span class="toggle-dot"></span>
+              <span>Auto Yes</span>
+            </label>
+          </div>
+
+          <span class="hdr-sep" aria-hidden="true"></span>
+
+          <div class="hdr-group icon-group">
+            <button id="btn-cmd-new" type="button" class="icon-btn" aria-label="Chat baru" title="Chat Baru (mulai sesi AGY baru)">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+            </button>
+            <button id="btn-cmd-sessions" type="button" class="icon-btn" aria-label="Riwayat sesi chat" title="Riwayat & pindah sesi chat AGY">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.2 1.3"/></svg>
+            </button>
+            <button id="btn-cmd-tools" type="button" class="icon-btn" aria-label="Menu tools & opsi AGY" title="Quick Prompts, Restart AGY, Ukuran & Mode/Effort (Ctrl+Shift+P)">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="3.5" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="12.5" cy="8" r="1.1" fill="currentColor" stroke="none"/></svg>
+            </button>
+          </div>
+
+          <span class="hdr-sep" aria-hidden="true"></span>
+
+          <div class="hdr-group icon-group">
+            <button id="btn-cmd-fullscreen" type="button" class="icon-btn" aria-label="Fullscreen" title="Fullscreen Mini CMD (F11)"></button>
+            <button id="btn-close" type="button" class="icon-btn close" aria-label="Tutup Mini CMD" title="Tutup Mini CMD (Esc)">
+              <svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 3l8 8M11 3l-8 8"/></svg>
+            </button>
+          </div>
         </div>
       </div>
       <div id="cmd-body-slot" class="cmd-body-slot"></div>
@@ -341,7 +442,9 @@
     const cmdBodySlot = document.getElementById('cmd-body-slot');
     const headerTitle = document.getElementById('header-title');
     const tokenPill = document.getElementById('token-pill');
+    const tokenText = document.getElementById('token-text');
     const btnCmdCwd = document.getElementById('btn-cmd-cwd');
+    const cwdNameEl = document.getElementById('cwd-name');
     const btnCmdSessions = document.getElementById('btn-cmd-sessions');
     const btnCmdTools = document.getElementById('btn-cmd-tools');
     const btnCmdChanges = document.getElementById('btn-cmd-changes');
@@ -349,12 +452,11 @@
     const lblCmdAutoYes = document.getElementById('lbl-cmd-autoyes');
     const chkCmdAutoYes = document.getElementById('chk-cmd-autoyes');
     const btnCmdNew = document.getElementById('btn-cmd-new');
-    const btnCmdRestart = document.getElementById('btn-cmd-restart');
     const btnCmdFullscreen = document.getElementById('btn-cmd-fullscreen');
     const btnClose = document.getElementById('btn-close');
 
-    const ICON_FULLSCREEN = '<svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5V2h3M9 2h3v3M12 9v3H9M5 12H2V9"/></svg>';
-    const ICON_RESTORE = '<svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2v3H2M12 5H9V2M9 12V9h3M2 9h3v3"/></svg>';
+    const ICON_FULLSCREEN = '<svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5V2h3M9 2h3v3M12 9v3H9M5 12H2V9"/></svg>';
+    const ICON_RESTORE = '<svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2v3H2M12 5H9V2M9 12V9h3M2 9h3v3"/></svg>';
 
     let currentAssistantName = 'MAO';
 
@@ -373,13 +475,13 @@
     function renderTokenUsage(usage) {
       tokenPill.classList.remove('has-usage', 'warn', 'danger');
       if (!usage || !usage.contextTokens) {
-        tokenPill.textContent = '⚡ 0 · 0%';
+        tokenText.textContent = '0 · 0%';
         tokenPill.title = 'Belum ada pemakaian token di sesi ini.\nAkan otomatis ter-update setelah kamu mengirim prompt ke AGY.';
         return;
       }
       const pct = Number(usage.contextPercent) || 0;
       const pctLabel = `${pct.toFixed(1)}%`;
-      tokenPill.textContent = `⚡ ${formatCompactTokens(usage.contextTokens)} · ${pctLabel}`;
+      tokenText.textContent = `${formatCompactTokens(usage.contextTokens)} · ${pctLabel}`;
       tokenPill.classList.add('has-usage');
       if (pct >= 85) {
         tokenPill.classList.add('danger');
@@ -392,7 +494,7 @@
         `Turn terakhir: +${formatFullTokens(usage.turnInputTokens)} input · ${formatFullTokens(usage.turnOutputTokens)} output (${formatFullTokens(usage.cacheReadTokens)} cache)`,
       ];
       if (usage.model) lines.push(`Model: ${usage.model}`);
-      if (pct >= 80) lines.push('Tip: Context hampir penuh — gunakan /compact atau tombol + untuk chat baru.');
+      if (pct >= 80) lines.push('Tip: Context hampir penuh — klik untuk /compact atau tombol + untuk chat baru.');
       tokenPill.title = lines.join('\n');
     }
 
@@ -410,21 +512,20 @@
       const isLoading = Boolean(data.loading);
 
       card.classList.toggle('fullscreen', isFullscreen);
-      headerTitle.textContent = isLoading
-        ? `${currentAssistantName} // MEMBUKA MINI CMD...`
-        : (data.title || `${currentAssistantName} // MINI CMD`);
+      headerTitle.textContent = isLoading ? `${currentAssistantName} · ...` : currentAssistantName;
       cmdBodySlot.textContent = isLoading ? 'Memuat sesi Mini CMD...' : '';
 
-      btnCmdCwd.textContent = `📁 ${data.cwdName || 'Folder'}`;
+      cwdNameEl.textContent = data.cwdName || 'Folder';
       btnCmdCwd.title = `Folder kerja: ${data.cwd || ''}\nKlik untuk pilih folder terakhir atau Browse`;
 
       const modeBits = [];
       if (data.agyMode) modeBits.push(`Mode: ${data.agyMode}`);
       if (data.agyEffort) modeBits.push(`Effort: ${data.agyEffort}`);
       if (data.miniCmdSize && data.miniCmdSize !== 'normal') modeBits.push(`Ukuran: ${data.miniCmdSize}`);
+      btnCmdTools.classList.toggle('has-preset', Boolean(data.agyMode || data.agyEffort));
       btnCmdTools.title = modeBits.length
-        ? `Quick Prompts, Ukuran & AGY (${modeBits.join(' • ')})\nShortcut: Ctrl+Shift+P`
-        : 'Quick Prompts, Ukuran Mini CMD & Mode/Effort AGY (Ctrl+Shift+P)';
+        ? `Quick Prompts, Restart AGY & Opsi (${modeBits.join(' • ')})\nShortcut: Ctrl+Shift+P`
+        : 'Quick Prompts, Restart AGY, Ukuran & Mode/Effort (Ctrl+Shift+P)';
 
       renderTokenUsage(data.tokenUsage);
 
@@ -456,7 +557,6 @@
       window.mikuAPI.showToolsMenu();
     });
 
-    tokenPill.style.cursor = 'pointer';
     tokenPill.addEventListener('click', () => {
       window.mikuAPI.showToolsMenu();
     });
@@ -473,10 +573,6 @@
 
     btnCmdNew.addEventListener('click', () => {
       window.mikuAPI.openMiniCmd({ restart: true, newSession: true });
-    });
-
-    btnCmdRestart.addEventListener('click', () => {
-      window.mikuAPI.openMiniCmd({ restart: true, resume: true, continueLast: true });
     });
 
     btnCmdFullscreen.addEventListener('click', () => {
