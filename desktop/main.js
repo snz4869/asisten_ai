@@ -2020,7 +2020,7 @@ function resetMascotPosition() {
   if (mascotWin && !mascotWin.isDestroyed()) {
     const { width, height } = getMascotDimensions();
     const pos = getInitialMascotPosition(width, height);
-    mascotWin.setPosition(pos.x, pos.y);
+    mascotWin.setBounds({ x: Math.round(pos.x), y: Math.round(pos.y), width, height });
     mascotWin.show();
     if (terminalMode && !terminalFullscreen && bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()) {
       terminalCustomPos = null;
@@ -2760,7 +2760,8 @@ function setupIPC() {
 
   ipcMain.on('miku:move-mascot', (_, { x, y }) => {
     if (!mascotWin || mascotWin.isDestroyed()) return;
-    mascotWin.setPosition(Math.round(x), Math.round(y));
+    const { width, height } = getMascotDimensions();
+    mascotWin.setBounds({ x: Math.round(x), y: Math.round(y), width, height });
     if (terminalMode && !terminalFullscreen && bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()) {
       terminalCustomPos = null;
       syncTerminalBounds();
