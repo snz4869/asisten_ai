@@ -57,6 +57,40 @@ const QUESTION_TOOLS = new Set([
   'ask_custom_permission',
 ]);
 
+function inferContextLimit(model) {
+  const m = String(model || '').toLowerCase();
+  if (m.includes('claude')) return 200000;
+  if (m.includes('gemini')) return 1000000;
+  return 1000000;
+}
+
+function buildUsageSnapshot(convId, entry, turnStats) {
+  const inputTokens = Number(entry.input_tokens) || 0;
+  const cacheReadTokens = Number(entry.cache_read_tokens) || 0;
+  const outputTokens = Number(entry.output_tokens) || 0;
+  const contextTokens = inputTokens + cacheReadTokens + outputTokens;
+  const model = typeof entry.model === 'string' ? entry.model : '';
+  const contextLimit = inferContextLimit(model);
+  const contextPercent = contextLimit > 0
+    ? Math.min(100, Number(((contextTokens / contextLimit) * 100).toFixed(1)))
+    : 0;
+
+  return {
+    conversationId: convId,
+    model,
+    inputTokens,
+    cacheReadTokens,
+    outputTokens,
+    contextTokens,
+    contextLimit,
+    contextPercent,
+    turnInputTokens: turnStats ? turnStats.inputTokens : inputTokens,
+    turnOutputTokens: turnStats ? turnStats.outputTokens : outputTokens,
+    turnSteps: turnStats ? turnStats.steps : 1,
+    timestamp: entry.created_at || new Date().toISOString(),
+  };
+}
+
 function looksLikeQuestion(text) {
   if (!text || typeof text !== 'string') return false;
   // Remove fenced code blocks so `?` inside code doesn't trigger false positives
@@ -173,17 +207,20 @@ function formatQuestionToolText(toolCall) {
 }
 
 class AgyTranscriptWatcher {
-  constructor({ dirs, onPromptSubmitted, onToolActivity, onQuestionAsked, onResponseReceived, onStatus }) {
+  constructor({ dirs, onPromptSubmitted, onToolActivity, onQuestionAsked, onResponseReceived, onUsageUpdate, onStatus }) {
     this.dirs = dirs || [];
     this.onPromptSubmitted = onPromptSubmitted || (() => {});
     this.onToolActivity = onToolActivity || (() => {});
     this.onQuestionAsked = onQuestionAsked || (() => {});
     this.onResponseReceived = onResponseReceived || (() => {});
+    this.onUsageUpdate = onUsageUpdate || (() => {});
     this.onStatus = onStatus || (() => {});
 
     this.fileOffsets = new Map();
     this.partialLines = new Map();
     this.lastPrompts = new Map();
+    this.turnUsage = new Map();
+    this.conversationUsage = new Map();
     this.history = []; // Recent AGY responses { id, prompt, response, timestamp }
     this.latestConversationId = '';
     this.timer = null;
@@ -230,6 +267,71 @@ class AgyTranscriptWatcher {
 
   getLatestConversationId() {
     return this.latestConversationId || '';
+  }
+
+  getConversationUsage(convId) {
+    if (!convId || typeof convId !== 'string') return null;
+    const cleanId = convId.trim();
+    if (!cleanId) return null;
+    if (this.conversationUsage.has(cleanId)) {
+      return this.conversationUsage.get(cleanId);
+    }
+    for (const brainDir of this.dirs) {
+      if (!brainDir) continue;
+      const tPath = path.join(brainDir, cleanId, '.system_generated', 'logs', 'transcript.jsonl');
+      try {
+        const stat = fs.statSync(tPath);
+        return this._readUsageFromFile({ conversationId: cleanId, filePath: tPath, size: stat.size });
+      } catch (_) {
+        // try next dir
+      }
+    }
+    return null;
+  }
+
+  _readUsageFromFile(fileInfo) {
+    try {
+      const readLen = Math.min(fileInfo.size, 256 * 1024);
+      const start = Math.max(0, fileInfo.size - readLen);
+      const fd = fs.openSync(fileInfo.filePath, 'r');
+      const buf = Buffer.alloc(readLen);
+      fs.readSync(fd, buf, 0, readLen, start);
+      fs.closeSync(fd);
+
+      const lines = buf.toString('utf8').split(/\r?\n/);
+      let turnStats = { inputTokens: 0, outputTokens: 0, steps: 0 };
+      let latestUsage = null;
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || !line.startsWith('{')) continue;
+        let obj;
+        try {
+          obj = JSON.parse(line);
+        } catch (_) {
+          continue;
+        }
+        if (obj.type === 'USER_INPUT' && obj.source === 'USER_EXPLICIT') {
+          turnStats = { inputTokens: 0, outputTokens: 0, steps: 0 };
+        } else if (
+          obj.type === 'PLANNER_RESPONSE' &&
+          (obj.input_tokens !== undefined || obj.cache_read_tokens !== undefined || obj.output_tokens !== undefined)
+        ) {
+          turnStats.inputTokens += Number(obj.input_tokens) || 0;
+          turnStats.outputTokens += Number(obj.output_tokens) || 0;
+          turnStats.steps += 1;
+          latestUsage = buildUsageSnapshot(fileInfo.conversationId, obj, turnStats);
+        }
+      }
+
+      if (latestUsage) {
+        this.turnUsage.set(fileInfo.conversationId, turnStats);
+        this.conversationUsage.set(fileInfo.conversationId, latestUsage);
+      }
+      return latestUsage;
+    } catch (_) {
+      return null;
+    }
   }
 
   _collectTranscriptFiles() {
@@ -310,6 +412,8 @@ class AgyTranscriptWatcher {
       const lines = buf.toString('utf8').split(/\r?\n/);
       let latestPrompt = '';
       let latestResponse = null;
+      let turnStats = { inputTokens: 0, outputTokens: 0, steps: 0 };
+      let latestUsage = null;
 
       for (const rawLine of lines) {
         const line = rawLine.trim();
@@ -321,30 +425,43 @@ class AgyTranscriptWatcher {
           continue;
         }
         if (obj.type === 'USER_INPUT' && obj.source === 'USER_EXPLICIT') {
+          turnStats = { inputTokens: 0, outputTokens: 0, steps: 0 };
           const p = extractUserPrompt(obj.content);
           if (p) latestPrompt = p;
-        } else if (obj.type === 'PLANNER_RESPONSE' && typeof obj.content === 'string' && obj.content.trim()) {
-          let content = obj.content;
-          if (Array.isArray(obj.truncated_fields) && obj.truncated_fields.includes('content')) {
-            const full = readFullStepContent(fileInfo.filePath, obj.step_index);
-            if (full) content = full;
+        } else if (obj.type === 'PLANNER_RESPONSE') {
+          if (obj.input_tokens !== undefined || obj.cache_read_tokens !== undefined || obj.output_tokens !== undefined) {
+            turnStats.inputTokens += Number(obj.input_tokens) || 0;
+            turnStats.outputTokens += Number(obj.output_tokens) || 0;
+            turnStats.steps += 1;
+            latestUsage = buildUsageSnapshot(fileInfo.conversationId, obj, turnStats);
           }
-          const isTextQuestion = looksLikeQuestion(content);
-          latestResponse = {
-            id: `${fileInfo.conversationId}:${obj.step_index}`,
-            conversationId: fileInfo.conversationId,
-            prompt: latestPrompt,
-            response: content.trim(),
-            isQuestion: isTextQuestion,
-            sourceType: isTextQuestion ? 'text_question' : 'response',
-            choices: isTextQuestion ? extractTextChoices(content) : [],
-            timestamp: obj.created_at || new Date().toISOString(),
-          };
+          if (typeof obj.content === 'string' && obj.content.trim()) {
+            let content = obj.content;
+            if (Array.isArray(obj.truncated_fields) && obj.truncated_fields.includes('content')) {
+              const full = readFullStepContent(fileInfo.filePath, obj.step_index);
+              if (full) content = full;
+            }
+            const isTextQuestion = looksLikeQuestion(content);
+            latestResponse = {
+              id: `${fileInfo.conversationId}:${obj.step_index}`,
+              conversationId: fileInfo.conversationId,
+              prompt: latestPrompt,
+              response: content.trim(),
+              isQuestion: isTextQuestion,
+              sourceType: isTextQuestion ? 'text_question' : 'response',
+              choices: isTextQuestion ? extractTextChoices(content) : [],
+              timestamp: obj.created_at || new Date().toISOString(),
+            };
+          }
         }
       }
 
       if (latestPrompt) {
         this.lastPrompts.set(fileInfo.conversationId, latestPrompt);
+      }
+      if (latestUsage) {
+        this.turnUsage.set(fileInfo.conversationId, turnStats);
+        this.conversationUsage.set(fileInfo.conversationId, latestUsage);
       }
       if (latestResponse) {
         this.history.unshift(latestResponse);
@@ -407,6 +524,7 @@ class AgyTranscriptWatcher {
       const prompt = extractUserPrompt(entry.content);
       if (!prompt) return;
       this.latestConversationId = convId;
+      this.turnUsage.set(convId, { inputTokens: 0, outputTokens: 0, steps: 0 });
       this.lastPrompts.set(convId, prompt);
       this.onPromptSubmitted({
         conversationId: convId,
@@ -418,6 +536,16 @@ class AgyTranscriptWatcher {
 
     if (entry.type === 'PLANNER_RESPONSE') {
       this.latestConversationId = convId;
+      if (entry.input_tokens !== undefined || entry.cache_read_tokens !== undefined || entry.output_tokens !== undefined) {
+        const turnStats = this.turnUsage.get(convId) || { inputTokens: 0, outputTokens: 0, steps: 0 };
+        turnStats.inputTokens += Number(entry.input_tokens) || 0;
+        turnStats.outputTokens += Number(entry.output_tokens) || 0;
+        turnStats.steps += 1;
+        this.turnUsage.set(convId, turnStats);
+        const usage = buildUsageSnapshot(convId, entry, turnStats);
+        this.conversationUsage.set(convId, usage);
+        this.onUsageUpdate(usage);
+      }
       if (this.pendingConfirmTimer) {
         clearTimeout(this.pendingConfirmTimer);
         this.pendingConfirmTimer = null;

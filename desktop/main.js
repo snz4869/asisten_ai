@@ -91,6 +91,7 @@ let activeConversationId = '';
 let activeConversationCwd = '';
 let awaitingNewConversation = false;
 let pendingResumeAfterRestart = null;
+let latestTokenUsage = null;
 
 const CONVERSATION_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
 
@@ -399,6 +400,20 @@ function clearActiveConversation() {
   activeConversationId = '';
   activeConversationCwd = '';
   pendingResumeAfterRestart = null;
+  latestTokenUsage = null;
+}
+
+function emitTokenUsageToBubble(usage) {
+  latestTokenUsage = usage || null;
+  if (latestHeaderPayload) {
+    latestHeaderPayload = {
+      ...latestHeaderPayload,
+      tokenUsage: latestTokenUsage,
+    };
+    if (bubbleWin && !bubbleWin.isDestroyed()) {
+      bubbleWin.webContents.send('bubble:update', latestHeaderPayload);
+    }
+  }
 }
 
 function computeTerminalLayout() {
@@ -602,6 +617,17 @@ async function openMiniCmdMode({
     }
   }
 
+  const willSpawnFreshProcess = !ctrl.hasSession || shouldRestart || ctrl.cwd !== activeCwd || ctrl.autoYes !== activeAutoYes;
+  if (newSession) {
+    latestTokenUsage = null;
+  } else if (resumeConversationId && watcher) {
+    latestTokenUsage = watcher.getConversationUsage(resumeConversationId) || latestTokenUsage;
+  } else if (shouldContinueLast && watcher) {
+    latestTokenUsage = watcher.getConversationUsage(watcher.getLatestConversationId()) || latestTokenUsage;
+  } else if (willSpawnFreshProcess) {
+    latestTokenUsage = null;
+  }
+
   terminalMode = true;
   bubbleWin.setBounds(headerRect);
   const headerPayload = {
@@ -614,6 +640,7 @@ async function openMiniCmdMode({
     changesCount: (lastChangesSummary && lastChangesSummary.cwd === activeCwd && lastChangesSummary.isRepo)
       ? lastChangesSummary.totalCount
       : 0,
+    tokenUsage: latestTokenUsage,
     theme,
     assistantName,
   };
@@ -664,6 +691,7 @@ async function openMiniCmdMode({
     changesCount: (lastChangesSummary && lastChangesSummary.cwd === activeCwd && lastChangesSummary.isRepo)
       ? lastChangesSummary.totalCount
       : 0,
+    tokenUsage: latestTokenUsage,
   };
   latestHeaderPayload = readyPayload;
   if (bubbleWin && !bubbleWin.isDestroyed()) {
@@ -948,6 +976,13 @@ function startAgyWatcher() {
       speakReturnTimer = setTimeout(() => {
         setMascotState('idle', '');
       }, 5500);
+    },
+    onUsageUpdate: (usage) => {
+      if (!usage) return;
+      if (miniCmd && miniCmd.hasSession) {
+        trackWatcherConversation(usage);
+        emitTokenUsageToBubble(usage);
+      }
     },
   });
   watcher.start();
@@ -1327,6 +1362,7 @@ function setupIPC() {
       changesCount: (lastChangesSummary && lastChangesSummary.cwd === activeCwd && lastChangesSummary.isRepo)
         ? lastChangesSummary.totalCount
         : 0,
+      tokenUsage: latestTokenUsage,
       theme,
       assistantName,
     };

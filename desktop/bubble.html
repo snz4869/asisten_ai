@@ -185,10 +185,47 @@
       background: rgba(255, 65, 110, 0.22);
     }
     .mini-btn.cwd-btn {
-      max-width: 150px;
+      max-width: 118px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+    .token-pill {
+      height: 24px;
+      padding: 0 7px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: rgba(14, 17, 40, 0.72);
+      color: var(--text-dim);
+      font-size: 10.5px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+      flex-shrink: 0;
+      cursor: default;
+      transition: all 0.2s;
+    }
+    .token-pill.has-usage {
+      color: var(--accent);
+      border-color: rgba(244, 188, 102, 0.45);
+      background: rgba(244, 188, 102, 0.1);
+    }
+    body[data-theme="miku"] .token-pill.has-usage {
+      border-color: rgba(0, 232, 255, 0.42);
+      background: rgba(0, 232, 255, 0.1);
+    }
+    .token-pill.warn {
+      color: #FCD34D;
+      border-color: rgba(251, 191, 36, 0.65);
+      background: rgba(251, 191, 36, 0.16);
+    }
+    .token-pill.danger {
+      color: #FDA4AF;
+      border-color: rgba(244, 63, 94, 0.72);
+      background: rgba(244, 63, 94, 0.2);
     }
     .mini-btn.changes-btn {
       gap: 4px;
@@ -276,6 +313,7 @@
           <span id="header-title" class="header-title">MAO // MINI CMD</span>
         </div>
         <div class="header-actions">
+          <span id="token-pill" class="token-pill" title="Pemakaian token & context window AGY (otomatis update setelah prompt)">⚡ 0 · 0%</span>
           <button id="btn-cmd-cwd" class="mini-btn cwd-btn" title="Pilih folder kerja Mini CMD"></button>
           <button id="btn-cmd-changes" class="mini-btn changes-btn" title="Lihat perubahan Git yang belum di-commit (Ctrl+Shift+G)">
             <span>± Changes</span>
@@ -300,6 +338,7 @@
     const cmdHeader = document.getElementById('cmd-header');
     const cmdBodySlot = document.getElementById('cmd-body-slot');
     const headerTitle = document.getElementById('header-title');
+    const tokenPill = document.getElementById('token-pill');
     const btnCmdCwd = document.getElementById('btn-cmd-cwd');
     const btnCmdChanges = document.getElementById('btn-cmd-changes');
     const changesBadge = document.getElementById('changes-badge');
@@ -314,6 +353,44 @@
     const ICON_RESTORE = '<svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2v3H2M12 5H9V2M9 12V9h3M2 9h3v3"/></svg>';
 
     let currentAssistantName = 'MAO';
+
+    function formatCompactTokens(n) {
+      const num = Number(n) || 0;
+      if (num >= 1000000) return `${(num / 1000000).toFixed(2)}M`;
+      if (num >= 100000) return `${Math.round(num / 1000)}k`;
+      if (num >= 1000) return `${(num / 1000).toFixed(1)}k`;
+      return String(num);
+    }
+
+    function formatFullTokens(n) {
+      return (Number(n) || 0).toLocaleString('id-ID');
+    }
+
+    function renderTokenUsage(usage) {
+      tokenPill.classList.remove('has-usage', 'warn', 'danger');
+      if (!usage || !usage.contextTokens) {
+        tokenPill.textContent = '⚡ 0 · 0%';
+        tokenPill.title = 'Belum ada pemakaian token di sesi ini.\nAkan otomatis ter-update setelah kamu mengirim prompt ke AGY.';
+        return;
+      }
+      const pct = Number(usage.contextPercent) || 0;
+      const pctLabel = `${pct.toFixed(1)}%`;
+      tokenPill.textContent = `⚡ ${formatCompactTokens(usage.contextTokens)} · ${pctLabel}`;
+      tokenPill.classList.add('has-usage');
+      if (pct >= 85) {
+        tokenPill.classList.add('danger');
+      } else if (pct >= 60) {
+        tokenPill.classList.add('warn');
+      }
+
+      const lines = [
+        `Context: ${formatFullTokens(usage.contextTokens)} / ${formatFullTokens(usage.contextLimit)} token (${pctLabel})`,
+        `Turn terakhir: +${formatFullTokens(usage.turnInputTokens)} input · ${formatFullTokens(usage.turnOutputTokens)} output (${formatFullTokens(usage.cacheReadTokens)} cache)`,
+      ];
+      if (usage.model) lines.push(`Model: ${usage.model}`);
+      if (pct >= 80) lines.push('Tip: Context hampir penuh — gunakan /compact atau tombol + untuk chat baru.');
+      tokenPill.title = lines.join('\n');
+    }
 
     function renderPayload(data) {
       if (!data) return;
@@ -336,6 +413,8 @@
 
       btnCmdCwd.textContent = `📁 ${data.cwdName || 'Folder'}`;
       btnCmdCwd.title = `Folder kerja: ${data.cwd || ''}\nKlik untuk ganti folder`;
+
+      renderTokenUsage(data.tokenUsage);
 
       const changesCount = Number(data.changesCount) || 0;
       changesBadge.textContent = String(changesCount);
