@@ -185,7 +185,7 @@
       background: rgba(255, 65, 110, 0.22);
     }
     .mini-btn.cwd-btn {
-      max-width: 118px;
+      max-width: 96px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -314,9 +314,11 @@
         </div>
         <div class="header-actions">
           <span id="token-pill" class="token-pill" title="Pemakaian token & context window AGY (otomatis update setelah prompt)">⚡ 0 · 0%</span>
-          <button id="btn-cmd-cwd" class="mini-btn cwd-btn" title="Pilih folder kerja Mini CMD"></button>
+          <button id="btn-cmd-cwd" class="mini-btn cwd-btn" title="Folder kerja & riwayat folder terakhir"></button>
+          <button id="btn-cmd-sessions" class="mini-btn" title="Riwayat & pindah sesi chat AGY">🕒</button>
+          <button id="btn-cmd-tools" class="mini-btn" title="Quick Prompts, Ukuran Mini CMD & Mode/Effort AGY (Ctrl+Shift+P)">⌘</button>
           <button id="btn-cmd-changes" class="mini-btn changes-btn" title="Lihat perubahan Git yang belum di-commit (Ctrl+Shift+G)">
-            <span>± Changes</span>
+            <span>±</span>
             <span id="changes-badge" class="changes-badge">0</span>
           </button>
           <label id="lbl-cmd-autoyes" class="mini-check" title="Auto Yes: jalankan AGY dengan --dangerously-skip-permissions (tetap melanjutkan chat terakhir)">
@@ -340,6 +342,8 @@
     const headerTitle = document.getElementById('header-title');
     const tokenPill = document.getElementById('token-pill');
     const btnCmdCwd = document.getElementById('btn-cmd-cwd');
+    const btnCmdSessions = document.getElementById('btn-cmd-sessions');
+    const btnCmdTools = document.getElementById('btn-cmd-tools');
     const btnCmdChanges = document.getElementById('btn-cmd-changes');
     const changesBadge = document.getElementById('changes-badge');
     const lblCmdAutoYes = document.getElementById('lbl-cmd-autoyes');
@@ -412,7 +416,15 @@
       cmdBodySlot.textContent = isLoading ? 'Memuat sesi Mini CMD...' : '';
 
       btnCmdCwd.textContent = `📁 ${data.cwdName || 'Folder'}`;
-      btnCmdCwd.title = `Folder kerja: ${data.cwd || ''}\nKlik untuk ganti folder`;
+      btnCmdCwd.title = `Folder kerja: ${data.cwd || ''}\nKlik untuk pilih folder terakhir atau Browse`;
+
+      const modeBits = [];
+      if (data.agyMode) modeBits.push(`Mode: ${data.agyMode}`);
+      if (data.agyEffort) modeBits.push(`Effort: ${data.agyEffort}`);
+      if (data.miniCmdSize && data.miniCmdSize !== 'normal') modeBits.push(`Ukuran: ${data.miniCmdSize}`);
+      btnCmdTools.title = modeBits.length
+        ? `Quick Prompts, Ukuran & AGY (${modeBits.join(' • ')})\nShortcut: Ctrl+Shift+P`
+        : 'Quick Prompts, Ukuran Mini CMD & Mode/Effort AGY (Ctrl+Shift+P)';
 
       renderTokenUsage(data.tokenUsage);
 
@@ -433,7 +445,20 @@
     }
 
     btnCmdCwd.addEventListener('click', () => {
-      window.mikuAPI.pickMiniCmdCwd();
+      window.mikuAPI.showCwdMenu();
+    });
+
+    btnCmdSessions.addEventListener('click', () => {
+      window.mikuAPI.showSessionsMenu();
+    });
+
+    btnCmdTools.addEventListener('click', () => {
+      window.mikuAPI.showToolsMenu();
+    });
+
+    tokenPill.style.cursor = 'pointer';
+    tokenPill.addEventListener('click', () => {
+      window.mikuAPI.showToolsMenu();
     });
 
     btnCmdChanges.addEventListener('click', () => {
@@ -487,7 +512,15 @@
       }
     });
     window.addEventListener('mouseup', () => {
-      draggingHeader = false;
+      if (draggingHeader) {
+        draggingHeader = false;
+        window.mikuAPI.dragMiniCmdEnd();
+      }
+    });
+
+    cmdHeader.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      window.mikuAPI.showToolsMenu();
     });
 
     window.addEventListener('keydown', (e) => {

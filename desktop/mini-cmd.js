@@ -112,6 +112,29 @@ public class MikuWin32 {
     }, IntPtr.Zero);
     return found;
   }
+
+  public static bool SendTextToConsole(IntPtr hWnd, string text, bool submit) {
+    if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+    const uint WM_CHAR = 0x0102;
+    const uint WM_KEYDOWN = 0x0100;
+    const uint WM_KEYUP = 0x0101;
+    if (!string.IsNullOrEmpty(text)) {
+      foreach (char ch in text) {
+        if (ch == '\r') continue;
+        if (ch == '\n') {
+          PostMessage(hWnd, WM_KEYDOWN, (IntPtr)0x0D, IntPtr.Zero);
+          PostMessage(hWnd, WM_KEYUP, (IntPtr)0x0D, IntPtr.Zero);
+        } else {
+          PostMessage(hWnd, WM_CHAR, (IntPtr)ch, IntPtr.Zero);
+        }
+      }
+    }
+    if (submit) {
+      PostMessage(hWnd, WM_KEYDOWN, (IntPtr)0x0D, IntPtr.Zero);
+      PostMessage(hWnd, WM_KEYUP, (IntPtr)0x0D, IntPtr.Zero);
+    }
+    return true;
+  }
 }
 '@
 
@@ -238,6 +261,14 @@ while ($true) {
       $env:MIKU_IN_MINI_CMD = '1'
       $env:MIKU_CMD_AGY = $agy
       $autoYesFlag = if ($cmd.autoYes) { ' --dangerously-skip-permissions' } else { '' }
+      $modeFlag = ''
+      if ($cmd.agyMode -and (@('auto', 'plan', 'accept-edits') -contains [string]$cmd.agyMode)) {
+        $modeFlag = ' --mode ' + [string]$cmd.agyMode
+      }
+      $effortFlag = ''
+      if ($cmd.agyEffort -and (@('low', 'medium', 'high', 'xhigh', 'max') -contains [string]$cmd.agyEffort)) {
+        $effortFlag = ' --effort ' + [string]$cmd.agyEffort
+      }
       $resumeFlag = ''
       if ($cmd.resumeConversationId -and ([string]$cmd.resumeConversationId -match '^[A-Za-z0-9_-]{8,128}$')) {
         $resumeFlag = ' --conversation ' + [string]$cmd.resumeConversationId
@@ -246,7 +277,7 @@ while ($true) {
       }
 
       $cmdArgs = if ($agy) {
-        'cmd.exe /k "title ' + $tag + ' & call "%MIKU_CMD_AGY%"' + $autoYesFlag + $resumeFlag + '"'
+        'cmd.exe /k "title ' + $tag + ' & call "%MIKU_CMD_AGY%"' + $autoYesFlag + $modeFlag + $effortFlag + $resumeFlag + '"'
       } else {
         'cmd.exe /k "title ' + $tag + '"'
       }
@@ -332,6 +363,15 @@ while ($true) {
       if ($alive) { Hide-Scrollbars $script:hwnd }
       Send-Resp @{ id = $id; ok = $true; alive = $alive }
     }
+    elseif ($op -eq 'sendtext') {
+      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      $sent = $false
+      if ($alive) {
+        [MikuWin32]::SetForegroundWindow($script:hwnd) | Out-Null
+        $sent = [bool]([MikuWin32]::SendTextToConsole($script:hwnd, [string]$cmd.text, [bool]$cmd.submit))
+      }
+      Send-Resp @{ id = $id; ok = $sent; alive = $alive }
+    }
     elseif ($op -eq 'close') {
       Close-Current
       Send-Resp @{ id = $id; ok = $true }
@@ -388,6 +428,8 @@ class MiniCmdController {
     this.visible = false;
     this.cwd = '';
     this.autoYes = false;
+    this.agyMode = '';
+    this.agyEffort = '';
     this.pollTimer = null;
   }
 
@@ -518,6 +560,8 @@ class MiniCmdController {
     topmost = true,
     restart = false,
     autoYes = false,
+    agyMode = '',
+    agyEffort = '',
     resumeConversationId = '',
     continueLast = false,
     theme = 'mao',
@@ -527,7 +571,16 @@ class MiniCmdController {
     this.theme = theme;
     const resolvedCwd = cwd && fs.existsSync(cwd) ? cwd : path.resolve(__dirname, '..');
     const resolvedAutoYes = Boolean(autoYes);
-    if (this.hasSession && !restart && resolvedCwd === this.cwd && resolvedAutoYes === this.autoYes) {
+    const resolvedMode = ['auto', 'plan', 'accept-edits'].includes(agyMode) ? agyMode : '';
+    const resolvedEffort = ['low', 'medium', 'high', 'xhigh', 'max'].includes(agyEffort) ? agyEffort : '';
+    if (
+      this.hasSession &&
+      !restart &&
+      resolvedCwd === this.cwd &&
+      resolvedAutoYes === this.autoYes &&
+      resolvedMode === this.agyMode &&
+      resolvedEffort === this.agyEffort
+    ) {
       if (themeChanged) {
         await this._send({ op: 'theme', ...themePayload(theme) });
       }
@@ -545,6 +598,8 @@ class MiniCmdController {
       cwd: resolvedCwd,
       agy: agyPath || '',
       autoYes: resolvedAutoYes,
+      agyMode: resolvedMode,
+      agyEffort: resolvedEffort,
       resumeConversationId: safeResumeId,
       continueLast: Boolean(!safeResumeId && continueLast),
       x: Math.round(rect.x),
@@ -561,9 +616,20 @@ class MiniCmdController {
       this.visible = true;
       this.cwd = resolvedCwd;
       this.autoYes = resolvedAutoYes;
+      this.agyMode = resolvedMode;
+      this.agyEffort = resolvedEffort;
       this._startPolling();
     }
     return res;
+  }
+
+  async sendText(text, { submit = true } = {}) {
+    if (!this.hasSession || !this.ps) return { ok: false, alive: false };
+    return this._send({
+      op: 'sendtext',
+      text: String(text || ''),
+      submit: Boolean(submit),
+    });
   }
 
   async show({ rect, topmost = true, focus = true }) {

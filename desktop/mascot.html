@@ -228,6 +228,85 @@
       0%, 80%, 100% { opacity: 0.35; transform: scale(0.75); }
       40% { opacity: 1; transform: scale(1.15); }
     }
+
+    /* Compact clickable speech bubble toast above mascot */
+    .mascot-toast {
+      position: absolute;
+      top: 6px;
+      left: 50%;
+      transform: translateX(-50%) translateY(6px) scale(0.92);
+      max-width: calc(100% - 16px);
+      padding: 6px 11px;
+      border-radius: 12px;
+      background: rgba(20, 23, 52, 0.94);
+      border: 1.5px solid rgba(244, 188, 102, 0.85);
+      color: #FAF6F0;
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.3;
+      text-align: center;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 12px rgba(244, 188, 102, 0.25);
+      opacity: 0;
+      pointer-events: none;
+      cursor: pointer;
+      z-index: 25;
+      transition: opacity 0.22s ease, transform 0.22s ease;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    body[data-theme="miku"] .mascot-toast {
+      background: rgba(10, 18, 36, 0.94);
+      border-color: rgba(0, 232, 255, 0.85);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 12px rgba(0, 232, 255, 0.25);
+    }
+    .mascot-toast.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0) scale(1);
+      pointer-events: auto;
+    }
+    .mascot-toast.kind-ask {
+      border-color: rgba(234, 106, 140, 0.92);
+      color: #FFE4EC;
+    }
+    .mascot-toast.kind-warn {
+      border-color: rgba(251, 191, 36, 0.95);
+      color: #FEF08A;
+    }
+    .mascot-toast.kind-celebrate {
+      border-color: rgba(74, 222, 128, 0.92);
+      color: #DCFCE7;
+    }
+    .mascot-toast:hover {
+      filter: brightness(1.1);
+    }
+
+    /* Floating sparkle / heart particles on headpat & celebration */
+    .fx-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: visible;
+      z-index: 20;
+    }
+    .fx-particle {
+      position: absolute;
+      font-size: 14px;
+      font-weight: 700;
+      color: #F4BC66;
+      text-shadow: 0 0 8px rgba(244, 188, 102, 0.85);
+      animation: fxFloat 1.15s ease-out forwards;
+      pointer-events: none;
+    }
+    body[data-theme="miku"] .fx-particle {
+      color: #00E8FF;
+      text-shadow: 0 0 8px rgba(0, 232, 255, 0.85);
+    }
+    @keyframes fxFloat {
+      0% { opacity: 0; transform: translate(-50%, 0) scale(0.6); }
+      20% { opacity: 1; transform: translate(-50%, -10px) scale(1.1); }
+      100% { opacity: 0; transform: translate(-50%, -44px) scale(0.85); }
+    }
   </style>
 </head>
 <body>
@@ -249,6 +328,8 @@
       </div>
       <div class="speak-badge">NEW!</div>
       <div class="ask-badge">? ASK</div>
+      <div id="mascot-toast" class="mascot-toast" title="Klik untuk membuka Mini CMD"></div>
+      <div id="fx-layer" class="fx-layer"></div>
     </div>
   </div>
 
@@ -261,6 +342,8 @@
   <script>
     const charWrap = document.getElementById('char-wrap');
     const canvasEl = document.getElementById('live2d-canvas');
+    const mascotToast = document.getElementById('mascot-toast');
+    const fxLayer = document.getElementById('fx-layer');
     const sprites = {
       idle: document.getElementById('spr-idle'),
       thinking: document.getElementById('spr-thinking'),
@@ -271,10 +354,140 @@
     let activeMode = 'live2d';
     let currentState = 'idle';
     let eyeTrackingEnabled = true;
+    let notifySoundEnabled = true;
+    let notifyBubbleEnabled = true;
     let loadedModelUrl = '';
     let pixiApp = null;
     let live2dModel = null;
     let lipSyncPhase = 0;
+    let toastTimer = null;
+    let toastAction = null;
+    let audioCtx = null;
+
+    function playChime(kind) {
+      if (!notifySoundEnabled) return;
+      try {
+        const AudioCtor = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtor) return;
+        if (!audioCtx) audioCtx = new AudioCtor();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const now = audioCtx.currentTime;
+
+        const recipes = {
+          done: [
+            { f: 1046.5, t: 0, d: 0.16, g: 0.055, w: 'sine' },
+            { f: 1567.98, t: 0.1, d: 0.24, g: 0.05, w: 'sine' },
+          ],
+          ask: [
+            { f: 659.25, t: 0, d: 0.13, g: 0.055, w: 'triangle' },
+            { f: 880.0, t: 0.11, d: 0.13, g: 0.055, w: 'triangle' },
+            { f: 1318.5, t: 0.22, d: 0.22, g: 0.045, w: 'sine' },
+          ],
+          celebrate: [
+            { f: 1046.5, t: 0, d: 0.11, g: 0.05, w: 'sine' },
+            { f: 1318.5, t: 0.08, d: 0.12, g: 0.05, w: 'sine' },
+            { f: 1567.98, t: 0.16, d: 0.14, g: 0.055, w: 'sine' },
+            { f: 2093.0, t: 0.24, d: 0.26, g: 0.045, w: 'sine' },
+          ],
+          warn: [
+            { f: 440.0, t: 0, d: 0.14, g: 0.05, w: 'triangle' },
+            { f: 349.23, t: 0.15, d: 0.2, g: 0.045, w: 'triangle' },
+          ],
+          pat: [
+            { f: 1567.98, t: 0, d: 0.09, g: 0.035, w: 'sine' },
+            { f: 1975.53, t: 0.06, d: 0.14, g: 0.035, w: 'sine' },
+          ],
+        };
+        const notes = recipes[kind] || recipes.done;
+        for (const n of notes) {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = n.w;
+          osc.frequency.setValueAtTime(n.f, now + n.t);
+          gain.gain.setValueAtTime(0.0001, now + n.t);
+          gain.gain.exponentialRampToValueAtTime(n.g, now + n.t + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + n.t + n.d);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now + n.t);
+          osc.stop(now + n.t + n.d + 0.02);
+        }
+      } catch (_) {}
+    }
+
+    function showMascotToast(text, { kind = 'info', durationMs = 4600, action = 'open-cmd' } = {}) {
+      if (!text) return;
+      if (toastTimer) {
+        clearTimeout(toastTimer);
+        toastTimer = null;
+      }
+      toastAction = action;
+      mascotToast.textContent = text;
+      mascotToast.className = `mascot-toast visible kind-${kind}`;
+      if (durationMs > 0) {
+        toastTimer = setTimeout(() => {
+          mascotToast.classList.remove('visible');
+          toastAction = null;
+          toastTimer = null;
+        }, durationMs);
+      }
+    }
+
+    function spawnParticles(symbols = ['✦', '✨', '♪'], count = 5) {
+      const w = charWrap.clientWidth || 240;
+      const h = charWrap.clientHeight || 300;
+      for (let i = 0; i < count; i++) {
+        const el = document.createElement('span');
+        el.className = 'fx-particle';
+        el.textContent = symbols[i % symbols.length];
+        el.style.left = `${Math.round(w * (0.28 + Math.random() * 0.44))}px`;
+        el.style.top = `${Math.round(h * (0.14 + Math.random() * 0.22))}px`;
+        el.style.animationDelay = `${(i * 0.08).toFixed(2)}s`;
+        fxLayer.appendChild(el);
+        setTimeout(() => el.remove(), 1400);
+      }
+    }
+
+    function triggerSpecialReaction({ expr = 'exp_03', fallbackIdx = 2, motionIdx = 3, durationMs = 3000 } = {}) {
+      if (activeMode !== 'live2d' || !live2dModel) return;
+      try {
+        const defs = (live2dModel.internalModel && live2dModel.internalModel.settings) || {};
+        const exprs = Array.isArray(defs.expressions) ? defs.expressions : [];
+        const exprNames = new Set(exprs.map((e) => e.Name || e.name));
+        const motionGroups = (defs.motions && Object.keys(defs.motions)) || [];
+        const tapGroup = motionGroups.find((g) => /tap|body|react/i.test(g)) || motionGroups.find((g) => !/idle/i.test(g));
+        const tapCount = (tapGroup && defs.motions && defs.motions[tapGroup] && defs.motions[tapGroup].length) || 0;
+
+        if (exprNames.has(expr)) {
+          live2dModel.expression(expr);
+        } else if (exprs.length > 0) {
+          live2dModel.expression(fallbackIdx % exprs.length);
+        }
+        if (tapGroup && tapCount > 0) {
+          live2dModel.motion(tapGroup, motionIdx % tapCount, PIXI.live2d.MotionPriority.FORCE);
+        }
+        setTimeout(() => {
+          if (live2dModel && activeMode === 'live2d') {
+            applyLive2dState(currentState);
+          }
+        }, durationMs);
+      } catch (_) {}
+    }
+
+    mascotToast.addEventListener('mousedown', (e) => {
+      e.stopPropagation();
+    });
+    mascotToast.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const act = toastAction;
+      mascotToast.classList.remove('visible');
+      toastAction = null;
+      if (act === 'send-compact') {
+        window.mikuAPI.sendMiniCmdText('/compact', { submit: true });
+      } else {
+        window.mikuAPI.openMiniCmd({});
+      }
+    });
 
     // Anime2D offscreen hitmap
     const hitCanvas = document.createElement('canvas');
@@ -440,6 +653,8 @@
       if (!cfg) return;
       document.body.setAttribute('data-theme', cfg.theme || 'mao');
       eyeTrackingEnabled = cfg.eyeTracking !== false;
+      notifySoundEnabled = cfg.notifySound !== false;
+      notifyBubbleEnabled = cfg.notifyBubble !== false;
 
       if (cfg.sprites) {
         if (cfg.sprites.idle && sprites.idle.src !== cfg.sprites.idle) {
@@ -473,7 +688,14 @@
       }
     }
 
+    function isPointInToast(clientX, clientY) {
+      if (!mascotToast.classList.contains('visible')) return false;
+      const r = mascotToast.getBoundingClientRect();
+      return clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom;
+    }
+
     function isOpaqueAtPoint(clientX, clientY) {
+      if (isPointInToast(clientX, clientY)) return true;
       if (activeMode === 'live2d' && pixiApp && live2dModel) {
         const gl = pixiApp.renderer && pixiApp.renderer.gl;
         if (!gl) return true;
@@ -526,6 +748,33 @@
 
     window.mikuAPI.onStateChange(({ state }) => setState(state));
     window.mikuAPI.onAvatarConfigChange((cfg) => applyAvatarConfig(cfg));
+    window.mikuAPI.onMascotEvent((evt) => {
+      if (!evt || !evt.type) return;
+      if (evt.type === 'done') {
+        if (evt.sound !== false) playChime('done');
+        if (notifyBubbleEnabled && evt.text) {
+          showMascotToast(evt.text, { kind: 'info', durationMs: 5200, action: 'open-cmd' });
+        }
+      } else if (evt.type === 'ask') {
+        if (evt.sound !== false) playChime('ask');
+        if (notifyBubbleEnabled && evt.text) {
+          showMascotToast(evt.text, { kind: 'ask', durationMs: 7000, action: 'open-cmd' });
+        }
+      } else if (evt.type === 'token-warn') {
+        if (evt.sound !== false) playChime('warn');
+        triggerSpecialReaction({ expr: 'exp_08', fallbackIdx: 7, motionIdx: 2, durationMs: 3600 });
+        if (notifyBubbleEnabled && evt.text) {
+          showMascotToast(evt.text, { kind: 'warn', durationMs: 7500, action: 'send-compact' });
+        }
+      } else if (evt.type === 'celebrate') {
+        if (evt.sound !== false) playChime('celebrate');
+        triggerSpecialReaction({ expr: 'exp_03', fallbackIdx: 2, motionIdx: 4, durationMs: 3200 });
+        spawnParticles(['✦', '✨', '★', '♪'], 6);
+        if (notifyBubbleEnabled && evt.text) {
+          showMascotToast(evt.text, { kind: 'celebrate', durationMs: 4200, action: 'open-cmd' });
+        }
+      }
+    });
     window.mikuAPI.onCursorTrack(({ x, y }) => {
       if (!eyeTrackingEnabled || activeMode !== 'live2d' || !live2dModel) return;
       if (currentState === 'thinking') return; // Keep thoughtful upward gaze while thinking
@@ -544,6 +793,58 @@
     let startWinY = 0;
     let ignoringMouse = false;
     let lastHitCheckMs = 0;
+
+    // Headpat gesture detector (gentle horizontal rub over upper head area)
+    const HEADPAT_QUIPS = ['Ehehe~ ✨', 'Makasih~ ♪', 'Semangat coding! ✦', 'Hehe, geli tau~'];
+    let patLastX = 0;
+    let patDir = 0;
+    let patFlips = 0;
+    let patWindowStart = 0;
+    let lastHeadpatMs = 0;
+
+    function trackHeadpat(clientX, clientY, overChar) {
+      if (!overChar || pointerDown || currentState === 'thinking') {
+        patFlips = 0;
+        patDir = 0;
+        return;
+      }
+      const h = charWrap.clientHeight || 300;
+      // Upper 38% is head area
+      if (clientY > h * 0.38) {
+        patFlips = 0;
+        patDir = 0;
+        return;
+      }
+      const now = Date.now();
+      if (now - lastHeadpatMs < 4500) return;
+      const dx = clientX - patLastX;
+      patLastX = clientX;
+      if (Math.abs(dx) < 3) return;
+      const dir = dx > 0 ? 1 : -1;
+      if (!patWindowStart || now - patWindowStart > 950) {
+        patWindowStart = now;
+        patFlips = 0;
+        patDir = dir;
+        return;
+      }
+      if (patDir && dir !== patDir) {
+        patFlips += 1;
+        patDir = dir;
+        if (patFlips >= 3) {
+          lastHeadpatMs = now;
+          patFlips = 0;
+          patDir = 0;
+          patWindowStart = 0;
+          playChime('pat');
+          triggerSpecialReaction({ expr: 'exp_02', fallbackIdx: 1, motionIdx: 5, durationMs: 2800 });
+          spawnParticles(['♥', '✦', '♪', '✨'], 5);
+          if (notifyBubbleEnabled) {
+            const quip = HEADPAT_QUIPS[Math.floor(Math.random() * HEADPAT_QUIPS.length)];
+            showMascotToast(quip, { kind: 'info', durationMs: 2400, action: 'open-cmd' });
+          }
+        }
+      }
+    }
 
     window.addEventListener('mousemove', (e) => {
       if (pointerDown) {
@@ -568,6 +869,7 @@
       lastHitCheckMs = now;
 
       const overChar = isOpaqueAtPoint(e.clientX, e.clientY);
+      trackHeadpat(e.clientX, e.clientY, overChar && !isPointInToast(e.clientX, e.clientY));
       const shouldIgnore = !overChar;
       if (shouldIgnore !== ignoringMouse) {
         ignoringMouse = shouldIgnore;

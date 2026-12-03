@@ -269,6 +269,90 @@ class AgyTranscriptWatcher {
     return this.latestConversationId || '';
   }
 
+  listRecentConversations(limit = 15) {
+    const files = this._collectTranscriptFiles();
+    files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    const results = [];
+    for (const f of files.slice(0, Math.max(1, limit))) {
+      const meta = this._readConversationSummary(f);
+      results.push({
+        id: f.conversationId,
+        title: meta.title || `Sesi ${f.conversationId.slice(0, 8)}`,
+        lastPrompt: meta.lastPrompt || meta.title || '',
+        model: meta.model || '',
+        mtimeMs: f.mtimeMs,
+        size: f.size,
+      });
+    }
+    return results;
+  }
+
+  _readConversationSummary(fileInfo) {
+    let firstPrompt = '';
+    let lastPrompt = '';
+    let model = '';
+    try {
+      const fd = fs.openSync(fileInfo.filePath, 'r');
+      try {
+        // Read head for initial title prompt
+        const headLen = Math.min(fileInfo.size, 32 * 1024);
+        if (headLen > 0) {
+          const headBuf = Buffer.alloc(headLen);
+          fs.readSync(fd, headBuf, 0, headLen, 0);
+          for (const rawLine of headBuf.toString('utf8').split(/\r?\n/)) {
+            const line = rawLine.trim();
+            if (!line || !line.startsWith('{')) continue;
+            try {
+              const obj = JSON.parse(line);
+              if (!firstPrompt && obj.type === 'USER_INPUT' && obj.source === 'USER_EXPLICIT') {
+                const p = extractUserPrompt(obj.content);
+                if (p) firstPrompt = p;
+              }
+              if (!model && obj.type === 'PLANNER_RESPONSE' && typeof obj.model === 'string' && obj.model) {
+                model = obj.model;
+              }
+              if (firstPrompt && model) break;
+            } catch (_) {}
+          }
+        }
+        // Read tail for most recent prompt & model
+        const tailLen = Math.min(fileInfo.size, 48 * 1024);
+        const tailStart = Math.max(0, fileInfo.size - tailLen);
+        if (tailLen > 0) {
+          const tailBuf = Buffer.alloc(tailLen);
+          fs.readSync(fd, tailBuf, 0, tailLen, tailStart);
+          for (const rawLine of tailBuf.toString('utf8').split(/\r?\n/)) {
+            const line = rawLine.trim();
+            if (!line || !line.startsWith('{')) continue;
+            try {
+              const obj = JSON.parse(line);
+              if (obj.type === 'USER_INPUT' && obj.source === 'USER_EXPLICIT') {
+                const p = extractUserPrompt(obj.content);
+                if (p) lastPrompt = p;
+              } else if (obj.type === 'PLANNER_RESPONSE' && typeof obj.model === 'string' && obj.model) {
+                model = obj.model;
+              }
+            } catch (_) {}
+          }
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch (_) {
+      // ignore
+    }
+
+    const cleanSnippet = (txt) => {
+      const oneLine = String(txt || '').replace(/\s+/g, ' ').trim();
+      return oneLine.length > 64 ? oneLine.slice(0, 62) + '…' : oneLine;
+    };
+    return {
+      title: cleanSnippet(firstPrompt || lastPrompt),
+      lastPrompt: cleanSnippet(lastPrompt || firstPrompt),
+      model,
+    };
+  }
+
   getConversationUsage(convId) {
     if (!convId || typeof convId !== 'string') return null;
     const cleanId = convId.trim();

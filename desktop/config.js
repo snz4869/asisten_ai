@@ -71,12 +71,22 @@ function getDefaultConfig() {
     agyBrainDir: '', // Empty = auto-detect (~/.gemini/antigravity-cli/brain)
     agyPath: '', // Empty = auto-detect agy.exe for Mini CMD
     miniCmdCwd: '', // Empty = workspace root; remembered when user picks folder in Mini CMD
+    miniCmdRecentCwds: [], // Up to 8 recent workspace directories for quick switching
     miniCmdAutoYes: false, // Launch AGY in Mini CMD with --dangerously-skip-permissions
-    miniCmdAutoResume: true, // Auto-resume last AGY conversation only on "Restart Miku Companion"
+    miniCmdAutoResume: true, // Auto-resume last AGY conversation
+    miniCmdSessionPersist: 'restart', // 'restart' (only on Restart) | 'always' (also across Quit & Reopen)
+    miniCmdLastSessions: {}, // Map of normalized cwd -> last AGY conversationId (used when persist === 'always')
+    miniCmdSize: 'normal', // 'compact' | 'normal' | 'wide'
+    miniCmdCustomPos: null, // { x, y } remembered Mini CMD position when dragged
+    miniCmdAgyMode: '', // '' | 'auto' | 'plan' | 'accept-edits'
+    miniCmdAgyEffort: '', // '' | 'low' | 'medium' | 'high' | 'max'
     pendingRestartSession: null, // Temporary one-shot handoff across "Restart Miku Companion"
     avatarMode: 'live2d', // 'live2d' | 'anime2d'
     live2dModelPath: '', // Empty = built-in free VTuber model (assets/live2d/Mao/Mao.model3.json)
     eyeTracking: true,
+    notifySound: true, // Soft anime chime when AGY finishes or asks permission
+    notifyBubble: true, // Compact floating status bubble above mascot
+    launchAtLogin: false, // Auto-start Miku Companion when Windows starts
     alwaysOnTop: true,
     mascotSize: 'normal', // 'small' | 'normal' | 'large'
     mascotPos: null, // { x, y }

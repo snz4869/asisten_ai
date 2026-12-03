@@ -15,9 +15,14 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   getBubbleData: () => ipcRenderer.invoke('bubble:get-data'),
   openMiniCmd: (opts) => ipcRenderer.invoke('minicmd:open', opts),
   pickMiniCmdCwd: () => ipcRenderer.invoke('minicmd:pick-cwd'),
+  showCwdMenu: () => ipcRenderer.send('minicmd:show-cwd-menu'),
+  showSessionsMenu: () => ipcRenderer.send('minicmd:show-sessions-menu'),
+  showToolsMenu: () => ipcRenderer.send('minicmd:show-tools-menu'),
+  sendMiniCmdText: (text, opts) => ipcRenderer.invoke('minicmd:send-text', { text, ...(opts || {}) }),
   setMiniCmdAutoYes: (enabled) => ipcRenderer.invoke('minicmd:set-autoyes', enabled),
   toggleMiniCmdFullscreen: () => ipcRenderer.invoke('minicmd:toggle-fullscreen'),
   dragMiniCmd: (delta) => ipcRenderer.send('minicmd:drag', delta),
+  dragMiniCmdEnd: () => ipcRenderer.send('minicmd:drag-end'),
 
   // Git Changes & Diff Viewer
   toggleChanges: () => ipcRenderer.send('changes:toggle'),
@@ -25,6 +30,12 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   getGitChanges: () => ipcRenderer.invoke('changes:get-status'),
   getGitFileDiff: (payload) => ipcRenderer.invoke('changes:get-diff', payload),
   revealGitFile: (absPath) => ipcRenderer.send('changes:reveal-file', absPath),
+  stageGitFile: (filePath) => ipcRenderer.invoke('changes:stage-file', filePath),
+  unstageGitFile: (filePath) => ipcRenderer.invoke('changes:unstage-file', filePath),
+  stageAllGitFiles: () => ipcRenderer.invoke('changes:stage-all'),
+  unstageAllGitFiles: () => ipcRenderer.invoke('changes:unstage-all'),
+  discardGitFile: (payload) => ipcRenderer.invoke('changes:discard-file', payload),
+  generateCommitMessage: () => ipcRenderer.invoke('changes:generate-commit-msg'),
   commitGitChanges: (payload) => ipcRenderer.invoke('changes:commit', payload),
   pushGitChanges: () => ipcRenderer.invoke('changes:push'),
 
@@ -44,6 +55,11 @@ contextBridge.exposeInMainWorld('mikuAPI', {
     const handler = (_, payload) => cb(payload);
     ipcRenderer.on('miku:state', handler);
     return () => ipcRenderer.removeListener('miku:state', handler);
+  },
+  onMascotEvent: (cb) => {
+    const handler = (_, payload) => cb(payload);
+    ipcRenderer.on('miku:event', handler);
+    return () => ipcRenderer.removeListener('miku:event', handler);
   },
   onAvatarConfigChange: (cb) => {
     const handler = (_, payload) => cb(payload);

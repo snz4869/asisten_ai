@@ -363,6 +363,102 @@
       color: var(--st-a);
     }
 
+    .file-row-actions {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      flex-shrink: 0;
+      opacity: 0;
+      transition: opacity 0.14s ease;
+    }
+    .file-item:hover .file-row-actions,
+    .file-item.active .file-row-actions {
+      opacity: 1;
+    }
+    .icon-act {
+      width: 20px;
+      height: 20px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: rgba(8, 12, 28, 0.85);
+      color: var(--dim);
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.12s;
+    }
+    .icon-act:hover:not(:disabled) {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .icon-act.stage-on {
+      border-color: rgba(74, 222, 128, 0.48);
+      color: var(--st-a);
+      background: rgba(74, 222, 128, 0.12);
+    }
+    .icon-act.discard:hover:not(:disabled) {
+      border-color: rgba(251, 113, 133, 0.72);
+      color: #FECDD3;
+      background: rgba(251, 113, 133, 0.2);
+    }
+
+    .stage-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 4px 10px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(0, 0, 0, 0.16);
+      font-size: 10.5px;
+      color: var(--dim);
+      flex-shrink: 0;
+    }
+    .stage-bar-actions {
+      display: flex;
+      gap: 6px;
+    }
+    .link-btn {
+      border: none;
+      background: transparent;
+      color: var(--accent);
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 1px 4px;
+      border-radius: 4px;
+    }
+    .link-btn:hover:not(:disabled) {
+      background: var(--accent-soft);
+    }
+    .link-btn:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+
+    .commit-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .commit-scope-label {
+      font-size: 10.5px;
+      color: var(--dim);
+      font-weight: 600;
+    }
+    .btn-auto-msg {
+      height: 22px;
+      padding: 0 7px;
+      font-size: 10.5px;
+      border-radius: 5px;
+    }
+
     /* Commit & Push Panel */
     .commit-panel {
       border-top: 1px solid var(--border);
@@ -668,8 +764,19 @@
             <button class="chip" data-filter="D">Dihapus <span class="cnt" id="cnt-d">0</span></button>
           </div>
         </div>
+        <div id="stage-bar" class="stage-bar" style="display: none;">
+          <span id="stage-summary">0 staged</span>
+          <div class="stage-bar-actions">
+            <button id="btn-stage-all" class="link-btn" title="Stage semua file">+ Stage Semua</button>
+            <button id="btn-unstage-all" class="link-btn" title="Unstage semua file">− Unstage</button>
+          </div>
+        </div>
         <div id="file-list" class="file-list"></div>
         <div id="commit-panel" class="commit-panel" style="display: none;">
+          <div class="commit-header-row">
+            <span id="commit-scope-label" class="commit-scope-label">Commit semua file</span>
+            <button id="btn-auto-msg" class="btn btn-auto-msg" title="Buat pesan commit otomatis dari diff">✨ Auto Pesan</button>
+          </div>
           <textarea id="inp-commit-msg" class="commit-input" rows="2" placeholder="Pesan commit... (Ctrl+Enter = Commit & Push)"></textarea>
           <div class="commit-actions">
             <button id="btn-commit-push" class="btn btn-commit primary" title="Stage semua perubahan, commit, lalu push (Ctrl+Enter)">↑ Commit &amp; Push</button>
@@ -736,6 +843,12 @@
     const cntD = document.getElementById('cnt-d');
 
     const commitPanel = document.getElementById('commit-panel');
+    const stageBar = document.getElementById('stage-bar');
+    const stageSummary = document.getElementById('stage-summary');
+    const btnStageAll = document.getElementById('btn-stage-all');
+    const btnUnstageAll = document.getElementById('btn-unstage-all');
+    const commitScopeLabel = document.getElementById('commit-scope-label');
+    const btnAutoMsg = document.getElementById('btn-auto-msg');
     const inpCommitMsg = document.getElementById('inp-commit-msg');
     const btnCommitPush = document.getElementById('btn-commit-push');
     const btnCommit = document.getElementById('btn-commit');
@@ -829,11 +942,24 @@
             <div class="file-name">${escapeHtml(name)}</div>
             ${dir ? `<div class="file-dir">${escapeHtml(dir)}</div>` : ''}
           </div>
+          <div class="file-row-actions">
+            <button class="icon-act ${f.staged ? 'stage-on' : ''}" data-act="toggle-stage" title="${f.staged ? 'Unstage file ini' : 'Stage file ini'}">${f.staged ? '−' : '+'}</button>
+            <button class="icon-act discard" data-act="discard" title="${f.status === 'U' ? 'Hapus file baru ini' : 'Batalkan perubahan file ini (Discard)'}">↺</button>
+          </div>
           <div class="file-stats">
             <div class="file-stat-nums">${statsHtml}</div>
             ${f.staged ? '<span class="staged-tag">staged</span>' : ''}
           </div>
         `;
+
+        item.querySelector('[data-act="toggle-stage"]').addEventListener('click', (e) => {
+          e.stopPropagation();
+          toggleStageFile(f);
+        });
+        item.querySelector('[data-act="discard"]').addEventListener('click', (e) => {
+          e.stopPropagation();
+          discardSingleFile(f);
+        });
 
         item.addEventListener('click', () => {
           selectFile(f.path, true);
@@ -1005,11 +1131,14 @@
     function updateCommitControls() {
       if (!latestSummary || !latestSummary.isRepo) {
         commitPanel.style.display = 'none';
+        stageBar.style.display = 'none';
         return;
       }
       commitPanel.style.display = 'flex';
 
-      const fileCount = (latestSummary.files || []).length;
+      const files = latestSummary.files || [];
+      const fileCount = files.length;
+      const stagedCount = files.filter((f) => f.staged).length;
       const hasChanges = fileCount > 0;
       const hasConflict = Boolean(latestSummary.counts && latestSummary.counts.C > 0);
       const hasRemote = Boolean(latestSummary.hasRemote);
@@ -1018,13 +1147,26 @@
       const ahead = Number(latestSummary.ahead) || 0;
       const canPushNow = hasHead && hasRemote && !isDetached;
 
+      stageBar.style.display = hasChanges ? 'flex' : 'none';
+      stageSummary.textContent = stagedCount > 0
+        ? `${stagedCount} / ${fileCount} staged`
+        : `${fileCount} file belum di-stage`;
+      btnStageAll.disabled = gitBusy || stagedCount === fileCount;
+      btnUnstageAll.disabled = gitBusy || stagedCount === 0;
+
+      commitScopeLabel.textContent = stagedCount > 0
+        ? `Commit ${stagedCount} file staged`
+        : (hasChanges ? `Commit semua (${fileCount} file)` : 'Working tree bersih');
+
+      btnAutoMsg.disabled = gitBusy || !hasChanges;
       inpCommitMsg.disabled = gitBusy || !hasChanges;
       btnCommit.disabled = gitBusy || !hasChanges || hasConflict;
       btnCommitPush.disabled = gitBusy || !hasChanges || hasConflict || !hasRemote || isDetached;
       btnPush.disabled = gitBusy || !canPushNow;
 
-      btnCommitPush.textContent = activeGitOp === 'commit-push' ? '⏳ Commit & Push...' : '↑ Commit & Push';
-      btnCommit.textContent = activeGitOp === 'commit' ? '⏳ Commit...' : '✓ Commit';
+      const stageSuffix = stagedCount > 0 ? ` (${stagedCount})` : '';
+      btnCommitPush.textContent = activeGitOp === 'commit-push' ? '⏳ Commit & Push...' : `↑ Commit & Push${stageSuffix}`;
+      btnCommit.textContent = activeGitOp === 'commit' ? '⏳ Commit...' : `✓ Commit${stageSuffix}`;
       btnPush.textContent = activeGitOp === 'push'
         ? '⏳ Push...'
         : (ahead > 0 ? `↑ Push (${ahead})` : '↑ Push');
@@ -1037,12 +1179,15 @@
         btnCommit.title = 'Tidak ada perubahan untuk di-commit';
         btnCommitPush.title = 'Tidak ada perubahan untuk di-commit';
       } else {
-        btnCommit.title = 'Stage semua perubahan lalu commit lokal';
+        const modeDesc = stagedCount > 0
+          ? `Commit ${stagedCount} file yang sudah di-stage`
+          : 'Stage semua perubahan lalu commit';
+        btnCommit.title = `${modeDesc} lokal`;
         btnCommitPush.title = !hasRemote
           ? 'Remote Git belum dikonfigurasi'
           : isDetached
             ? 'Tidak bisa push pada detached HEAD'
-            : 'Stage semua perubahan, commit, lalu push (Ctrl+Enter)';
+            : `${modeDesc}, lalu push (Ctrl+Enter)`;
       }
 
       if (!hasRemote) {
@@ -1057,6 +1202,86 @@
         btnPush.title = `Publish branch ${latestSummary.branch} ke remote`;
       } else {
         btnPush.title = `Push ke ${latestSummary.upstream}`;
+      }
+    }
+
+    async function toggleStageFile(fileObj) {
+      if (gitBusy || !fileObj) return;
+      gitBusy = true;
+      updateCommitControls();
+      try {
+        const res = fileObj.staged
+          ? await window.mikuAPI.unstageGitFile(fileObj.path)
+          : await window.mikuAPI.stageGitFile(fileObj.path);
+        if (res && !res.ok) {
+          showCommitFeedback('err', res.error || 'Gagal mengubah status stage.');
+        }
+      } catch (err) {
+        showCommitFeedback('err', err.message || 'Gagal mengubah status stage.');
+      } finally {
+        gitBusy = false;
+        updateCommitControls();
+      }
+    }
+
+    async function discardSingleFile(fileObj) {
+      if (gitBusy || !fileObj) return;
+      const actionDesc = fileObj.status === 'U'
+        ? `Hapus permanen file baru "${fileObj.path}"?`
+        : `Batalkan semua perubahan pada "${fileObj.path}"? Perubahan yang belum di-commit akan hilang.`;
+      if (!window.confirm(actionDesc)) return;
+
+      gitBusy = true;
+      updateCommitControls();
+      try {
+        const res = await window.mikuAPI.discardGitFile({ filePath: fileObj.path, status: fileObj.status });
+        if (res && res.ok) {
+          showCommitFeedback('ok', res.message || 'Perubahan dibatalkan.', 3500);
+        } else {
+          showCommitFeedback('err', (res && res.error) || 'Gagal membatalkan perubahan.');
+        }
+      } catch (err) {
+        showCommitFeedback('err', err.message || 'Gagal membatalkan perubahan.');
+      } finally {
+        gitBusy = false;
+        updateCommitControls();
+      }
+    }
+
+    async function runBulkStage(stage) {
+      if (gitBusy) return;
+      gitBusy = true;
+      updateCommitControls();
+      try {
+        const res = stage
+          ? await window.mikuAPI.stageAllGitFiles()
+          : await window.mikuAPI.unstageAllGitFiles();
+        if (res && !res.ok) {
+          showCommitFeedback('err', res.error || 'Gagal memperbarui stage.');
+        }
+      } finally {
+        gitBusy = false;
+        updateCommitControls();
+      }
+    }
+
+    async function runAutoCommitMessage() {
+      if (gitBusy) return;
+      btnAutoMsg.disabled = true;
+      const prevLabel = btnAutoMsg.textContent;
+      btnAutoMsg.textContent = '⏳...';
+      try {
+        const res = await window.mikuAPI.generateCommitMessage();
+        if (res && res.ok && res.message) {
+          inpCommitMsg.value = res.message;
+          inpCommitMsg.focus();
+          inpCommitMsg.select();
+        } else {
+          showCommitFeedback('err', (res && res.error) || 'Gagal membuat pesan commit.');
+        }
+      } finally {
+        btnAutoMsg.textContent = prevLabel;
+        updateCommitControls();
       }
     }
 
@@ -1191,11 +1416,12 @@
     }
 
     btnRefresh.addEventListener('click', () => refreshNow());
-    btnCwd.addEventListener('click', async () => {
-      await window.mikuAPI.pickMiniCmdCwd();
-      showCommitFeedback('', '');
-      refreshNow();
+    btnCwd.addEventListener('click', () => {
+      window.mikuAPI.showCwdMenu();
     });
+    btnStageAll.addEventListener('click', () => runBulkStage(true));
+    btnUnstageAll.addEventListener('click', () => runBulkStage(false));
+    btnAutoMsg.addEventListener('click', () => runAutoCommitMessage());
     btnClose.addEventListener('click', () => window.mikuAPI.closeChanges());
 
     btnCommitPush.addEventListener('click', () => runCommit(true));

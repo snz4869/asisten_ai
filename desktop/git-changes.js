@@ -514,6 +514,202 @@ async function pushGitChanges(cwd) {
   };
 }
 
+function assertInsideRepo(repoRoot, filePath) {
+  const absPath = path.resolve(repoRoot, filePath);
+  const rel = path.relative(repoRoot, absPath);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+    return { ok: false, error: 'Path di luar repository.' };
+  }
+  return { ok: true, absPath };
+}
+
+async function stageGitFile(cwd, filePath) {
+  if (!filePath) return { ok: false, error: 'File tidak valid.' };
+  const root = await resolveRepoRoot(cwd);
+  if (!root.ok) return root;
+  const check = assertInsideRepo(root.repoRoot, filePath);
+  if (!check.ok) return check;
+  const res = await runGit(['add', '-A', '--', filePath], root.repoRoot, { timeout: 20000 });
+  if (!res.ok) return { ok: false, error: formatGitError(res, 'Gagal stage file.') };
+  return { ok: true };
+}
+
+async function unstageGitFile(cwd, filePath) {
+  if (!filePath) return { ok: false, error: 'File tidak valid.' };
+  const root = await resolveRepoRoot(cwd);
+  if (!root.ok) return root;
+  const check = assertInsideRepo(root.repoRoot, filePath);
+  if (!check.ok) return check;
+  const headCheck = await runGit(['rev-parse', '--verify', 'HEAD'], root.repoRoot);
+  const res = headCheck.ok
+    ? await runGit(['reset', 'HEAD', '--', filePath], root.repoRoot, { timeout: 20000 })
+    : await runGit(['rm', '--cached', '--', filePath], root.repoRoot, { timeout: 20000 });
+  if (!res.ok) return { ok: false, error: formatGitError(res, 'Gagal unstage file.') };
+  return { ok: true };
+}
+
+async function stageAllGitFiles(cwd) {
+  const root = await resolveRepoRoot(cwd);
+  if (!root.ok) return root;
+  const res = await runGit(['add', '-A'], root.repoRoot, { timeout: 30000 });
+  if (!res.ok) return { ok: false, error: formatGitError(res, 'Gagal stage semua file.') };
+  return { ok: true };
+}
+
+async function unstageAllGitFiles(cwd) {
+  const root = await resolveRepoRoot(cwd);
+  if (!root.ok) return root;
+  const headCheck = await runGit(['rev-parse', '--verify', 'HEAD'], root.repoRoot);
+  const res = headCheck.ok
+    ? await runGit(['reset', 'HEAD'], root.repoRoot, { timeout: 20000 })
+    : await runGit(['rm', '-r', '--cached', '.'], root.repoRoot, { timeout: 20000 });
+  if (!res.ok) return { ok: false, error: formatGitError(res, 'Gagal unstage semua file.') };
+  return { ok: true };
+}
+
+async function discardGitFile(cwd, filePath, { status = 'M' } = {}) {
+  if (!filePath) return { ok: false, error: 'File tidak valid.' };
+  const root = await resolveRepoRoot(cwd);
+  if (!root.ok) return root;
+  const check = assertInsideRepo(root.repoRoot, filePath);
+  if (!check.ok) return check;
+
+  if (status === 'U') {
+    try {
+      if (fs.existsSync(check.absPath)) {
+        const stat = fs.lstatSync(check.absPath);
+        if (stat.isDirectory()) {
+          fs.rmSync(check.absPath, { recursive: true, force: true });
+        } else {
+          fs.unlinkSync(check.absPath);
+        }
+      }
+      return { ok: true, message: `File baru ${filePath} dihapus.` };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
+
+  const headCheck = await runGit(['rev-parse', '--verify', 'HEAD'], root.repoRoot);
+  if (status === 'A') {
+    await runGit(['rm', '-f', '--', filePath], root.repoRoot, { timeout: 20000 });
+    try {
+      if (fs.existsSync(check.absPath)) fs.unlinkSync(check.absPath);
+    } catch (_) {}
+    return { ok: true, message: `Perubahan ${filePath} dibatalkan.` };
+  }
+
+  if (headCheck.ok) {
+    await runGit(['reset', 'HEAD', '--', filePath], root.repoRoot, { timeout: 20000 });
+    const res = await runGit(['checkout', 'HEAD', '--', filePath], root.repoRoot, { timeout: 20000 });
+    if (!res.ok) return { ok: false, error: formatGitError(res, 'Gagal membatalkan perubahan file.') };
+    return { ok: true, message: `Perubahan ${filePath} dikembalikan ke HEAD.` };
+  }
+
+  const res = await runGit(['checkout', '--', filePath], root.repoRoot, { timeout: 20000 });
+  if (!res.ok) return { ok: false, error: formatGitError(res, 'Gagal membatalkan perubahan file.') };
+  return { ok: true, message: `Perubahan ${filePath} dibatalkan.` };
+}
+
+async function generateCommitMessage(cwd) {
+  const root = await resolveRepoRoot(cwd);
+  if (!root.ok) return root;
+  const { repoRoot } = root;
+
+  const statusRes = await runGit(['status', '--porcelain=v1', '-uall', '-z'], repoRoot);
+  if (!statusRes.ok) return { ok: false, error: 'Gagal membaca status Git.' };
+  const allFiles = parseStatusZ(statusRes.stdout);
+  if (allFiles.length === 0) return { ok: false, error: 'Tidak ada perubahan untuk diringkas.' };
+
+  const stagedFiles = allFiles.filter((f) => f.staged);
+  const targetFiles = stagedFiles.length > 0 ? stagedFiles : allFiles;
+
+  const diffArgs = stagedFiles.length > 0
+    ? ['diff', '--cached', '--no-color', '-U0']
+    : ['diff', 'HEAD', '--no-color', '-U0'];
+  const diffRes = await runGit(diffArgs, repoRoot, { maxBuffer: 2 * 1024 * 1024, timeout: 10000 });
+  const diffText = (diffRes.ok ? diffRes.stdout : '').slice(0, 60000);
+
+  // Determine commit type
+  const exts = targetFiles.map((f) => path.extname(f.path).toLowerCase());
+  const allDocs = targetFiles.every((f) => /\.(md|txt|rst)$/i.test(f.path) || /^readme|license/i.test(path.basename(f.path)));
+  const allStyle = targetFiles.every((f) => /\.(css|scss|less)$/i.test(f.path));
+  const allConfig = targetFiles.every((f) => /(package(-lock)?\.json|\.gitignore|\.env|tsconfig|eslint|prettier|config\.js)$/i.test(f.path));
+  const allDeleted = targetFiles.every((f) => f.status === 'D');
+  const hasNewFiles = targetFiles.some((f) => f.status === 'A' || f.status === 'U');
+
+  let addedLines = 0;
+  let removedLines = 0;
+  let fixSignals = 0;
+  const addedSymbols = [];
+  for (const line of diffText.split(/\r?\n/)) {
+    if (line.startsWith('+++') || line.startsWith('---')) continue;
+    if (line.startsWith('+')) {
+      addedLines++;
+      if (/\b(fix|bug|error|catch|fallback|guard|clamp|null|undefined|retry|prevent)\b/i.test(line)) {
+        fixSignals++;
+      }
+      const fnMatch = line.match(/^\+\s*(?:async\s+)?(?:function\s+([A-Za-z_]\w*)|(?:const|let)\s+([A-Za-z_]\w*)\s*=\s*(?:async\s*)?\()/);
+      if (fnMatch) {
+        const sym = fnMatch[1] || fnMatch[2];
+        if (sym && sym.length > 3 && !addedSymbols.includes(sym)) addedSymbols.push(sym);
+      }
+    } else if (line.startsWith('-')) {
+      removedLines++;
+    }
+  }
+
+  let type = 'chore';
+  if (allDocs) type = 'docs';
+  else if (allStyle) type = 'style';
+  else if (allConfig) type = 'chore';
+  else if (allDeleted) type = 'chore';
+  else if (hasNewFiles || (addedLines > removedLines * 1.6 && addedLines >= 15)) type = 'feat';
+  else if (fixSignals >= 2 && addedLines <= 60) type = 'fix';
+  else if (removedLines > addedLines * 1.3 && removedLines >= 15) type = 'refactor';
+  else type = 'feat';
+
+  // Determine scope from common top-level directory or single file
+  const dirs = new Set(targetFiles.map((f) => {
+    const parts = f.path.replace(/\\/g, '/').split('/');
+    return parts.length > 1 ? parts[0] : '';
+  }).filter(Boolean));
+  let scope = '';
+  if (dirs.size === 1) {
+    scope = [...dirs][0];
+  } else if (targetFiles.length === 1) {
+    scope = path.basename(targetFiles[0].path, exts[0] || '');
+  }
+  scope = scope.replace(/[^a-zA-Z0-9_-]/g, '').toLowerCase();
+
+  // Build concise human-readable description
+  const baseNames = [...new Set(targetFiles.map((f) => path.basename(f.path, path.extname(f.path))))];
+  let verb = 'update';
+  if (allDeleted) verb = 'remove';
+  else if (targetFiles.every((f) => f.status === 'A' || f.status === 'U')) verb = 'add';
+  else if (type === 'fix') verb = 'fix';
+  else if (type === 'refactor') verb = 'refactor';
+  else if (type === 'feat' && baseNames.length === 1 && addedSymbols.length > 0 && addedLines > removedLines * 2) verb = 'add';
+
+  let subject = '';
+  if (baseNames.length === 1) {
+    const targetName = baseNames[0];
+    if (addedSymbols.length > 0 && addedSymbols.length <= 2) {
+      subject = `${verb} ${addedSymbols.join(' and ')} in ${targetName}`;
+    } else {
+      subject = `${verb} ${targetName}`;
+    }
+  } else if (baseNames.length <= 3) {
+    subject = `${verb} ${baseNames.slice(0, -1).join(', ')} and ${baseNames[baseNames.length - 1]}`;
+  } else {
+    subject = `${verb} ${baseNames.slice(0, 2).join(', ')} and ${baseNames.length - 2} other files`;
+  }
+
+  const prefix = scope ? `${type}(${scope})` : type;
+  const message = `${prefix}: ${subject}`.slice(0, 72);
+  return { ok: true, message, usedStaged: stagedFiles.length > 0, fileCount: targetFiles.length };
+}
+
 async function commitGitChanges(cwd, { message = '', push = false } = {}) {
   const root = await resolveRepoRoot(cwd);
   if (!root.ok) return root;
@@ -537,13 +733,17 @@ async function commitGitChanges(cwd, { message = '', push = false } = {}) {
     return { ok: false, stage: 'status', error: 'Masih ada konflik merge. Selesaikan konflik terlebih dahulu.' };
   }
 
-  const addRes = await runGit(['add', '-A'], repoRoot, { timeout: 30000 });
-  if (!addRes.ok) {
-    return {
-      ok: false,
-      stage: 'add',
-      error: addRes.timedOut ? 'git add timeout.' : formatGitError(addRes, 'Gagal melakukan git add.'),
-    };
+  // If user already staged specific files, commit ONLY staged files; otherwise stage all.
+  const hasStaged = files.some((f) => f.staged);
+  if (!hasStaged) {
+    const addRes = await runGit(['add', '-A'], repoRoot, { timeout: 30000 });
+    if (!addRes.ok) {
+      return {
+        ok: false,
+        stage: 'add',
+        error: addRes.timedOut ? 'git add timeout.' : formatGitError(addRes, 'Gagal melakukan git add.'),
+      };
+    }
   }
 
   const commitRes = await runGit(['commit', '-m', cleanMessage], repoRoot, { timeout: 30000 });
@@ -595,6 +795,12 @@ async function commitGitChanges(cwd, { message = '', push = false } = {}) {
 module.exports = {
   getGitChanges,
   getFileDiff,
+  stageGitFile,
+  unstageGitFile,
+  stageAllGitFiles,
+  unstageAllGitFiles,
+  discardGitFile,
+  generateCommitMessage,
   commitGitChanges,
   pushGitChanges,
 };

@@ -208,6 +208,42 @@
         </select>
       </div>
 
+      <div class="field">
+        <label>Ukuran Default Mini CMD</label>
+        <select id="sel-cmd-size">
+          <option value="compact">Compact (600×360)</option>
+          <option value="normal">Normal (680×430)</option>
+          <option value="wide">Lebar (880×540)</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label>Mode &amp; Effort Default AGY CLI</label>
+        <div class="row">
+          <select id="sel-agy-mode" title="Mode eksekusi AGY (--mode)">
+            <option value="">Mode: Default</option>
+            <option value="auto">Mode: Auto</option>
+            <option value="plan">Mode: Plan</option>
+            <option value="accept-edits">Mode: Accept Edits</option>
+          </select>
+          <select id="sel-agy-effort" title="Reasoning effort AGY (--effort)">
+            <option value="">Effort: Default</option>
+            <option value="low">Effort: Low</option>
+            <option value="medium">Effort: Medium</option>
+            <option value="high">Effort: High</option>
+            <option value="max">Effort: Max</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>Persistensi Sesi Chat AGY</label>
+        <select id="sel-session-persist">
+          <option value="restart">Hanya saat Restart Miku Companion</option>
+          <option value="always">Selalu lanjutkan (termasuk setelah Keluar &amp; buka ulang)</option>
+        </select>
+      </div>
+
       <label class="check-row">
         <input type="checkbox" id="chk-ontop" />
         <span>Selalu tampil di atas jendela lain (Always on Top)</span>
@@ -215,7 +251,22 @@
 
       <label class="check-row">
         <input type="checkbox" id="chk-auto-resume" />
-        <span>Otomatis lanjutkan chat AGY terakhir saat restart</span>
+        <span>Aktifkan otomatis lanjutkan chat AGY terakhir</span>
+      </label>
+
+      <label class="check-row">
+        <input type="checkbox" id="chk-notify-sound" />
+        <span>Notifikasi suara (chime) saat AGY selesai / butuh konfirmasi</span>
+      </label>
+
+      <label class="check-row">
+        <input type="checkbox" id="chk-notify-bubble" />
+        <span>Tampilkan balon status singkat di atas mascot</span>
+      </label>
+
+      <label class="check-row">
+        <input type="checkbox" id="chk-launch-login" />
+        <span>Jalankan otomatis saat Windows menyala (Auto-Start)</span>
       </label>
     </div>
 
@@ -235,8 +286,15 @@
     const live2dHint = document.getElementById('live2d-hint');
     const chkEyeTrack = document.getElementById('chk-eyetrack');
     const selSize = document.getElementById('sel-size');
+    const selCmdSize = document.getElementById('sel-cmd-size');
+    const selAgyMode = document.getElementById('sel-agy-mode');
+    const selAgyEffort = document.getElementById('sel-agy-effort');
+    const selSessionPersist = document.getElementById('sel-session-persist');
     const chkOnTop = document.getElementById('chk-ontop');
     const chkAutoResume = document.getElementById('chk-auto-resume');
+    const chkNotifySound = document.getElementById('chk-notify-sound');
+    const chkNotifyBubble = document.getElementById('chk-notify-bubble');
+    const chkLaunchLogin = document.getElementById('chk-launch-login');
     const toast = document.getElementById('toast');
 
     async function load() {
@@ -247,8 +305,15 @@
       inpLive2dPath.value = cfg.live2dModelPath || '';
       chkEyeTrack.checked = cfg.eyeTracking !== false;
       selSize.value = cfg.mascotSize || 'normal';
+      selCmdSize.value = cfg.miniCmdSize || 'normal';
+      selAgyMode.value = cfg.miniCmdAgyMode || '';
+      selAgyEffort.value = cfg.miniCmdAgyEffort || '';
+      selSessionPersist.value = cfg.miniCmdSessionPersist === 'always' ? 'always' : 'restart';
       chkOnTop.checked = Boolean(cfg.alwaysOnTop);
       chkAutoResume.checked = cfg.miniCmdAutoResume !== false;
+      chkNotifySound.checked = cfg.notifySound !== false;
+      chkNotifyBubble.checked = cfg.notifyBubble !== false;
+      chkLaunchLogin.checked = Boolean(cfg.launchAtLogin);
 
       const src = cfg.resolvedSource === 'custom' ? 'Custom' : 'Auto-detect';
       const status = cfg.resolvedExists ? 'Terhubung' : 'Folder belum ditemukan';
@@ -311,8 +376,15 @@
         live2dModelPath: inpLive2dPath.value.trim(),
         eyeTracking: chkEyeTrack.checked,
         mascotSize: selSize.value,
+        miniCmdSize: selCmdSize.value,
+        miniCmdAgyMode: selAgyMode.value,
+        miniCmdAgyEffort: selAgyEffort.value,
+        miniCmdSessionPersist: selSessionPersist.value,
         alwaysOnTop: chkOnTop.checked,
         miniCmdAutoResume: chkAutoResume.checked,
+        notifySound: chkNotifySound.checked,
+        notifyBubble: chkNotifyBubble.checked,
+        launchAtLogin: chkLaunchLogin.checked,
       });
       await load();
       toast.classList.add('show');

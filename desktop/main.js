@@ -31,6 +31,12 @@ const { MiniCmdController } = require('./mini-cmd');
 const {
   getGitChanges,
   getFileDiff,
+  stageGitFile,
+  unstageGitFile,
+  stageAllGitFiles,
+  unstageAllGitFiles,
+  discardGitFile,
+  generateCommitMessage,
   commitGitChanges,
   pushGitChanges,
 } = require('./git-changes');
@@ -59,9 +65,24 @@ const MASCOT_SIZES = {
   large: { width: 345, height: 425 },
 };
 
-const BUBBLE_TERMINAL_WIDTH = 680;
+const MINI_CMD_SIZES = {
+  compact: { width: 600, height: 360, label: 'Compact (600×360)' },
+  normal: { width: 680, height: 430, label: 'Normal (680×430)' },
+  wide: { width: 880, height: 540, label: 'Lebar (880×540)' },
+};
+
+const QUICK_PROMPTS = [
+  { label: '/compact — Ringkas konteks chat', text: '/compact', submit: true },
+  { label: '/plan — Buat rencana sebelum coding', text: '/plan ', submit: false },
+  { label: '/grill-me — Wawancara klarifikasi desain', text: '/grill-me ', submit: false },
+  { label: '/boost — Mode analisis & verifikasi mendalam', text: '/boost ', submit: false },
+  { label: '/goal — Jalankan target tuntas otomatis', text: '/goal ', submit: false },
+  { type: 'separator' },
+  { label: 'Review perubahan Git saat ini', text: 'Review semua perubahan Git yang belum di-commit, cek potensi bug dan saran perbaikan.', submit: true },
+  { label: 'Jelaskan struktur & alur project ini', text: 'Jelaskan secara ringkas struktur folder dan alur utama project ini.', submit: true },
+];
+
 const BUBBLE_TERMINAL_HEADER_HEIGHT = 48;
-const MINI_CMD_HEIGHT = 430;
 const MINI_CMD_BORDER = 2;
 
 let config = null;
@@ -87,11 +108,15 @@ let lastChangesSummary = null;
 let lastChangesKey = '';
 let latestHeaderPayload = null;
 let trayIcon = null;
+let trayIcons = {};
 let activeConversationId = '';
 let activeConversationCwd = '';
 let awaitingNewConversation = false;
 let pendingResumeAfterRestart = null;
 let latestTokenUsage = null;
+let lastNotifyDoneMs = 0;
+let lastNotifyAskMs = 0;
+const tokenWarnedLevel = new Map();
 
 const CONVERSATION_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
 
@@ -108,7 +133,14 @@ if (!gotLock) {
   });
 }
 
-function createMikuTrayIcon() {
+function createMikuTrayIcon(state = 'idle') {
+  const palettes = {
+    idle: { ring: [0, 240, 255], side: [255, 60, 175], core: [0, 235, 225] },
+    thinking: { ring: [255, 200, 56], side: [244, 152, 66], core: [255, 215, 90] },
+    asking: { ring: [255, 78, 138], side: [244, 188, 102], core: [255, 110, 165] },
+    speaking: { ring: [74, 222, 128], side: [56, 189, 248], core: [110, 235, 160] },
+  };
+  const pal = palettes[state] || palettes.idle;
   const size = 32;
   const raw = Buffer.alloc(size * (size * 4 + 1));
   const cx = (size - 1) / 2;
@@ -126,13 +158,13 @@ function createMikuTrayIcon() {
       if (dist <= 14.8) {
         r = 10; g = 18; b = 36; a = 248;
         if (dist >= 11.8 && dist <= 14.4) {
-          r = 0; g = 240; b = 255; a = 255;
+          [r, g, b] = pal.ring; a = 255;
         }
         if (dist >= 8.2 && dist <= 10.2 && Math.abs(dx) > 5.5) {
-          r = 255; g = 60; b = 175; a = 255;
+          [r, g, b] = pal.side; a = 255;
         }
         if (dist <= 5.2) {
-          r = 0; g = 235; b = 225; a = 255;
+          [r, g, b] = pal.core; a = 255;
         }
         if (dist <= 2.3) {
           r = 255; g = 255; b = 255; a = 255;
@@ -236,6 +268,8 @@ function getAvatarConfigPayload() {
     live2dModelPath: model.path,
     live2dModelExists: model.exists,
     eyeTracking: config.eyeTracking !== false,
+    notifySound: config.notifySound !== false,
+    notifyBubble: config.notifyBubble !== false,
     theme,
     assistantName,
     sprites: getSpriteUrls(),
@@ -350,10 +384,47 @@ function getInitialMascotPosition(width, height) {
   };
 }
 
+function emitMascotEvent(payload) {
+  if (!payload || !mascotWin || mascotWin.isDestroyed()) return;
+  mascotWin.webContents.send('miku:event', {
+    sound: config ? config.notifySound !== false : true,
+    ...payload,
+  });
+}
+
 function setMascotState(state, statusText = '') {
   currentState = state;
   if (mascotWin && !mascotWin.isDestroyed()) {
     mascotWin.webContents.send('miku:state', { state, statusText });
+  }
+  if (tray) {
+    const icon = trayIcons[state] || trayIcons.idle || trayIcon;
+    if (icon) tray.setImage(icon);
+    const stateLabel = state === 'thinking'
+      ? (statusText || 'Sedang berpikir...')
+      : state === 'asking'
+        ? (statusText || 'Butuh konfirmasi!')
+        : state === 'speaking'
+          ? (statusText || 'Respon baru!')
+          : 'Siap';
+    tray.setToolTip(`MIKU Companion — ${stateLabel} (Ctrl+Shift+M)`);
+  }
+}
+
+function applyLaunchAtLogin(enabled) {
+  try {
+    const appRoot = path.resolve(__dirname, '..');
+    if (process.platform === 'win32') {
+      app.setLoginItemSettings({
+        openAtLogin: Boolean(enabled),
+        path: process.execPath,
+        args: app.isPackaged ? [] : [appRoot],
+      });
+    } else {
+      app.setLoginItemSettings({ openAtLogin: Boolean(enabled) });
+    }
+  } catch (err) {
+    console.error('[LoginItem] Failed to update auto-start:', err.message);
   }
 }
 
@@ -362,10 +433,25 @@ function clearDemoTimers() {
   demoTimers = [];
 }
 
+function getMiniCmdDimensions() {
+  const key = (config && config.miniCmdSize) || 'normal';
+  return MINI_CMD_SIZES[key] || MINI_CMD_SIZES.normal;
+}
+
 function getMiniCmdCwd() {
   const saved = (config && config.miniCmdCwd || '').trim();
   if (saved && fs.existsSync(saved)) return saved;
   return path.resolve(__dirname, '..');
+}
+
+function recordRecentCwd(dirPath) {
+  if (!config || !dirPath || !fs.existsSync(dirPath)) return;
+  const resolved = path.resolve(dirPath);
+  const key = normalizeCwdKey(resolved);
+  const existing = Array.isArray(config.miniCmdRecentCwds) ? config.miniCmdRecentCwds : [];
+  const next = [resolved, ...existing.filter((p) => p && normalizeCwdKey(p) !== key && fs.existsSync(p))].slice(0, 8);
+  config.miniCmdRecentCwds = next;
+  saveConfig(app.getPath('userData'), config);
 }
 
 function isValidConversationId(id) {
@@ -389,18 +475,67 @@ function conversationExistsInBrain(convId) {
   });
 }
 
-function rememberConversationId(convId, cwd = null) {
-  if (!isValidConversationId(convId)) return;
-  activeConversationId = convId.trim();
-  activeConversationCwd = cwd || (miniCmd && miniCmd.cwd) || getMiniCmdCwd();
-  awaitingNewConversation = false;
+function getSavedConversationId(cwd) {
+  const sessions = (config && config.miniCmdLastSessions && typeof config.miniCmdLastSessions === 'object')
+    ? config.miniCmdLastSessions
+    : {};
+  const id = sessions[normalizeCwdKey(cwd)];
+  return isValidConversationId(id) ? id.trim() : '';
 }
 
-function clearActiveConversation() {
+function rememberConversationId(convId, cwd = null) {
+  if (!isValidConversationId(convId)) return;
+  const cleanId = convId.trim();
+  const targetCwd = cwd || (miniCmd && miniCmd.cwd) || getMiniCmdCwd();
+  activeConversationId = cleanId;
+  activeConversationCwd = targetCwd;
+  awaitingNewConversation = false;
+
+  if (config && config.miniCmdSessionPersist === 'always') {
+    const key = normalizeCwdKey(targetCwd);
+    const sessions = (config.miniCmdLastSessions && typeof config.miniCmdLastSessions === 'object')
+      ? { ...config.miniCmdLastSessions }
+      : {};
+    if (sessions[key] !== cleanId) {
+      delete sessions[key];
+      sessions[key] = cleanId;
+      const keys = Object.keys(sessions);
+      if (keys.length > 20) {
+        for (const oldKey of keys.slice(0, keys.length - 20)) {
+          delete sessions[oldKey];
+        }
+      }
+      config.miniCmdLastSessions = sessions;
+      saveConfig(app.getPath('userData'), config);
+    }
+  }
+}
+
+function clearActiveConversation(cwd = null) {
   activeConversationId = '';
   activeConversationCwd = '';
   pendingResumeAfterRestart = null;
   latestTokenUsage = null;
+  if (config && config.miniCmdLastSessions && typeof config.miniCmdLastSessions === 'object') {
+    const key = normalizeCwdKey(cwd || getMiniCmdCwd());
+    if (config.miniCmdLastSessions[key]) {
+      const sessions = { ...config.miniCmdLastSessions };
+      delete sessions[key];
+      config.miniCmdLastSessions = sessions;
+      saveConfig(app.getPath('userData'), config);
+    }
+  }
+}
+
+function formatRelativeTime(ms) {
+  const diffSec = Math.max(0, Math.floor((Date.now() - (Number(ms) || 0)) / 1000));
+  if (diffSec < 60) return 'baru saja';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m lalu`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}j lalu`;
+  const days = Math.floor(hrs / 24);
+  return `${days}h lalu`;
 }
 
 function emitTokenUsageToBubble(usage) {
@@ -433,13 +568,13 @@ function computeTerminalLayout() {
     };
   }
 
-  const width = BUBBLE_TERMINAL_WIDTH;
+  const { width, height: cmdHeight } = getMiniCmdDimensions();
   const b = MINI_CMD_BORDER;
-  const totalH = headerH + MINI_CMD_HEIGHT + b;
+  const totalH = headerH + cmdHeight + b;
 
   const makeDockedRects = (x, y) => ({
     headerRect: { x, y, width, height: totalH },
-    cmdDipRect: { x: x + b, y: y + headerH, width: width - b * 2, height: MINI_CMD_HEIGHT },
+    cmdDipRect: { x: x + b, y: y + headerH, width: width - b * 2, height: cmdHeight },
   });
 
   if (terminalCustomPos) {
@@ -578,14 +713,17 @@ async function openMiniCmdMode({
 
   const ctrl = ensureMiniCmdController();
   const activeCwd = getMiniCmdCwd();
+  recordRecentCwd(activeCwd);
   const activeAutoYes = Boolean(config.miniCmdAutoYes);
+  const activeAgyMode = (config && config.miniCmdAgyMode) || '';
+  const activeAgyEffort = (config && config.miniCmdAgyEffort) || '';
   const { theme, assistantName } = getActiveThemeInfo();
   const { headerRect, cmdDipRect } = computeTerminalLayout();
 
   let resumeConversationId = '';
   let shouldContinueLast = false;
   if (newSession) {
-    clearActiveConversation();
+    clearActiveConversation(activeCwd);
     awaitingNewConversation = true;
   } else {
     awaitingNewConversation = false;
@@ -598,14 +736,17 @@ async function openMiniCmdMode({
       pendingResumeAfterRestart = null;
     }
 
-    const wantsResume = Boolean(resume || deferred);
+    const persistAlways = config.miniCmdAutoResume !== false && config.miniCmdSessionPersist === 'always';
+    const wantsResume = Boolean(resume || deferred || (!ctrl.hasSession && persistAlways));
     if (wantsResume) {
       const activeForCwd = (activeConversationId && normalizeCwdKey(activeConversationCwd) === normalizeCwdKey(activeCwd))
         ? activeConversationId
         : '';
+      const savedForCwd = persistAlways ? getSavedConversationId(activeCwd) : '';
       const candidate = (isValidConversationId(conversationId) ? conversationId.trim() : '')
         || (deferred && isValidConversationId(deferred.conversationId) ? deferred.conversationId.trim() : '')
-        || activeForCwd;
+        || activeForCwd
+        || savedForCwd;
 
       if (candidate && conversationExistsInBrain(candidate)) {
         resumeConversationId = candidate;
@@ -617,7 +758,13 @@ async function openMiniCmdMode({
     }
   }
 
-  const willSpawnFreshProcess = !ctrl.hasSession || shouldRestart || ctrl.cwd !== activeCwd || ctrl.autoYes !== activeAutoYes;
+  const willSpawnFreshProcess =
+    !ctrl.hasSession ||
+    shouldRestart ||
+    ctrl.cwd !== activeCwd ||
+    ctrl.autoYes !== activeAutoYes ||
+    ctrl.agyMode !== activeAgyMode ||
+    ctrl.agyEffort !== activeAgyEffort;
   if (newSession) {
     latestTokenUsage = null;
   } else if (resumeConversationId && watcher) {
@@ -634,9 +781,12 @@ async function openMiniCmdMode({
     title: `${assistantName} // MINI CMD`,
     cwd: activeCwd,
     cwdName: path.basename(activeCwd) || activeCwd,
-    loading: !ctrl.hasSession || shouldRestart || ctrl.autoYes !== activeAutoYes,
+    loading: willSpawnFreshProcess,
     fullscreen: terminalFullscreen,
     autoYes: activeAutoYes,
+    agyMode: activeAgyMode,
+    agyEffort: activeAgyEffort,
+    miniCmdSize: config.miniCmdSize || 'normal',
     changesCount: (lastChangesSummary && lastChangesSummary.cwd === activeCwd && lastChangesSummary.isRepo)
       ? lastChangesSummary.totalCount
       : 0,
@@ -659,6 +809,8 @@ async function openMiniCmdMode({
     topmost: Boolean(config.alwaysOnTop),
     restart: shouldRestart,
     autoYes: activeAutoYes,
+    agyMode: activeAgyMode,
+    agyEffort: activeAgyEffort,
     resumeConversationId,
     continueLast: shouldContinueLast,
     theme,
@@ -754,9 +906,10 @@ function createMascotWindow() {
 }
 
 function createBubbleWindow() {
+  const { width, height } = getMiniCmdDimensions();
   bubbleWin = new BrowserWindow({
-    width: BUBBLE_TERMINAL_WIDTH,
-    height: BUBBLE_TERMINAL_HEADER_HEIGHT + MINI_CMD_HEIGHT + MINI_CMD_BORDER,
+    width,
+    height: BUBBLE_TERMINAL_HEADER_HEIGHT + height + MINI_CMD_BORDER,
     transparent: true,
     frame: false,
     hasShadow: false,
@@ -796,8 +949,8 @@ function openSettingsWindow() {
   }
 
   settingsWin = new BrowserWindow({
-    width: 465,
-    height: 550,
+    width: 480,
+    height: 640,
     resizable: true,
     frame: false,
     backgroundColor: '#0A1022',
@@ -963,7 +1116,13 @@ function startAgyWatcher() {
         clearTimeout(speakReturnTimer);
         speakReturnTimer = null;
       }
-      setMascotState('asking', item.isPermission ? 'Butuh konfirmasi!' : 'Ada pertanyaan!');
+      const askMsg = item.isPermission ? 'Butuh konfirmasi izin!' : 'Ada pertanyaan nih!';
+      setMascotState('asking', askMsg);
+      const now = Date.now();
+      if (now - lastNotifyAskMs > 2000) {
+        lastNotifyAskMs = now;
+        emitMascotEvent({ type: 'ask', text: askMsg });
+      }
     },
     onResponseReceived: (item) => {
       trackWatcherConversation(item);
@@ -971,6 +1130,13 @@ function startAgyWatcher() {
       setMascotState('speaking', 'Respon baru!');
       if (terminalMode || (changesWin && !changesWin.isDestroyed())) {
         refreshGitChanges();
+      }
+      const now = Date.now();
+      if (!item.hasToolCalls && now - lastNotifyDoneMs > 2500) {
+        lastNotifyDoneMs = now;
+        const cnt = lastChangesSummary && lastChangesSummary.isRepo ? lastChangesSummary.totalCount : 0;
+        const doneText = cnt > 0 ? `Selesai! ${cnt} file berubah` : 'Respon AGY selesai!';
+        emitMascotEvent({ type: 'done', text: doneText });
       }
       if (speakReturnTimer) clearTimeout(speakReturnTimer);
       speakReturnTimer = setTimeout(() => {
@@ -982,6 +1148,19 @@ function startAgyWatcher() {
       if (miniCmd && miniCmd.hasSession) {
         trackWatcherConversation(usage);
         emitTokenUsageToBubble(usage);
+        const pct = Number(usage.contextPercent) || 0;
+        const convKey = usage.conversationId || 'default';
+        const prevLevel = tokenWarnedLevel.get(convKey) || 0;
+        const nextLevel = pct >= 92 ? 92 : (pct >= 80 ? 80 : 0);
+        if (nextLevel > prevLevel) {
+          tokenWarnedLevel.set(convKey, nextLevel);
+          emitMascotEvent({
+            type: 'token-warn',
+            text: `Context ${pct.toFixed(0)}% — klik untuk /compact`,
+          });
+        } else if (pct < 70 && prevLevel > 0) {
+          tokenWarnedLevel.set(convKey, 0);
+        }
       }
     },
   });
@@ -1216,6 +1395,234 @@ function refreshTrayMenu() {
   tray.setContextMenu(Menu.buildFromTemplate(buildMenuTemplate()));
 }
 
+function applyMiniCmdSize(sizeKey) {
+  if (!MINI_CMD_SIZES[sizeKey]) return;
+  config.miniCmdSize = sizeKey;
+  saveConfig(app.getPath('userData'), config);
+  if (terminalMode && !terminalFullscreen) {
+    syncTerminalBounds({ focus: true });
+  }
+  if (latestHeaderPayload) {
+    latestHeaderPayload = { ...latestHeaderPayload, miniCmdSize: sizeKey };
+    if (bubbleWin && !bubbleWin.isDestroyed()) {
+      bubbleWin.webContents.send('bubble:update', latestHeaderPayload);
+    }
+  }
+  refreshTrayMenu();
+}
+
+async function applyAgyPreset({ agyMode, agyEffort } = {}) {
+  let changed = false;
+  if (agyMode !== undefined && agyMode !== config.miniCmdAgyMode) {
+    config.miniCmdAgyMode = ['auto', 'plan', 'accept-edits'].includes(agyMode) ? agyMode : '';
+    changed = true;
+  }
+  if (agyEffort !== undefined && agyEffort !== config.miniCmdAgyEffort) {
+    config.miniCmdAgyEffort = ['low', 'medium', 'high', 'xhigh', 'max'].includes(agyEffort) ? agyEffort : '';
+    changed = true;
+  }
+  if (!changed) return;
+  saveConfig(app.getPath('userData'), config);
+  if (terminalMode) {
+    await openMiniCmdMode({
+      restart: true,
+      resume: config.miniCmdAutoResume !== false,
+      continueLast: config.miniCmdAutoResume !== false,
+    });
+  } else if (latestHeaderPayload) {
+    latestHeaderPayload = {
+      ...latestHeaderPayload,
+      agyMode: config.miniCmdAgyMode,
+      agyEffort: config.miniCmdAgyEffort,
+    };
+    if (bubbleWin && !bubbleWin.isDestroyed()) {
+      bubbleWin.webContents.send('bubble:update', latestHeaderPayload);
+    }
+  }
+}
+
+async function switchMiniCmdCwd(targetDir) {
+  if (!targetDir || !fs.existsSync(targetDir)) return { canceled: true };
+  recordRecentCwd(targetDir);
+  if (terminalMode) {
+    await openMiniCmdMode({ restart: true, cwd: targetDir });
+  } else {
+    config.miniCmdCwd = targetDir;
+    saveConfig(app.getPath('userData'), config);
+  }
+  await refreshGitChanges({ forceEmit: true });
+  return { canceled: false, path: targetDir };
+}
+
+async function pickMiniCmdCwdDialog(parentOverride = null) {
+  const parent = parentOverride
+    || ((changesWin && !changesWin.isDestroyed() && changesWin.isFocused())
+      ? changesWin
+      : (bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible() ? bubbleWin : mascotWin));
+  const res = await dialog.showOpenDialog(parent, {
+    title: 'Pilih Folder Kerja untuk Mini Terminal & Git Changes',
+    defaultPath: getMiniCmdCwd(),
+    properties: ['openDirectory'],
+  });
+  if (res.canceled || !res.filePaths[0]) return { canceled: true };
+  return switchMiniCmdCwd(res.filePaths[0]);
+}
+
+function showCwdMenu(parentWin = null) {
+  const win = parentWin || (bubbleWin && !bubbleWin.isDestroyed() ? bubbleWin : mascotWin);
+  if (!win || win.isDestroyed()) return;
+  const activeCwd = getMiniCmdCwd();
+  const activeKey = normalizeCwdKey(activeCwd);
+  const recent = (Array.isArray(config.miniCmdRecentCwds) ? config.miniCmdRecentCwds : [])
+    .filter((p) => p && fs.existsSync(p));
+  if (!recent.some((p) => normalizeCwdKey(p) === activeKey)) {
+    recent.unshift(activeCwd);
+  }
+
+  const template = [
+    { label: 'Folder Proyek Terakhir', enabled: false },
+    ...recent.slice(0, 8).map((dir) => {
+      const name = path.basename(dir) || dir;
+      const shortPath = dir.length > 44 ? '…' + dir.slice(-42) : dir;
+      return {
+        label: `${name}  —  ${shortPath}`,
+        type: 'radio',
+        checked: normalizeCwdKey(dir) === activeKey,
+        click: () => {
+          if (normalizeCwdKey(dir) !== activeKey) {
+            switchMiniCmdCwd(dir);
+          }
+        },
+      };
+    }),
+    { type: 'separator' },
+    {
+      label: 'Pilih Folder Lain... (Browse)',
+      click: () => pickMiniCmdCwdDialog(win),
+    },
+    ...(recent.length > 1
+      ? [
+          {
+            label: 'Bersihkan Riwayat Folder',
+            click: () => {
+              config.miniCmdRecentCwds = [activeCwd];
+              saveConfig(app.getPath('userData'), config);
+            },
+          },
+        ]
+      : []),
+  ];
+  Menu.buildFromTemplate(template).popup({ window: win });
+}
+
+function showSessionsMenu(parentWin = null) {
+  const win = parentWin || (bubbleWin && !bubbleWin.isDestroyed() ? bubbleWin : mascotWin);
+  if (!win || win.isDestroyed()) return;
+  const sessions = watcher ? watcher.listRecentConversations(12) : [];
+  const activeId = activeConversationId || '';
+
+  const template = [
+    { label: 'Riwayat Sesi Chat AGY', enabled: false },
+    {
+      label: '+ Mulai Chat Baru',
+      click: () => openMiniCmdMode({ restart: true, newSession: true }),
+    },
+    { type: 'separator' },
+  ];
+
+  if (sessions.length === 0) {
+    template.push({ label: '(Belum ada riwayat percakapan)', enabled: false });
+  } else {
+    for (const s of sessions) {
+      const timeTag = formatRelativeTime(s.mtimeMs);
+      const label = `${s.title}  (${timeTag})`;
+      template.push({
+        label: label.replace(/&/g, '&&'),
+        type: 'radio',
+        checked: Boolean(activeId && activeId === s.id),
+        click: () => {
+          openMiniCmdMode({
+            restart: true,
+            resume: true,
+            conversationId: s.id,
+          });
+        },
+      });
+    }
+  }
+
+  Menu.buildFromTemplate(template).popup({ window: win });
+}
+
+function showToolsMenu(parentWin = null) {
+  const win = parentWin || (bubbleWin && !bubbleWin.isDestroyed() ? bubbleWin : mascotWin);
+  if (!win || win.isDestroyed()) return;
+  const curSize = config.miniCmdSize || 'normal';
+  const curMode = config.miniCmdAgyMode || '';
+  const curEffort = config.miniCmdAgyEffort || '';
+
+  const template = [
+    { label: 'Quick Prompts (Kirim ke Mini CMD)', enabled: false },
+    ...QUICK_PROMPTS.map((item) =>
+      item.type === 'separator'
+        ? { type: 'separator' }
+        : {
+            label: item.label,
+            enabled: Boolean(miniCmd && miniCmd.hasSession),
+            click: async () => {
+              if (!terminalMode) await openMiniCmdMode();
+              if (miniCmd && miniCmd.hasSession) {
+                await miniCmd.sendText(item.text, { submit: item.submit !== false });
+              }
+            },
+          }
+    ),
+    { type: 'separator' },
+    {
+      label: 'Ukuran Mini CMD',
+      submenu: [
+        ...Object.entries(MINI_CMD_SIZES).map(([key, info]) => ({
+          label: info.label,
+          type: 'radio',
+          checked: curSize === key,
+          click: () => applyMiniCmdSize(key),
+        })),
+        { type: 'separator' },
+        {
+          label: 'Reset Posisi Mini CMD',
+          click: () => {
+            terminalCustomPos = null;
+            config.miniCmdCustomPos = null;
+            saveConfig(app.getPath('userData'), config);
+            if (terminalMode && !terminalFullscreen) syncTerminalBounds({ focus: true });
+          },
+        },
+      ],
+    },
+    {
+      label: `Mode AGY${curMode ? ` (${curMode})` : ''}`,
+      submenu: [
+        { label: 'Default (AGY)', type: 'radio', checked: curMode === '', click: () => applyAgyPreset({ agyMode: '' }) },
+        { label: 'Auto', type: 'radio', checked: curMode === 'auto', click: () => applyAgyPreset({ agyMode: 'auto' }) },
+        { label: 'Plan', type: 'radio', checked: curMode === 'plan', click: () => applyAgyPreset({ agyMode: 'plan' }) },
+        { label: 'Accept Edits', type: 'radio', checked: curMode === 'accept-edits', click: () => applyAgyPreset({ agyMode: 'accept-edits' }) },
+      ],
+    },
+    {
+      label: `Effort AGY${curEffort ? ` (${curEffort})` : ''}`,
+      submenu: [
+        { label: 'Default (AGY)', type: 'radio', checked: curEffort === '', click: () => applyAgyPreset({ agyEffort: '' }) },
+        { label: 'Low', type: 'radio', checked: curEffort === 'low', click: () => applyAgyPreset({ agyEffort: 'low' }) },
+        { label: 'Medium', type: 'radio', checked: curEffort === 'medium', click: () => applyAgyPreset({ agyEffort: 'medium' }) },
+        { label: 'High', type: 'radio', checked: curEffort === 'high', click: () => applyAgyPreset({ agyEffort: 'high' }) },
+        { label: 'Max', type: 'radio', checked: curEffort === 'max', click: () => applyAgyPreset({ agyEffort: 'max' }) },
+      ],
+    },
+  ];
+
+  Menu.buildFromTemplate(template).popup({ window: win });
+}
+
 function createTray(icon) {
   tray = new Tray(icon);
   tray.setToolTip('MIKU Anime Companion & Mini CMD untuk AGY CLI (Ctrl+Shift+M)');
@@ -1230,25 +1637,26 @@ function setupIPC() {
   ipcMain.on('minicmd:toggle', () => toggleMiniCmd());
   ipcMain.on('minicmd:hide', () => hideMiniCmd());
   ipcMain.handle('minicmd:open', (_, opts) => openMiniCmdMode(opts || {}));
-  ipcMain.handle('minicmd:pick-cwd', async () => {
-    const parent = (changesWin && !changesWin.isDestroyed() && changesWin.isFocused())
-      ? changesWin
-      : (bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible() ? bubbleWin : mascotWin);
-    const res = await dialog.showOpenDialog(parent, {
-      title: 'Pilih Folder Kerja untuk Mini Terminal & Git Changes',
-      defaultPath: getMiniCmdCwd(),
-      properties: ['openDirectory'],
-    });
-    if (res.canceled || !res.filePaths[0]) return { canceled: true };
-    const picked = res.filePaths[0];
-    if (terminalMode) {
-      await openMiniCmdMode({ restart: true, cwd: picked });
-    } else {
-      config.miniCmdCwd = picked;
-      saveConfig(app.getPath('userData'), config);
-    }
-    await refreshGitChanges({ forceEmit: true });
-    return { canceled: false, path: picked };
+  ipcMain.handle('minicmd:pick-cwd', () => pickMiniCmdCwdDialog());
+  ipcMain.on('minicmd:show-cwd-menu', (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    showCwdMenu(win);
+  });
+  ipcMain.on('minicmd:show-sessions-menu', (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    showSessionsMenu(win);
+  });
+  ipcMain.on('minicmd:show-tools-menu', (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    showToolsMenu(win);
+  });
+  ipcMain.handle('minicmd:send-text', async (_, payload) => {
+    const text = payload && typeof payload.text === 'string' ? payload.text : '';
+    const submit = payload && payload.submit !== false;
+    if (!text) return { ok: false };
+    if (!terminalMode) await openMiniCmdMode();
+    if (!miniCmd || !miniCmd.hasSession) return { ok: false };
+    return miniCmd.sendText(text, { submit });
   });
 
   ipcMain.on('changes:toggle', () => toggleChangesWindow());
@@ -1260,13 +1668,72 @@ function setupIPC() {
     const { filePath, status } = payload || {};
     return getFileDiff(getMiniCmdCwd(), filePath, { status });
   });
+  ipcMain.handle('changes:stage-file', async (_, filePath) => {
+    if (gitActionBusy) return { ok: false, error: 'Operasi Git lain sedang berjalan.' };
+    gitActionBusy = true;
+    try {
+      return await stageGitFile(getMiniCmdCwd(), filePath);
+    } finally {
+      gitActionBusy = false;
+      await refreshGitChanges({ forceEmit: true });
+    }
+  });
+  ipcMain.handle('changes:unstage-file', async (_, filePath) => {
+    if (gitActionBusy) return { ok: false, error: 'Operasi Git lain sedang berjalan.' };
+    gitActionBusy = true;
+    try {
+      return await unstageGitFile(getMiniCmdCwd(), filePath);
+    } finally {
+      gitActionBusy = false;
+      await refreshGitChanges({ forceEmit: true });
+    }
+  });
+  ipcMain.handle('changes:stage-all', async () => {
+    if (gitActionBusy) return { ok: false, error: 'Operasi Git lain sedang berjalan.' };
+    gitActionBusy = true;
+    try {
+      return await stageAllGitFiles(getMiniCmdCwd());
+    } finally {
+      gitActionBusy = false;
+      await refreshGitChanges({ forceEmit: true });
+    }
+  });
+  ipcMain.handle('changes:unstage-all', async () => {
+    if (gitActionBusy) return { ok: false, error: 'Operasi Git lain sedang berjalan.' };
+    gitActionBusy = true;
+    try {
+      return await unstageAllGitFiles(getMiniCmdCwd());
+    } finally {
+      gitActionBusy = false;
+      await refreshGitChanges({ forceEmit: true });
+    }
+  });
+  ipcMain.handle('changes:discard-file', async (_, payload) => {
+    if (gitActionBusy) return { ok: false, error: 'Operasi Git lain sedang berjalan.' };
+    gitActionBusy = true;
+    try {
+      const { filePath, status } = payload || {};
+      return await discardGitFile(getMiniCmdCwd(), filePath, { status });
+    } finally {
+      gitActionBusy = false;
+      await refreshGitChanges({ forceEmit: true });
+    }
+  });
+  ipcMain.handle('changes:generate-commit-msg', () => generateCommitMessage(getMiniCmdCwd()));
   ipcMain.handle('changes:commit', async (_, payload) => {
     if (gitActionBusy) {
       return { ok: false, error: 'Operasi Git lain sedang berjalan.' };
     }
     gitActionBusy = true;
     try {
-      return await commitGitChanges(getMiniCmdCwd(), payload || {});
+      const res = await commitGitChanges(getMiniCmdCwd(), payload || {});
+      if (res && res.ok) {
+        emitMascotEvent({
+          type: 'celebrate',
+          text: res.pushed ? 'Commit & Push berhasil! ✨' : 'Commit berhasil! ✨',
+        });
+      }
+      return res;
     } finally {
       gitActionBusy = false;
       await refreshGitChanges({ forceEmit: true });
@@ -1278,7 +1745,14 @@ function setupIPC() {
     }
     gitActionBusy = true;
     try {
-      return await pushGitChanges(getMiniCmdCwd());
+      const res = await pushGitChanges(getMiniCmdCwd());
+      if (res && res.ok) {
+        emitMascotEvent({
+          type: 'celebrate',
+          text: 'Push ke remote berhasil! ✨',
+        });
+      }
+      return res;
     } finally {
       gitActionBusy = false;
       await refreshGitChanges({ forceEmit: true });
@@ -1318,6 +1792,11 @@ function setupIPC() {
     terminalCustomPos = { x: b.x + Math.round(dx || 0), y: b.y + Math.round(dy || 0) };
     syncTerminalBounds();
   });
+  ipcMain.on('minicmd:drag-end', () => {
+    if (!terminalCustomPos) return;
+    config.miniCmdCustomPos = { x: terminalCustomPos.x, y: terminalCustomPos.y };
+    saveConfig(app.getPath('userData'), config);
+  });
 
   ipcMain.on('miku:move-mascot', (_, { x, y }) => {
     if (!mascotWin || mascotWin.isDestroyed()) return;
@@ -1332,6 +1811,9 @@ function setupIPC() {
     if (!mascotWin || mascotWin.isDestroyed()) return;
     const [x, y] = mascotWin.getPosition();
     config.mascotPos = { x, y };
+    if (terminalCustomPos === null && config.miniCmdCustomPos) {
+      config.miniCmdCustomPos = null;
+    }
     saveConfig(app.getPath('userData'), config);
   });
 
@@ -1359,6 +1841,9 @@ function setupIPC() {
       loading: false,
       fullscreen: terminalFullscreen,
       autoYes: Boolean(config.miniCmdAutoYes),
+      agyMode: config.miniCmdAgyMode || '',
+      agyEffort: config.miniCmdAgyEffort || '',
+      miniCmdSize: config.miniCmdSize || 'normal',
       changesCount: (lastChangesSummary && lastChangesSummary.cwd === activeCwd && lastChangesSummary.isRepo)
         ? lastChangesSummary.totalCount
         : 0,
@@ -1390,10 +1875,16 @@ function setupIPC() {
   ipcMain.handle('settings:save', (_, partial) => {
     const prevAlwaysOnTop = config.alwaysOnTop;
     const prevSize = config.mascotSize;
+    const prevCmdSize = config.miniCmdSize;
+    const prevAgyMode = config.miniCmdAgyMode;
+    const prevAgyEffort = config.miniCmdAgyEffort;
     const prevBrainDir = config.agyBrainDir;
     const prevAvatarMode = config.avatarMode;
     const prevLive2dPath = config.live2dModelPath;
     const prevEyeTracking = config.eyeTracking;
+    const prevNotifySound = config.notifySound;
+    const prevNotifyBubble = config.notifyBubble;
+    const prevLaunchAtLogin = config.launchAtLogin;
     config = { ...config, ...partial };
     saveConfig(app.getPath('userData'), config);
 
@@ -1403,6 +1894,27 @@ function setupIPC() {
     if (partial.mascotSize !== undefined && partial.mascotSize !== prevSize) {
       applyMascotSize(partial.mascotSize);
     }
+    if (partial.miniCmdSize !== undefined && partial.miniCmdSize !== prevCmdSize) {
+      applyMiniCmdSize(partial.miniCmdSize);
+    }
+    if (
+      (partial.miniCmdAgyMode !== undefined && partial.miniCmdAgyMode !== prevAgyMode) ||
+      (partial.miniCmdAgyEffort !== undefined && partial.miniCmdAgyEffort !== prevAgyEffort)
+    ) {
+      if (latestHeaderPayload) {
+        latestHeaderPayload = {
+          ...latestHeaderPayload,
+          agyMode: config.miniCmdAgyMode || '',
+          agyEffort: config.miniCmdAgyEffort || '',
+        };
+        if (bubbleWin && !bubbleWin.isDestroyed()) {
+          bubbleWin.webContents.send('bubble:update', latestHeaderPayload);
+        }
+      }
+    }
+    if (partial.launchAtLogin !== undefined && partial.launchAtLogin !== prevLaunchAtLogin) {
+      applyLaunchAtLogin(partial.launchAtLogin);
+    }
     if (partial.agyBrainDir !== undefined && partial.agyBrainDir !== prevBrainDir && watcher) {
       const resolved = resolveBrainDirs(config);
       watcher.setDirs(resolved.dirs);
@@ -1410,7 +1922,9 @@ function setupIPC() {
     if (
       partial.avatarMode !== prevAvatarMode ||
       partial.live2dModelPath !== prevLive2dPath ||
-      partial.eyeTracking !== prevEyeTracking
+      partial.eyeTracking !== prevEyeTracking ||
+      partial.notifySound !== prevNotifySound ||
+      partial.notifyBubble !== prevNotifyBubble
     ) {
       broadcastAvatarConfig();
       refreshTrayMenu();
@@ -1494,12 +2008,28 @@ function setupIPC() {
 
 app.whenReady().then(() => {
   config = loadConfig(app.getPath('userData'));
+  if (
+    config.miniCmdCustomPos &&
+    typeof config.miniCmdCustomPos.x === 'number' &&
+    typeof config.miniCmdCustomPos.y === 'number'
+  ) {
+    terminalCustomPos = { x: config.miniCmdCustomPos.x, y: config.miniCmdCustomPos.y };
+  }
   const pendingRestart = config.pendingRestartSession;
   if (pendingRestart) {
     config.pendingRestartSession = null;
     saveConfig(app.getPath('userData'), config);
   }
-  trayIcon = createMikuTrayIcon();
+  trayIcons = {
+    idle: createMikuTrayIcon('idle'),
+    thinking: createMikuTrayIcon('thinking'),
+    asking: createMikuTrayIcon('asking'),
+    speaking: createMikuTrayIcon('speaking'),
+  };
+  trayIcon = trayIcons.idle;
+  if (config.launchAtLogin) {
+    applyLaunchAtLogin(true);
+  }
 
   cleanupLegacyHook();
   registerAssetProtocol();
@@ -1541,6 +2071,15 @@ app.whenReady().then(() => {
     });
     globalShortcut.register('CommandOrControl+Shift+G', () => {
       toggleChangesWindow();
+    });
+    globalShortcut.register('CommandOrControl+Shift+P', () => {
+      if (terminalMode && bubbleWin && !bubbleWin.isDestroyed()) {
+        showToolsMenu(bubbleWin);
+      } else {
+        openMiniCmdMode().then(() => {
+          if (bubbleWin && !bubbleWin.isDestroyed()) showToolsMenu(bubbleWin);
+        });
+      }
     });
   } catch (err) {
     console.error('[Shortcut] Failed to register global shortcuts:', err.message);
