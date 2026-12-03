@@ -156,17 +156,21 @@
       gap: 5px;
       transition: all 0.14s;
     }
-    .btn:hover {
+    .btn:hover:not(:disabled) {
       border-color: var(--accent);
       color: var(--accent);
       background: var(--accent-soft);
+    }
+    .btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
     }
     .btn.active {
       border-color: var(--accent);
       color: var(--accent);
       background: var(--accent-soft);
     }
-    .btn.close:hover {
+    .btn.close:hover:not(:disabled) {
       border-color: #FB7185;
       color: #FECDD3;
       background: rgba(251, 113, 133, 0.22);
@@ -357,6 +361,108 @@
       border-radius: 3px;
       background: rgba(74, 222, 128, 0.15);
       color: var(--st-a);
+    }
+
+    /* Commit & Push Panel */
+    .commit-panel {
+      border-top: 1px solid var(--border);
+      padding: 8px;
+      background: rgba(0, 0, 0, 0.22);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .commit-input {
+      width: 100%;
+      min-height: 54px;
+      max-height: 110px;
+      resize: vertical;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: rgba(6, 9, 22, 0.78);
+      color: var(--text);
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      font-size: 12px;
+      line-height: 1.4;
+      outline: none;
+      user-select: text;
+    }
+    .commit-input:focus {
+      border-color: var(--accent);
+    }
+    .commit-input::placeholder {
+      color: var(--muted);
+    }
+    .commit-input:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .commit-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .commit-row {
+      display: flex;
+      gap: 5px;
+    }
+    .btn-commit {
+      height: 29px;
+      flex: 1;
+      justify-content: center;
+      white-space: nowrap;
+    }
+    .btn-commit.primary {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .btn-commit.primary:hover:not(:disabled) {
+      border-color: var(--accent);
+      background: rgba(244, 188, 102, 0.26);
+    }
+    body[data-theme="miku"] .btn-commit.primary:hover:not(:disabled) {
+      background: rgba(0, 232, 255, 0.24);
+    }
+    .btn-commit.push-ready {
+      border-color: rgba(74, 222, 128, 0.52);
+      background: rgba(74, 222, 128, 0.12);
+      color: var(--st-a);
+    }
+    .btn-commit.push-ready:hover:not(:disabled) {
+      border-color: var(--st-a);
+      background: rgba(74, 222, 128, 0.22);
+      color: #DCFCE7;
+    }
+    .commit-feedback {
+      display: none;
+      font-size: 11px;
+      line-height: 1.38;
+      padding: 5px 8px;
+      border-radius: 6px;
+      word-break: break-word;
+      user-select: text;
+      max-height: 76px;
+      overflow-y: auto;
+    }
+    .commit-feedback.show { display: block; }
+    .commit-feedback.info {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent-border);
+    }
+    .commit-feedback.ok {
+      background: rgba(74, 222, 128, 0.14);
+      color: var(--st-a);
+      border: 1px solid rgba(74, 222, 128, 0.35);
+    }
+    .commit-feedback.err {
+      background: rgba(251, 113, 133, 0.15);
+      color: #FECDD3;
+      border: 1px solid rgba(251, 113, 133, 0.4);
     }
 
     /* Right Panel: Diff Viewer */
@@ -563,6 +669,17 @@
           </div>
         </div>
         <div id="file-list" class="file-list"></div>
+        <div id="commit-panel" class="commit-panel" style="display: none;">
+          <textarea id="inp-commit-msg" class="commit-input" rows="2" placeholder="Pesan commit... (Ctrl+Enter = Commit & Push)"></textarea>
+          <div class="commit-actions">
+            <button id="btn-commit-push" class="btn btn-commit primary" title="Stage semua perubahan, commit, lalu push (Ctrl+Enter)">↑ Commit &amp; Push</button>
+            <div class="commit-row">
+              <button id="btn-commit" class="btn btn-commit" title="Stage semua perubahan lalu commit lokal">✓ Commit</button>
+              <button id="btn-push" class="btn btn-commit" title="Push commit lokal ke remote">↑ Push</button>
+            </div>
+          </div>
+          <div id="commit-feedback" class="commit-feedback"></div>
+        </div>
       </aside>
 
       <main class="diff-pane">
@@ -589,7 +706,7 @@
 
     <div class="statusbar">
       <div><span class="live-dot"></span><span id="status-left">Auto-sync aktif (setiap 2 detik)</span></div>
-      <div id="status-right">↑↓ Pilih file • F5 Refresh • Esc Tutup</div>
+      <div id="status-right">↑↓ Pilih file • Ctrl+Enter Commit &amp; Push • F5 Refresh • Esc Tutup</div>
     </div>
   </div>
 
@@ -618,6 +735,13 @@
     const cntAdd = document.getElementById('cnt-add');
     const cntD = document.getElementById('cnt-d');
 
+    const commitPanel = document.getElementById('commit-panel');
+    const inpCommitMsg = document.getElementById('inp-commit-msg');
+    const btnCommitPush = document.getElementById('btn-commit-push');
+    const btnCommit = document.getElementById('btn-commit');
+    const btnPush = document.getElementById('btn-push');
+    const commitFeedback = document.getElementById('commit-feedback');
+
     let latestSummary = null;
     let activeFilter = 'ALL';
     let searchQuery = '';
@@ -626,6 +750,9 @@
     let wrapLines = false;
     let lastDiffSignature = '';
     let loadingDiffToken = 0;
+    let gitBusy = false;
+    let activeGitOp = null;
+    let feedbackTimer = null;
 
     const STATUS_LABELS = {
       M: 'Diubah',
@@ -854,6 +981,146 @@
         </div>`;
     }
 
+    function showCommitFeedback(kind, text, autoHideMs = 0) {
+      if (feedbackTimer) {
+        clearTimeout(feedbackTimer);
+        feedbackTimer = null;
+      }
+      if (!text) {
+        commitFeedback.className = 'commit-feedback';
+        commitFeedback.textContent = '';
+        return;
+      }
+      commitFeedback.className = `commit-feedback show ${kind}`;
+      commitFeedback.textContent = text;
+      if (autoHideMs > 0) {
+        feedbackTimer = setTimeout(() => {
+          commitFeedback.className = 'commit-feedback';
+          commitFeedback.textContent = '';
+          feedbackTimer = null;
+        }, autoHideMs);
+      }
+    }
+
+    function updateCommitControls() {
+      if (!latestSummary || !latestSummary.isRepo) {
+        commitPanel.style.display = 'none';
+        return;
+      }
+      commitPanel.style.display = 'flex';
+
+      const fileCount = (latestSummary.files || []).length;
+      const hasChanges = fileCount > 0;
+      const hasConflict = Boolean(latestSummary.counts && latestSummary.counts.C > 0);
+      const hasRemote = Boolean(latestSummary.hasRemote);
+      const hasHead = Boolean(latestSummary.hasHead);
+      const isDetached = latestSummary.branch === 'HEAD';
+      const ahead = Number(latestSummary.ahead) || 0;
+      const canPushNow = hasHead && hasRemote && !isDetached;
+
+      inpCommitMsg.disabled = gitBusy || !hasChanges;
+      btnCommit.disabled = gitBusy || !hasChanges || hasConflict;
+      btnCommitPush.disabled = gitBusy || !hasChanges || hasConflict || !hasRemote || isDetached;
+      btnPush.disabled = gitBusy || !canPushNow;
+
+      btnCommitPush.textContent = activeGitOp === 'commit-push' ? '⏳ Commit & Push...' : '↑ Commit & Push';
+      btnCommit.textContent = activeGitOp === 'commit' ? '⏳ Commit...' : '✓ Commit';
+      btnPush.textContent = activeGitOp === 'push'
+        ? '⏳ Push...'
+        : (ahead > 0 ? `↑ Push (${ahead})` : '↑ Push');
+      btnPush.classList.toggle('push-ready', !gitBusy && canPushNow && (ahead > 0 || !latestSummary.upstream));
+
+      if (hasConflict) {
+        btnCommit.title = 'Selesaikan konflik merge terlebih dahulu';
+        btnCommitPush.title = 'Selesaikan konflik merge terlebih dahulu';
+      } else if (!hasChanges) {
+        btnCommit.title = 'Tidak ada perubahan untuk di-commit';
+        btnCommitPush.title = 'Tidak ada perubahan untuk di-commit';
+      } else {
+        btnCommit.title = 'Stage semua perubahan lalu commit lokal';
+        btnCommitPush.title = !hasRemote
+          ? 'Remote Git belum dikonfigurasi'
+          : isDetached
+            ? 'Tidak bisa push pada detached HEAD'
+            : 'Stage semua perubahan, commit, lalu push (Ctrl+Enter)';
+      }
+
+      if (!hasRemote) {
+        btnPush.title = 'Remote Git belum dikonfigurasi';
+      } else if (!hasHead) {
+        btnPush.title = 'Belum ada commit untuk di-push';
+      } else if (isDetached) {
+        btnPush.title = 'Tidak bisa push pada detached HEAD';
+      } else if (ahead > 0) {
+        btnPush.title = `Push ${ahead} commit ke ${latestSummary.upstream || 'remote'}`;
+      } else if (!latestSummary.upstream) {
+        btnPush.title = `Publish branch ${latestSummary.branch} ke remote`;
+      } else {
+        btnPush.title = `Push ke ${latestSummary.upstream}`;
+      }
+    }
+
+    async function runCommit(withPush) {
+      if (gitBusy || !latestSummary || !latestSummary.isRepo) return;
+      const message = inpCommitMsg.value.trim();
+      if (!message) {
+        showCommitFeedback('err', 'Pesan commit wajib diisi.');
+        inpCommitMsg.focus();
+        return;
+      }
+
+      gitBusy = true;
+      activeGitOp = withPush ? 'commit-push' : 'commit';
+      updateCommitControls();
+      showCommitFeedback('info', withPush ? 'Menyimpan commit & push ke remote...' : 'Menyimpan commit...');
+
+      try {
+        const res = await window.mikuAPI.commitGitChanges({ message, push: withPush });
+        if (res && res.ok) {
+          inpCommitMsg.value = '';
+          showCommitFeedback('ok', res.message || (withPush ? 'Commit & push berhasil!' : 'Commit berhasil!'), 5000);
+        } else if (res && res.committed) {
+          inpCommitMsg.value = '';
+          const prefix = res.hash
+            ? `Commit ${res.hash} berhasil, tetapi push gagal: `
+            : 'Commit berhasil, tetapi push gagal: ';
+          showCommitFeedback('err', prefix + (res.error || 'Gagal push.'));
+        } else {
+          showCommitFeedback('err', (res && res.error) || 'Gagal melakukan commit.');
+        }
+      } catch (err) {
+        showCommitFeedback('err', err.message || 'Terjadi kesalahan saat commit.');
+      } finally {
+        gitBusy = false;
+        activeGitOp = null;
+        updateCommitControls();
+      }
+    }
+
+    async function runPush() {
+      if (gitBusy || !latestSummary || !latestSummary.isRepo) return;
+
+      gitBusy = true;
+      activeGitOp = 'push';
+      updateCommitControls();
+      showCommitFeedback('info', 'Mengirim commit ke remote...');
+
+      try {
+        const res = await window.mikuAPI.pushGitChanges();
+        if (res && res.ok) {
+          showCommitFeedback('ok', res.message || 'Push berhasil!', 5000);
+        } else {
+          showCommitFeedback('err', (res && res.error) || 'Gagal melakukan push.');
+        }
+      } catch (err) {
+        showCommitFeedback('err', err.message || 'Terjadi kesalahan saat push.');
+      } finally {
+        gitBusy = false;
+        activeGitOp = null;
+        updateCommitControls();
+      }
+    }
+
     function applySummary(data) {
       if (!data) return;
       if (data.theme) {
@@ -864,6 +1131,7 @@
       if (!data.isRepo) {
         titleText.textContent = 'PERUBAHAN GIT';
         branchPill.textContent = data.cwdName || 'Bukan Git';
+        branchPill.title = data.cwd || '';
         summaryPill.innerHTML = '';
         cntAll.textContent = '0';
         cntM.textContent = '0';
@@ -872,12 +1140,19 @@
         selectedPath = null;
         renderFileList();
         renderEmptyDiff();
+        updateCommitControls();
         statusLeft.textContent = data.cwd || 'Tidak ada folder aktif';
         return;
       }
 
       titleText.textContent = `${(data.repoName || 'REPO').toUpperCase()} // PERUBAHAN`;
-      branchPill.textContent = `⎇ ${data.branch}`;
+      const syncParts = [];
+      if (data.ahead > 0) syncParts.push(`↑${data.ahead}`);
+      if (data.behind > 0) syncParts.push(`↓${data.behind}`);
+      branchPill.textContent = `⎇ ${data.branch}${syncParts.length ? ' ' + syncParts.join(' ') : ''}`;
+      branchPill.title = data.upstream
+        ? `Upstream: ${data.upstream}`
+        : (data.hasRemote ? 'Branch belum terhubung ke upstream' : 'Belum ada remote Git');
       summaryPill.innerHTML =
         `<span>${data.totalCount} file</span>` +
         `<span class="stat-add">+${data.totalAdditions || 0}</span>` +
@@ -893,6 +1168,7 @@
       statusLeft.textContent = `${data.repoRoot} • Diperbarui ${nowStr}`;
 
       renderFileList();
+      updateCommitControls();
 
       const filtered = getFilteredFiles();
       const stillExists = selectedPath && (data.files || []).some((f) => f.path === selectedPath);
@@ -917,9 +1193,24 @@
     btnRefresh.addEventListener('click', () => refreshNow());
     btnCwd.addEventListener('click', async () => {
       await window.mikuAPI.pickMiniCmdCwd();
+      showCommitFeedback('', '');
       refreshNow();
     });
     btnClose.addEventListener('click', () => window.mikuAPI.closeChanges());
+
+    btnCommitPush.addEventListener('click', () => runCommit(true));
+    btnCommit.addEventListener('click', () => runCommit(false));
+    btnPush.addEventListener('click', () => runPush());
+    inpCommitMsg.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        if (!btnCommitPush.disabled) {
+          runCommit(true);
+        } else if (!btnCommit.disabled) {
+          runCommit(false);
+        }
+      }
+    });
 
     btnWrap.addEventListener('click', () => {
       wrapLines = !wrapLines;
@@ -960,7 +1251,12 @@
     });
 
     window.addEventListener('keydown', (e) => {
+      const inInput = document.activeElement === inpSearch || document.activeElement === inpCommitMsg;
       if (e.key === 'Escape') {
+        if (inInput) {
+          document.activeElement.blur();
+          return;
+        }
         window.mikuAPI.closeChanges();
         return;
       }
@@ -969,7 +1265,7 @@
         refreshNow();
         return;
       }
-      if (document.activeElement === inpSearch) return;
+      if (inInput) return;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         const files = getFilteredFiles();
         if (!files.length) return;

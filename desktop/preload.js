@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   getGitChanges: () => ipcRenderer.invoke('changes:get-status'),
   getGitFileDiff: (payload) => ipcRenderer.invoke('changes:get-diff', payload),
   revealGitFile: (absPath) => ipcRenderer.send('changes:reveal-file', absPath),
+  commitGitChanges: (payload) => ipcRenderer.invoke('changes:commit', payload),
+  pushGitChanges: () => ipcRenderer.invoke('changes:push'),
 
   // Settings
   getSettings: () => ipcRenderer.invoke('settings:get'),

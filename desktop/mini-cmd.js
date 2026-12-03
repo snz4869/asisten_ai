@@ -1,6 +1,7 @@
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 // Persistent PowerShell + Win32 helper: 0 C++ compile, <2ms move/show/hide after first launch.
@@ -22,11 +23,77 @@ public class MikuWin32 {
   [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
   [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+  [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")] public static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool ShowScrollBar(IntPtr hWnd, int wBar, bool bShow);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
+  [DllImport("user32.dll")] public static extern bool InvalidateRect(IntPtr hWnd, IntPtr lpRect, bool bErase);
+  [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr hWnd, string pszSubAppName, string pszSubIdList);
+
+  public static void SetOwner(IntPtr hWnd, IntPtr owner) {
+    if (hWnd == IntPtr.Zero || owner == IntPtr.Zero) return;
+    if (IntPtr.Size == 8) SetWindowLongPtr64(hWnd, -8, owner);
+    else SetWindowLong(hWnd, -8, owner.ToInt32());
+  }
+
+  public static bool HideScrollbarsIfNeeded(IntPtr hWnd) {
+    if (hWnd == IntPtr.Zero) return false;
+    RECT wr, cr;
+    if (!GetWindowRect(hWnd, out wr) || !GetClientRect(hWnd, out cr)) return false;
+    int ww = wr.Right - wr.Left, wh = wr.Bottom - wr.Top;
+    int cw = cr.Right - cr.Left, ch = cr.Bottom - cr.Top;
+    int style = GetWindowLong(hWnd, -16);
+    const int scrollMask = 0x00200000 | 0x00100000;
+    if ((style & scrollMask) == 0 && cw >= ww && ch >= wh) return false;
+    if ((style & scrollMask) != 0) SetWindowLong(hWnd, -16, style & ~scrollMask);
+    ShowScrollBar(hWnd, 3, false);
+    // SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
+    SetWindowPos(hWnd, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020);
+    return true;
+  }
+
+  [StructLayout(LayoutKind.Sequential)] public struct COORD { public short X; public short Y; }
+  [StructLayout(LayoutKind.Sequential)] public struct SMALL_RECT { public short Left; public short Top; public short Right; public short Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct CSBIEX {
+    public uint cbSize; public COORD dwSize; public COORD dwCursorPosition; public ushort wAttributes;
+    public SMALL_RECT srWindow; public COORD dwMaximumWindowSize; public ushort wPopupAttributes;
+    public int bFullscreenSupported;
+    [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)] public uint[] ColorTable;
+  }
+  [DllImport("kernel32.dll")] public static extern bool FreeConsole();
+  [DllImport("kernel32.dll", SetLastError = true)] public static extern bool AttachConsole(uint pid);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr CreateFile(string name, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
+  [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll")] public static extern bool GetConsoleScreenBufferInfoEx(IntPtr h, ref CSBIEX info);
+  [DllImport("kernel32.dll")] public static extern bool SetConsoleScreenBufferInfoEx(IntPtr h, ref CSBIEX info);
+  [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
+
+  // Recolor the 16-color console palette of the console that 'pid' is attached to.
+  public static bool ApplyPalette(uint pid, uint[] colors) {
+    FreeConsole();
+    if (!AttachConsole(pid)) return false;
+    try {
+      IntPtr h = CreateFile("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+      if (h == new IntPtr(-1)) return false;
+      try {
+        var info = new CSBIEX();
+        info.cbSize = (uint)Marshal.SizeOf(typeof(CSBIEX));
+        if (!GetConsoleScreenBufferInfoEx(h, ref info)) return false;
+        for (int i = 0; i < 16 && i < colors.Length; i++) info.ColorTable[i] = colors[i];
+        info.wAttributes = 0x0007;
+        info.wPopupAttributes = 0x8E;
+        // Known quirk: Set* treats srWindow as exclusive, so it would shrink by 1 row/col.
+        info.srWindow.Right++; info.srWindow.Bottom++;
+        return SetConsoleScreenBufferInfoEx(h, ref info);
+      } finally { CloseHandle(h); }
+    } finally { FreeConsole(); }
+  }
 
   public static IntPtr FindConsoleByTag(string tag) {
     IntPtr found = IntPtr.Zero;
@@ -58,6 +125,8 @@ $WS_MINIMIZEBOX = 0x00020000
 $WS_MAXIMIZEBOX = 0x00010000
 $WS_SYSMENU = 0x00080000
 $WS_BORDER = 0x00800000
+$WS_VSCROLL = 0x00200000
+$WS_HSCROLL = 0x00100000
 $WS_EX_TOOLWINDOW = 0x00000080
 $WS_EX_APPWINDOW = 0x00040000
 $HWND_TOPMOST = [IntPtr](-1)
@@ -73,6 +142,7 @@ $WM_CLOSE = 0x0010
 
 $script:hwnd = [IntPtr]::Zero
 $script:conPid = 0
+$script:hostPid = 0
 
 function Send-Resp($obj) {
   [Console]::Out.WriteLine(($obj | ConvertTo-Json -Compress))
@@ -90,18 +160,57 @@ function Close-Current() {
   } catch {}
   $script:hwnd = [IntPtr]::Zero
   $script:conPid = 0
+  $script:hostPid = 0
 }
 
-function Apply-DockStyle($h) {
+function Hide-Scrollbars($h) {
+  if ($h -eq [IntPtr]::Zero) { return }
+  [MikuWin32]::HideScrollbarsIfNeeded($h) | Out-Null
+}
+
+function Apply-DockStyle($h, $ownerHwnd) {
   [MikuWin32]::ShowWindow($h, $SW_HIDE) | Out-Null
   $style = [MikuWin32]::GetWindowLong($h, $GWL_STYLE)
-  $mask = $WS_CAPTION -bor $WS_THICKFRAME -bor $WS_MINIMIZEBOX -bor $WS_MAXIMIZEBOX -bor $WS_SYSMENU
-  $newStyle = ($style -band (-bnot $mask)) -bor $WS_BORDER
+  $mask = $WS_CAPTION -bor $WS_THICKFRAME -bor $WS_MINIMIZEBOX -bor $WS_MAXIMIZEBOX -bor $WS_SYSMENU -bor $WS_BORDER -bor $WS_VSCROLL -bor $WS_HSCROLL
+  $newStyle = $style -band (-bnot $mask)
   [MikuWin32]::SetWindowLong($h, $GWL_STYLE, $newStyle) | Out-Null
 
   $ex = [MikuWin32]::GetWindowLong($h, $GWL_EXSTYLE)
   $newEx = ($ex -band (-bnot $WS_EX_APPWINDOW)) -bor $WS_EX_TOOLWINDOW
   [MikuWin32]::SetWindowLong($h, $GWL_EXSTYLE, $newEx) | Out-Null
+
+  $dark = 1
+  try { [MikuWin32]::DwmSetWindowAttribute($h, 20, [ref]$dark, 4) | Out-Null } catch {}
+  try { [MikuWin32]::SetWindowTheme($h, 'DarkMode_Explorer', $null) | Out-Null } catch {}
+  [MikuWin32]::ShowScrollBar($h, 3, $false) | Out-Null
+
+  if ($ownerHwnd) {
+    try {
+      $ownPtr = [IntPtr]::new([Int64]::Parse([string]$ownerHwnd))
+      if ($ownPtr -ne [IntPtr]::Zero) { [MikuWin32]::SetOwner($h, $ownPtr) }
+    } catch {}
+  }
+}
+
+function Apply-Theme($cmd) {
+  if (-not $cmd.palette -or $script:hwnd -eq [IntPtr]::Zero) { return $false }
+  $colors = [uint32[]]@($cmd.palette)
+  $ok = $false
+  if ($script:conPid -gt 0) { $ok = [MikuWin32]::ApplyPalette([uint32]$script:conPid, $colors) }
+  if (-not $ok -and $script:hostPid -gt 0) {
+    # Fallback: attach via the cmd.exe child of our conhost
+    $kids = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($script:hostPid)" -ErrorAction SilentlyContinue
+    foreach ($k in $kids) {
+      if ([MikuWin32]::ApplyPalette([uint32]$k.ProcessId, $colors)) { $ok = $true; break }
+    }
+  }
+  if ($null -ne $cmd.border) {
+    $b = [int]$cmd.border
+    try { [MikuWin32]::DwmSetWindowAttribute($script:hwnd, 34, [ref]$b, 4) | Out-Null } catch {}
+  }
+  Hide-Scrollbars $script:hwnd
+  [MikuWin32]::InvalidateRect($script:hwnd, [IntPtr]::Zero, $true) | Out-Null
+  return $ok
 }
 
 Send-Resp @{ ready = $true }
@@ -157,13 +266,17 @@ while ($true) {
       $winPid = [uint32]0
       [MikuWin32]::GetWindowThreadProcessId($h, [ref]$winPid) | Out-Null
       $script:conPid = if ($winPid -gt 0) { [int]$winPid } elseif ($proc) { $proc.Id } else { 0 }
+      $script:hostPid = if ($proc) { $proc.Id } else { 0 }
 
-      Apply-DockStyle $h
+      Apply-DockStyle $h $cmd.ownerHwnd
+      $themed = $false
+      try { $themed = [bool](Apply-Theme $cmd) } catch {}
       $insertAfter = if ($cmd.topmost) { $HWND_TOPMOST } else { $HWND_NOTOPMOST }
       $flags = $SWP_FRAMECHANGED -bor $SWP_SHOWWINDOW
       [MikuWin32]::SetWindowPos($h, $insertAfter, [int]$cmd.x, [int]$cmd.y, [int]$cmd.w, [int]$cmd.h, $flags) | Out-Null
+      Hide-Scrollbars $h
       [MikuWin32]::SetForegroundWindow($h) | Out-Null
-      Send-Resp @{ id = $id; ok = $true; hwnd = $h.ToInt64(); pid = $script:conPid }
+      Send-Resp @{ id = $id; ok = $true; hwnd = $h.ToInt64(); pid = $script:conPid; themed = $themed }
     }
     elseif ($op -eq 'move') {
       $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
@@ -172,6 +285,7 @@ while ($true) {
         $flags = $SWP_NOACTIVATE
         if ($cmd.show) { $flags = $flags -bor $SWP_SHOWWINDOW }
         [MikuWin32]::SetWindowPos($script:hwnd, $insertAfter, [int]$cmd.x, [int]$cmd.y, [int]$cmd.w, [int]$cmd.h, $flags) | Out-Null
+        Hide-Scrollbars $script:hwnd
       }
       Send-Resp @{ id = $id; ok = $alive; alive = $alive }
     }
@@ -180,6 +294,7 @@ while ($true) {
       if ($alive) {
         $insertAfter = if ($cmd.topmost) { $HWND_TOPMOST } else { $HWND_NOTOPMOST }
         [MikuWin32]::SetWindowPos($script:hwnd, $insertAfter, [int]$cmd.x, [int]$cmd.y, [int]$cmd.w, [int]$cmd.h, $SWP_SHOWWINDOW) | Out-Null
+        Hide-Scrollbars $script:hwnd
         [MikuWin32]::ShowWindow($script:hwnd, $SW_SHOW) | Out-Null
         if ($cmd.focus) { [MikuWin32]::SetForegroundWindow($script:hwnd) | Out-Null }
       }
@@ -200,8 +315,15 @@ while ($true) {
       }
       Send-Resp @{ id = $id; ok = $alive; alive = $alive }
     }
+    elseif ($op -eq 'theme') {
+      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      $applied = $false
+      if ($alive) { $applied = [bool](Apply-Theme $cmd) }
+      Send-Resp @{ id = $id; ok = $alive; applied = $applied }
+    }
     elseif ($op -eq 'ping') {
       $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      if ($alive) { Hide-Scrollbars $script:hwnd }
       Send-Resp @{ id = $id; ok = $true; alive = $alive }
     }
     elseif ($op -eq 'close') {
@@ -217,6 +339,37 @@ while ($true) {
   }
 }
 `;
+
+// Console 16-color palettes (conhost order: black, dk blue, dk green, dk cyan, dk red, dk magenta,
+// dk yellow, gray, dk gray, blue, green, cyan, red, magenta, yellow, white).
+// Index 0 = background, 7 = default text. Mirrors the CSS themes in bubble.html.
+const CONSOLE_THEMES = {
+  mao: {
+    border: '#F4BC66',
+    palette: [
+      '#1B1E42', '#4A6CC4', '#5FBF8F', '#4DB8E8', '#E0607A', '#B286E8', '#E8AE52', '#FAF6F0',
+      '#8B92BC', '#7AB8FF', '#8CE8B2', '#8CD8FF', '#FF96AB', '#D5B3FF', '#F4BC66', '#FFFFFF',
+    ],
+  },
+  miku: {
+    border: '#00E8FF',
+    palette: [
+      '#0A1C2E', '#2563EB', '#34D399', '#00B8CC', '#F0507A', '#C04DDB', '#E0B040', '#E8F6FF',
+      '#6B8CA8', '#60A5FA', '#6EE7B7', '#00E8FF', '#FF6B8E', '#FF5EC4', '#FFC94D', '#FFFFFF',
+    ],
+  },
+};
+
+// '#RRGGBB' -> Win32 COLORREF (0x00BBGGRR)
+function toColorRef(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return ((n & 0xff) << 16) | (n & 0xff00) | ((n >> 16) & 0xff);
+}
+
+function themePayload(theme) {
+  const t = CONSOLE_THEMES[theme] || CONSOLE_THEMES.mao;
+  return { palette: t.palette.map(toColorRef), border: toColorRef(t.border) };
+}
 
 class MiniCmdController {
   constructor({ onExited } = {}) {
@@ -239,10 +392,18 @@ class MiniCmdController {
     }
 
     this.readyPromise = new Promise((resolve, reject) => {
-      const encoded = Buffer.from(PS_HELPER_SCRIPT, 'utf16le').toString('base64');
+      const hash = crypto.createHash('sha1').update(PS_HELPER_SCRIPT).digest('hex').slice(0, 12);
+      const scriptPath = path.join(os.tmpdir(), `miku-minicmd-helper-${hash}.ps1`);
+      try {
+        if (!fs.existsSync(scriptPath)) {
+          fs.writeFileSync(scriptPath, PS_HELPER_SCRIPT, 'utf8');
+        }
+      } catch (err) {
+        return reject(new Error(`Gagal menulis helper script: ${err.message}`));
+      }
       const ps = spawn(
         'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-InputFormat', 'Text', '-OutputFormat', 'Text', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+        ['-NoProfile', '-NonInteractive', '-InputFormat', 'Text', '-OutputFormat', 'Text', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
         { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
       );
       this.ps = ps;
@@ -344,10 +505,15 @@ class MiniCmdController {
     }
   }
 
-  async open({ cwd, agyPath, rect, topmost = true, restart = false, autoYes = false }) {
+  async open({ cwd, agyPath, rect, topmost = true, restart = false, autoYes = false, theme = 'mao', ownerHwnd = '' }) {
+    const themeChanged = Boolean(theme && theme !== this.theme);
+    this.theme = theme;
     const resolvedCwd = cwd && fs.existsSync(cwd) ? cwd : path.resolve(__dirname, '..');
     const resolvedAutoYes = Boolean(autoYes);
     if (this.hasSession && !restart && resolvedCwd === this.cwd && resolvedAutoYes === this.autoYes) {
+      if (themeChanged) {
+        await this._send({ op: 'theme', ...themePayload(theme) });
+      }
       const shown = await this.show({ rect, topmost, focus: true });
       if (shown.alive) return shown;
     }
@@ -364,6 +530,8 @@ class MiniCmdController {
       w: Math.round(rect.width),
       h: Math.round(rect.height),
       topmost: Boolean(topmost),
+      ownerHwnd: ownerHwnd ? String(ownerHwnd) : '',
+      ...themePayload(theme),
     });
 
     if (res.ok) {
@@ -419,6 +587,13 @@ class MiniCmdController {
   async setTopmost(topmost) {
     if (!this.hasSession || !this.ps) return { ok: true };
     return this._send({ op: 'topmost', topmost: Boolean(topmost) });
+  }
+
+  async setTheme(theme) {
+    if (!theme || theme === this.theme) return { ok: true };
+    this.theme = theme;
+    if (!this.hasSession || !this.ps) return { ok: true };
+    return this._send({ op: 'theme', ...themePayload(theme) });
   }
 
   async close() {

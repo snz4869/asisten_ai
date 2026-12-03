@@ -5,15 +5,24 @@ const path = require('path');
 const MAX_DIFF_BYTES = 256 * 1024; // 256 KB safety cap for previewing untracked/large files
 const MAX_DIFF_LINES = 2500;
 
-function runGit(args, cwd, { maxBuffer = 4 * 1024 * 1024 } = {}) {
+function runGit(args, cwd, { maxBuffer = 4 * 1024 * 1024, timeout = 0 } = {}) {
   return new Promise((resolve) => {
+    const opts = {
+      cwd,
+      maxBuffer,
+      windowsHide: true,
+      encoding: 'utf8',
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    };
+    if (timeout > 0) opts.timeout = timeout;
     execFile(
       'git',
       ['-c', 'core.quotepath=false', ...args],
-      { cwd, maxBuffer, windowsHide: true, encoding: 'utf8' },
+      opts,
       (err, stdout, stderr) => {
         resolve({
           ok: !err,
+          timedOut: Boolean(err && err.killed),
           code: err && typeof err.code === 'number' ? err.code : 0,
           stdout: stdout || '',
           stderr: stderr || '',
@@ -21,6 +30,13 @@ function runGit(args, cwd, { maxBuffer = 4 * 1024 * 1024 } = {}) {
       }
     );
   });
+}
+
+function formatGitError(res, fallback) {
+  const raw = `${res.stderr || ''}\n${res.stdout || ''}`.trim();
+  if (!raw) return fallback;
+  const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  return lines.slice(0, 4).join(' | ') || fallback;
 }
 
 function isBufferBinary(buf) {
@@ -175,14 +191,33 @@ async function getGitChanges(cwd) {
   }
   const repoRoot = path.resolve(rootRes.stdout.trim());
 
-  const [branchRes, statusRes, headCheck] = await Promise.all([
+  const [branchRes, statusRes, headCheck, upstreamRes, remoteRes] = await Promise.all([
     runGit(['rev-parse', '--abbrev-ref', 'HEAD'], repoRoot),
-    runGit(['status', '--porcelain=v1', '-uall', '-z'], repoRoot),
+    runGit(['--no-optional-locks', 'status', '--porcelain=v1', '-uall', '-z'], repoRoot),
     runGit(['rev-parse', '--verify', 'HEAD'], repoRoot),
+    runGit(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], repoRoot),
+    runGit(['remote'], repoRoot),
   ]);
 
   const hasHead = headCheck.ok;
   const branch = branchRes.ok && branchRes.stdout.trim() ? branchRes.stdout.trim() : '(initial)';
+  const upstream = upstreamRes.ok ? upstreamRes.stdout.trim() : '';
+  const remotes = remoteRes.ok
+    ? remoteRes.stdout.split(/\r?\n/).map((r) => r.trim()).filter(Boolean)
+    : [];
+  const hasRemote = remotes.length > 0;
+
+  let ahead = 0;
+  let behind = 0;
+  if (hasHead && upstream) {
+    const abRes = await runGit(['rev-list', '--left-right', '--count', `${upstream}...HEAD`], repoRoot);
+    if (abRes.ok) {
+      const parts = abRes.stdout.trim().split(/\s+/);
+      behind = parseInt(parts[0], 10) || 0;
+      ahead = parseInt(parts[1], 10) || 0;
+    }
+  }
+
   const files = parseStatusZ(statusRes.stdout);
 
   // Gather numstat against HEAD (or staged+unstaged if unborn)
@@ -239,6 +274,10 @@ async function getGitChanges(cwd) {
     repoName: path.basename(repoRoot),
     branch,
     hasHead,
+    upstream,
+    ahead,
+    behind,
+    hasRemote,
     files,
     totalCount: files.length,
     totalAdditions,
@@ -404,7 +443,158 @@ async function getFileDiff(cwd, filePath, { status = 'M' } = {}) {
   };
 }
 
+async function resolveRepoRoot(cwd) {
+  if (!cwd || !fs.existsSync(cwd)) {
+    return { ok: false, error: 'Folder kerja tidak ditemukan.' };
+  }
+  const rootRes = await runGit(['rev-parse', '--show-toplevel'], cwd);
+  if (!rootRes.ok || !rootRes.stdout.trim()) {
+    return { ok: false, error: 'Folder ini bukan repository Git.' };
+  }
+  return { ok: true, repoRoot: path.resolve(rootRes.stdout.trim()) };
+}
+
+async function pushGitChanges(cwd) {
+  const root = await resolveRepoRoot(cwd);
+  if (!root.ok) return root;
+  const { repoRoot } = root;
+
+  const [headCheck, branchRes, upstreamRes] = await Promise.all([
+    runGit(['rev-parse', '--verify', 'HEAD'], repoRoot),
+    runGit(['rev-parse', '--abbrev-ref', 'HEAD'], repoRoot),
+    runGit(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], repoRoot),
+  ]);
+
+  if (!headCheck.ok) {
+    return { ok: false, stage: 'push', error: 'Belum ada commit untuk di-push.' };
+  }
+
+  const branch = branchRes.ok ? branchRes.stdout.trim() : '';
+  if (!branch || branch === 'HEAD') {
+    return { ok: false, stage: 'push', error: 'Tidak bisa push pada kondisi detached HEAD.' };
+  }
+
+  const upstream = upstreamRes.ok ? upstreamRes.stdout.trim() : '';
+  let pushArgs;
+  let target;
+
+  if (upstream) {
+    pushArgs = ['push'];
+    target = upstream;
+  } else {
+    const remoteRes = await runGit(['remote'], repoRoot);
+    const remotes = remoteRes.ok
+      ? remoteRes.stdout.split(/\r?\n/).map((r) => r.trim()).filter(Boolean)
+      : [];
+    if (remotes.length === 0) {
+      return { ok: false, stage: 'push', error: 'Remote Git belum dikonfigurasi pada repository ini.' };
+    }
+    const remote = remotes.includes('origin') ? 'origin' : remotes[0];
+    pushArgs = ['push', '-u', remote, branch];
+    target = `${remote}/${branch}`;
+  }
+
+  const pushRes = await runGit(pushArgs, repoRoot, { timeout: 60000 });
+  if (!pushRes.ok) {
+    return {
+      ok: false,
+      stage: 'push',
+      error: pushRes.timedOut
+        ? 'Push timeout (periksa koneksi atau kredensial Git).'
+        : formatGitError(pushRes, 'Gagal melakukan push.'),
+    };
+  }
+
+  return {
+    ok: true,
+    pushed: true,
+    branch,
+    target,
+    message: `Berhasil push ke ${target}.`,
+  };
+}
+
+async function commitGitChanges(cwd, { message = '', push = false } = {}) {
+  const root = await resolveRepoRoot(cwd);
+  if (!root.ok) return root;
+  const { repoRoot } = root;
+
+  const cleanMessage = String(message || '').trim();
+  if (!cleanMessage) {
+    return { ok: false, stage: 'validate', error: 'Pesan commit wajib diisi.' };
+  }
+
+  const statusRes = await runGit(['status', '--porcelain=v1', '-uall', '-z'], repoRoot);
+  if (!statusRes.ok) {
+    return { ok: false, stage: 'status', error: formatGitError(statusRes, 'Gagal membaca status Git.') };
+  }
+
+  const files = parseStatusZ(statusRes.stdout);
+  if (files.length === 0) {
+    return { ok: false, stage: 'status', error: 'Tidak ada perubahan untuk di-commit.' };
+  }
+  if (files.some((f) => f.status === 'C')) {
+    return { ok: false, stage: 'status', error: 'Masih ada konflik merge. Selesaikan konflik terlebih dahulu.' };
+  }
+
+  const addRes = await runGit(['add', '-A'], repoRoot, { timeout: 30000 });
+  if (!addRes.ok) {
+    return {
+      ok: false,
+      stage: 'add',
+      error: addRes.timedOut ? 'git add timeout.' : formatGitError(addRes, 'Gagal melakukan git add.'),
+    };
+  }
+
+  const commitRes = await runGit(['commit', '-m', cleanMessage], repoRoot, { timeout: 30000 });
+  if (!commitRes.ok) {
+    return {
+      ok: false,
+      stage: 'commit',
+      error: commitRes.timedOut ? 'git commit timeout.' : formatGitError(commitRes, 'Gagal melakukan commit.'),
+    };
+  }
+
+  const hashRes = await runGit(['rev-parse', '--short', 'HEAD'], repoRoot);
+  const hash = hashRes.ok ? hashRes.stdout.trim() : '';
+
+  if (!push) {
+    return {
+      ok: true,
+      committed: true,
+      pushed: false,
+      hash,
+      message: hash ? `Commit ${hash} berhasil.` : 'Commit berhasil.',
+    };
+  }
+
+  const pushRes = await pushGitChanges(repoRoot);
+  if (!pushRes.ok) {
+    return {
+      ok: false,
+      committed: true,
+      pushed: false,
+      stage: 'push',
+      hash,
+      error: pushRes.error,
+    };
+  }
+
+  return {
+    ok: true,
+    committed: true,
+    pushed: true,
+    hash,
+    target: pushRes.target,
+    message: hash
+      ? `Commit ${hash} & push ke ${pushRes.target} berhasil.`
+      : pushRes.message,
+  };
+}
+
 module.exports = {
   getGitChanges,
   getFileDiff,
+  commitGitChanges,
+  pushGitChanges,
 };

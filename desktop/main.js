@@ -28,7 +28,12 @@ const {
 } = require('./config');
 const { AgyTranscriptWatcher } = require('./agy-watcher');
 const { MiniCmdController } = require('./mini-cmd');
-const { getGitChanges, getFileDiff } = require('./git-changes');
+const {
+  getGitChanges,
+  getFileDiff,
+  commitGitChanges,
+  pushGitChanges,
+} = require('./git-changes');
 
 // Register custom asset protocol before app ready so Live2D Cubism 4 loads local models cleanly
 protocol.registerSchemesAsPrivileged([
@@ -57,6 +62,7 @@ const MASCOT_SIZES = {
 const BUBBLE_TERMINAL_WIDTH = 680;
 const BUBBLE_TERMINAL_HEADER_HEIGHT = 48;
 const MINI_CMD_HEIGHT = 430;
+const MINI_CMD_BORDER = 2;
 
 let config = null;
 let mascotWin = null;
@@ -76,6 +82,7 @@ let demoTimers = [];
 let cursorTrackTimer = null;
 let changesPollTimer = null;
 let changesPollBusy = false;
+let gitActionBusy = false;
 let lastChangesSummary = null;
 let lastChangesKey = '';
 let latestHeaderPayload = null;
@@ -233,6 +240,7 @@ function broadcastAvatarConfig() {
   if (mascotWin && !mascotWin.isDestroyed()) {
     mascotWin.webContents.send('miku:avatar-config', payload);
   }
+  if (miniCmd) miniCmd.setTheme(payload.theme);
   if (bubbleWin && !bubbleWin.isDestroyed() && latestHeaderPayload) {
     latestHeaderPayload = {
       ...latestHeaderPayload,
@@ -371,7 +379,13 @@ function computeTerminalLayout() {
   }
 
   const width = BUBBLE_TERMINAL_WIDTH;
-  const totalH = headerH + MINI_CMD_HEIGHT;
+  const b = MINI_CMD_BORDER;
+  const totalH = headerH + MINI_CMD_HEIGHT + b;
+
+  const makeDockedRects = (x, y) => ({
+    headerRect: { x, y, width, height: totalH },
+    cmdDipRect: { x: x + b, y: y + headerH, width: width - b * 2, height: MINI_CMD_HEIGHT },
+  });
 
   if (terminalCustomPos) {
     const display = screen.getDisplayNearestPoint({
@@ -381,10 +395,7 @@ function computeTerminalLayout() {
     const wa = display.workArea;
     const x = Math.round(Math.max(wa.x, Math.min(terminalCustomPos.x, wa.x + wa.width - width)));
     const y = Math.round(Math.max(wa.y, Math.min(terminalCustomPos.y, wa.y + wa.height - totalH)));
-    return {
-      headerRect: { x, y, width, height: headerH },
-      cmdDipRect: { x, y: y + headerH, width, height: MINI_CMD_HEIGHT },
-    };
+    return makeDockedRects(x, y);
   }
 
   if (mascotWin && !mascotWin.isDestroyed() && mascotWin.isVisible()) {
@@ -405,21 +416,27 @@ function computeTerminalLayout() {
     if (y < wa.y + 8) y = wa.y + 8;
     if (y + totalH > wa.y + wa.height - 8) y = wa.y + wa.height - totalH - 8;
 
-    x = Math.round(x);
-    y = Math.round(y);
-    return {
-      headerRect: { x, y, width, height: headerH },
-      cmdDipRect: { x, y: y + headerH, width, height: MINI_CMD_HEIGHT },
-    };
+    return makeDockedRects(Math.round(x), Math.round(y));
   }
 
   const wa = screen.getPrimaryDisplay().workArea;
   const x = Math.round(wa.x + (wa.width - width) / 2);
   const y = Math.round(wa.y + (wa.height - totalH) / 2);
-  return {
-    headerRect: { x, y, width, height: headerH },
-    cmdDipRect: { x, y: y + headerH, width, height: MINI_CMD_HEIGHT },
-  };
+  return makeDockedRects(x, y);
+}
+
+function getNativeHwndString(win) {
+  if (!win || win.isDestroyed() || typeof win.getNativeWindowHandle !== 'function') return '';
+  try {
+    const buf = win.getNativeWindowHandle();
+    if (!buf || !buf.length) return '';
+    if (buf.length >= 8 && typeof buf.readBigInt64LE === 'function') {
+      return buf.readBigInt64LE(0).toString();
+    }
+    return String(buf.readInt32LE(0));
+  } catch (_) {
+    return '';
+  }
 }
 
 function dipToPhysicalRect(dipRect) {
@@ -531,6 +548,8 @@ async function openMiniCmdMode({ restart = false, cwd = null, autoYes = null } =
     topmost: Boolean(config.alwaysOnTop),
     restart,
     autoYes: activeAutoYes,
+    theme,
+    ownerHwnd: getNativeHwndString(bubbleWin),
   });
 
   if (!terminalMode) {
@@ -623,7 +642,7 @@ function createMascotWindow() {
 function createBubbleWindow() {
   bubbleWin = new BrowserWindow({
     width: BUBBLE_TERMINAL_WIDTH,
-    height: BUBBLE_TERMINAL_HEADER_HEIGHT,
+    height: BUBBLE_TERMINAL_HEADER_HEIGHT + MINI_CMD_HEIGHT + MINI_CMD_BORDER,
     transparent: true,
     frame: false,
     hasShadow: false,
@@ -684,7 +703,7 @@ function openSettingsWindow() {
 }
 
 async function refreshGitChanges({ forceEmit = false } = {}) {
-  if (changesPollBusy) return lastChangesSummary;
+  if (changesPollBusy || gitActionBusy) return lastChangesSummary;
   changesPollBusy = true;
   try {
     const activeCwd = getMiniCmdCwd();
@@ -704,6 +723,10 @@ async function refreshGitChanges({ forceEmit = false } = {}) {
       cwd: activeCwd,
       isRepo: payload.isRepo,
       branch: payload.branch,
+      upstream: payload.upstream || '',
+      ahead: payload.ahead || 0,
+      behind: payload.behind || 0,
+      hasRemote: Boolean(payload.hasRemote),
       files: (payload.files || []).map((f) => [f.path, f.status, f.staged, f.additions, f.deletions, f.isBinary]),
     });
 
@@ -1082,6 +1105,30 @@ function setupIPC() {
   ipcMain.handle('changes:get-diff', (_, payload) => {
     const { filePath, status } = payload || {};
     return getFileDiff(getMiniCmdCwd(), filePath, { status });
+  });
+  ipcMain.handle('changes:commit', async (_, payload) => {
+    if (gitActionBusy) {
+      return { ok: false, error: 'Operasi Git lain sedang berjalan.' };
+    }
+    gitActionBusy = true;
+    try {
+      return await commitGitChanges(getMiniCmdCwd(), payload || {});
+    } finally {
+      gitActionBusy = false;
+      await refreshGitChanges({ forceEmit: true });
+    }
+  });
+  ipcMain.handle('changes:push', async () => {
+    if (gitActionBusy) {
+      return { ok: false, error: 'Operasi Git lain sedang berjalan.' };
+    }
+    gitActionBusy = true;
+    try {
+      return await pushGitChanges(getMiniCmdCwd());
+    } finally {
+      gitActionBusy = false;
+      await refreshGitChanges({ forceEmit: true });
+    }
   });
   ipcMain.on('changes:reveal-file', (_, absPath) => {
     if (!absPath || typeof absPath !== 'string') return;
