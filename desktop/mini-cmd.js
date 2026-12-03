@@ -120,8 +120,8 @@ public class MikuWin32 {
     const uint WM_KEYUP = 0x0101;
     if (!string.IsNullOrEmpty(text)) {
       foreach (char ch in text) {
-        if (ch == '\r') continue;
-        if (ch == '\n') {
+        if (ch == '\\r') continue;
+        if (ch == '\\n') {
           PostMessage(hWnd, WM_KEYDOWN, (IntPtr)0x0D, IntPtr.Zero);
           PostMessage(hWnd, WM_KEYUP, (IntPtr)0x0D, IntPtr.Zero);
         } else {
@@ -457,10 +457,21 @@ class MiniCmdController {
       this.ps = ps;
 
       let buf = '';
+      let errBuf = '';
       let ready = false;
       const startTimeout = setTimeout(() => {
-        if (!ready) reject(new Error('PowerShell helper timeout.'));
+        if (!ready) {
+          this.ps = null;
+          this.readyPromise = null;
+          try { if (!ps.killed) ps.kill(); } catch (_) {}
+          reject(new Error('PowerShell helper timeout.'));
+        }
       }, 15000);
+
+      ps.stderr.setEncoding('utf8');
+      ps.stderr.on('data', (chunk) => {
+        errBuf = (errBuf + chunk).slice(-600);
+      });
 
       ps.stdout.setEncoding('utf8');
       ps.stdout.on('data', (chunk) => {
@@ -499,7 +510,10 @@ class MiniCmdController {
         this._stopPolling();
         for (const [, p] of this.pending) p.resolve({ ok: false, error: 'Helper exited' });
         this.pending.clear();
-        if (!ready) reject(new Error('PowerShell helper gagal dijalankan.'));
+        if (!ready) {
+          const detail = errBuf.trim().split(/\r?\n/).slice(0, 3).join(' ').trim();
+          reject(new Error(detail ? `PowerShell helper gagal dijalankan: ${detail}` : 'PowerShell helper gagal dijalankan.'));
+        }
       });
     });
 
@@ -507,7 +521,11 @@ class MiniCmdController {
   }
 
   async _send(payload) {
-    await this._ensureHelper();
+    try {
+      await this._ensureHelper();
+    } catch (err) {
+      return { ok: false, error: (err && err.message) || 'PowerShell helper gagal dijalankan.' };
+    }
     const id = this.nextId++;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {

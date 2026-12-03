@@ -802,20 +802,25 @@ async function openMiniCmdMode({
   refreshTrayMenu();
 
   const resolvedAgy = resolveAgyBinary(config);
-  const res = await ctrl.open({
-    cwd: activeCwd,
-    agyPath: resolvedAgy.path,
-    rect: dipToPhysicalRect(cmdDipRect),
-    topmost: Boolean(config.alwaysOnTop),
-    restart: shouldRestart,
-    autoYes: activeAutoYes,
-    agyMode: activeAgyMode,
-    agyEffort: activeAgyEffort,
-    resumeConversationId,
-    continueLast: shouldContinueLast,
-    theme,
-    ownerHwnd: getNativeHwndString(bubbleWin),
-  });
+  let res;
+  try {
+    res = await ctrl.open({
+      cwd: activeCwd,
+      agyPath: resolvedAgy.path,
+      rect: dipToPhysicalRect(cmdDipRect),
+      topmost: Boolean(config.alwaysOnTop),
+      restart: shouldRestart,
+      autoYes: activeAutoYes,
+      agyMode: activeAgyMode,
+      agyEffort: activeAgyEffort,
+      resumeConversationId,
+      continueLast: shouldContinueLast,
+      theme,
+      ownerHwnd: getNativeHwndString(bubbleWin),
+    });
+  } catch (err) {
+    res = { ok: false, error: (err && err.message) || 'Tidak dapat menjalankan jendela CMD.' };
+  }
 
   if (!terminalMode) {
     await ctrl.hide();
