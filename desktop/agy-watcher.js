@@ -185,6 +185,7 @@ class AgyTranscriptWatcher {
     this.partialLines = new Map();
     this.lastPrompts = new Map();
     this.history = []; // Recent AGY responses { id, prompt, response, timestamp }
+    this.latestConversationId = '';
     this.timer = null;
     this.pendingConfirmTimer = null;
     this.initialized = false;
@@ -227,6 +228,10 @@ class AgyTranscriptWatcher {
     return this.history.length > 0 ? this.history[0] : null;
   }
 
+  getLatestConversationId() {
+    return this.latestConversationId || '';
+  }
+
   _collectTranscriptFiles() {
     const found = [];
     for (const brainDir of this.dirs) {
@@ -266,6 +271,7 @@ class AgyTranscriptWatcher {
       // Seed the latest response from the most recently updated conversation (without auto-popping)
       const sorted = files.slice().sort((a, b) => b.mtimeMs - a.mtimeMs);
       if (sorted.length > 0) {
+        this.latestConversationId = sorted[0].conversationId;
         this._seedLatestFromFile(sorted[0]);
       }
       this.initialized = true;
@@ -400,6 +406,7 @@ class AgyTranscriptWatcher {
       }
       const prompt = extractUserPrompt(entry.content);
       if (!prompt) return;
+      this.latestConversationId = convId;
       this.lastPrompts.set(convId, prompt);
       this.onPromptSubmitted({
         conversationId: convId,
@@ -410,6 +417,7 @@ class AgyTranscriptWatcher {
     }
 
     if (entry.type === 'PLANNER_RESPONSE') {
+      this.latestConversationId = convId;
       if (this.pendingConfirmTimer) {
         clearTimeout(this.pendingConfirmTimer);
         this.pendingConfirmTimer = null;

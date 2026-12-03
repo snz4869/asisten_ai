@@ -281,11 +281,12 @@
             <span>± Changes</span>
             <span id="changes-badge" class="changes-badge">0</span>
           </button>
-          <label id="lbl-cmd-autoyes" class="mini-check" title="Auto Yes: jalankan AGY dengan --dangerously-skip-permissions (ubah akan me-restart sesi CMD)">
+          <label id="lbl-cmd-autoyes" class="mini-check" title="Auto Yes: jalankan AGY dengan --dangerously-skip-permissions (tetap melanjutkan chat terakhir)">
             <input id="chk-cmd-autoyes" type="checkbox" />
             <span>Auto Yes</span>
           </label>
-          <button id="btn-cmd-restart" class="mini-btn" title="Restart AGY di Mini CMD">↻</button>
+          <button id="btn-cmd-new" class="mini-btn" title="Chat Baru (mulai sesi AGY baru)">+</button>
+          <button id="btn-cmd-restart" class="mini-btn" title="Restart AGY & lanjutkan chat terakhir">↻</button>
           <button id="btn-cmd-fullscreen" class="mini-btn" title="Fullscreen Mini CMD (F11)"></button>
           <button id="btn-close" class="mini-btn close" title="Tutup Mini CMD (Esc)">✕</button>
         </div>
@@ -304,6 +305,7 @@
     const changesBadge = document.getElementById('changes-badge');
     const lblCmdAutoYes = document.getElementById('lbl-cmd-autoyes');
     const chkCmdAutoYes = document.getElementById('chk-cmd-autoyes');
+    const btnCmdNew = document.getElementById('btn-cmd-new');
     const btnCmdRestart = document.getElementById('btn-cmd-restart');
     const btnCmdFullscreen = document.getElementById('btn-cmd-fullscreen');
     const btnClose = document.getElementById('btn-close');
@@ -365,8 +367,12 @@
       window.mikuAPI.setMiniCmdAutoYes(enabled);
     });
 
+    btnCmdNew.addEventListener('click', () => {
+      window.mikuAPI.openMiniCmd({ restart: true, newSession: true });
+    });
+
     btnCmdRestart.addEventListener('click', () => {
-      window.mikuAPI.openMiniCmd({ restart: true });
+      window.mikuAPI.openMiniCmd({ restart: true, resume: true, continueLast: true });
     });
 
     btnCmdFullscreen.addEventListener('click', () => {

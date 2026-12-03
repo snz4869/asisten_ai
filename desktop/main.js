@@ -87,6 +87,11 @@ let lastChangesSummary = null;
 let lastChangesKey = '';
 let latestHeaderPayload = null;
 let trayIcon = null;
+let activeConversationId = '';
+let activeConversationCwd = '';
+let awaitingNewConversation = false;
+
+const CONVERSATION_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
 
 // Single instance lock
 const gotLock = app.requestSingleInstanceLock();
@@ -361,6 +366,75 @@ function getMiniCmdCwd() {
   return path.resolve(__dirname, '..');
 }
 
+function isValidConversationId(id) {
+  return typeof id === 'string' && CONVERSATION_ID_RE.test(id.trim());
+}
+
+function normalizeCwdKey(dirPath) {
+  const resolved = path.resolve(dirPath || getMiniCmdCwd());
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function conversationExistsInBrain(convId) {
+  if (!isValidConversationId(convId)) return false;
+  const resolved = resolveBrainDirs(config);
+  return resolved.dirs.some((dir) => {
+    try {
+      return fs.existsSync(path.join(dir, convId.trim()));
+    } catch (_) {
+      return false;
+    }
+  });
+}
+
+function getSavedConversationId(cwd) {
+  const sessions = (config && config.miniCmdLastSessions && typeof config.miniCmdLastSessions === 'object')
+    ? config.miniCmdLastSessions
+    : {};
+  const id = sessions[normalizeCwdKey(cwd)];
+  return isValidConversationId(id) ? id.trim() : '';
+}
+
+function rememberConversationId(convId, cwd = null) {
+  if (!isValidConversationId(convId)) return;
+  const cleanId = convId.trim();
+  const targetCwd = cwd || (miniCmd && miniCmd.cwd) || getMiniCmdCwd();
+  const key = normalizeCwdKey(targetCwd);
+  activeConversationId = cleanId;
+  activeConversationCwd = targetCwd;
+  awaitingNewConversation = false;
+
+  const sessions = (config && config.miniCmdLastSessions && typeof config.miniCmdLastSessions === 'object')
+    ? { ...config.miniCmdLastSessions }
+    : {};
+  if (sessions[key] === cleanId) return;
+
+  delete sessions[key];
+  sessions[key] = cleanId;
+  const keys = Object.keys(sessions);
+  if (keys.length > 20) {
+    for (const oldKey of keys.slice(0, keys.length - 20)) {
+      delete sessions[oldKey];
+    }
+  }
+  config.miniCmdLastSessions = sessions;
+  saveConfig(app.getPath('userData'), config);
+}
+
+function clearSavedConversationId(cwd = null) {
+  const targetCwd = cwd || getMiniCmdCwd();
+  const key = normalizeCwdKey(targetCwd);
+  if (!activeConversationCwd || normalizeCwdKey(activeConversationCwd) === key) {
+    activeConversationId = '';
+  }
+  if (config && config.miniCmdLastSessions && config.miniCmdLastSessions[key]) {
+    const sessions = { ...config.miniCmdLastSessions };
+    delete sessions[key];
+    config.miniCmdLastSessions = sessions;
+    saveConfig(app.getPath('userData'), config);
+  }
+}
+
 function computeTerminalLayout() {
   const headerH = BUBBLE_TERMINAL_HEADER_HEIGHT;
 
@@ -497,8 +571,17 @@ function toggleMiniCmdFullscreen(forceState) {
   return { ok: true, fullscreen: terminalFullscreen };
 }
 
-async function openMiniCmdMode({ restart = false, cwd = null, autoYes = null } = {}) {
+async function openMiniCmdMode({
+  restart = false,
+  cwd = null,
+  autoYes = null,
+  resume = null,
+  newSession = false,
+  conversationId = '',
+  continueLast = false,
+} = {}) {
   if (!bubbleWin || bubbleWin.isDestroyed()) return { ok: false };
+  const shouldRestart = Boolean(restart || newSession);
   let configChanged = false;
   if (cwd && fs.existsSync(cwd)) {
     config.miniCmdCwd = cwd;
@@ -518,13 +601,39 @@ async function openMiniCmdMode({ restart = false, cwd = null, autoYes = null } =
   const { theme, assistantName } = getActiveThemeInfo();
   const { headerRect, cmdDipRect } = computeTerminalLayout();
 
+  let resumeConversationId = '';
+  let shouldContinueLast = false;
+  if (newSession) {
+    clearSavedConversationId(activeCwd);
+    awaitingNewConversation = true;
+  } else {
+    awaitingNewConversation = false;
+    const wantsResume = typeof resume === 'boolean' ? resume : (config.miniCmdAutoResume !== false);
+    if (wantsResume) {
+      const activeForCwd = (activeConversationId && normalizeCwdKey(activeConversationCwd) === normalizeCwdKey(activeCwd))
+        ? activeConversationId
+        : '';
+      const candidate = (isValidConversationId(conversationId) ? conversationId.trim() : '')
+        || activeForCwd
+        || getSavedConversationId(activeCwd);
+
+      if (candidate && conversationExistsInBrain(candidate)) {
+        resumeConversationId = candidate;
+        activeConversationId = candidate;
+        activeConversationCwd = activeCwd;
+      } else if (continueLast) {
+        shouldContinueLast = true;
+      }
+    }
+  }
+
   terminalMode = true;
   bubbleWin.setBounds(headerRect);
   const headerPayload = {
     title: `${assistantName} // MINI CMD`,
     cwd: activeCwd,
     cwdName: path.basename(activeCwd) || activeCwd,
-    loading: !ctrl.hasSession || restart || ctrl.autoYes !== activeAutoYes,
+    loading: !ctrl.hasSession || shouldRestart || ctrl.autoYes !== activeAutoYes,
     fullscreen: terminalFullscreen,
     autoYes: activeAutoYes,
     changesCount: (lastChangesSummary && lastChangesSummary.cwd === activeCwd && lastChangesSummary.isRepo)
@@ -546,8 +655,10 @@ async function openMiniCmdMode({ restart = false, cwd = null, autoYes = null } =
     agyPath: resolvedAgy.path,
     rect: dipToPhysicalRect(cmdDipRect),
     topmost: Boolean(config.alwaysOnTop),
-    restart,
+    restart: shouldRestart,
     autoYes: activeAutoYes,
+    resumeConversationId,
+    continueLast: shouldContinueLast,
     theme,
     ownerHwnd: getNativeHwndString(bubbleWin),
   });
@@ -818,9 +929,16 @@ function toggleChangesWindow() {
 
 function startAgyWatcher() {
   const resolved = resolveBrainDirs(config);
+  const trackWatcherConversation = (payload) => {
+    const convId = payload && payload.conversationId;
+    if (convId && miniCmd && miniCmd.hasSession) {
+      rememberConversationId(convId, miniCmd.cwd || getMiniCmdCwd());
+    }
+  };
   watcher = new AgyTranscriptWatcher({
     dirs: resolved.dirs,
-    onPromptSubmitted: () => {
+    onPromptSubmitted: (item) => {
+      trackWatcherConversation(item);
       clearDemoTimers();
       if (speakReturnTimer) {
         clearTimeout(speakReturnTimer);
@@ -828,13 +946,15 @@ function startAgyWatcher() {
       }
       setMascotState('thinking', 'Memproses...');
     },
-    onToolActivity: ({ label }) => {
-      setMascotState('thinking', label);
+    onToolActivity: (item) => {
+      trackWatcherConversation(item);
+      setMascotState('thinking', item.label);
       if (terminalMode || (changesWin && !changesWin.isDestroyed())) {
         refreshGitChanges();
       }
     },
     onQuestionAsked: (item) => {
+      trackWatcherConversation(item);
       clearDemoTimers();
       if (speakReturnTimer) {
         clearTimeout(speakReturnTimer);
@@ -842,7 +962,8 @@ function startAgyWatcher() {
       }
       setMascotState('asking', item.isPermission ? 'Butuh konfirmasi!' : 'Ada pertanyaan!');
     },
-    onResponseReceived: () => {
+    onResponseReceived: (item) => {
+      trackWatcherConversation(item);
       clearDemoTimers();
       setMascotState('speaking', 'Respon baru!');
       if (terminalMode || (changesWin && !changesWin.isDestroyed())) {
@@ -946,6 +1067,29 @@ function resetMascotPosition() {
 
 function restartApp() {
   isQuitting = true;
+  const activeCwd = (miniCmd && miniCmd.cwd) || getMiniCmdCwd();
+  const hadSession = Boolean(miniCmd && miniCmd.hasSession);
+  if (config && config.miniCmdAutoResume !== false && (terminalMode || hadSession)) {
+    const activeForCwd = (activeConversationId && normalizeCwdKey(activeConversationCwd) === normalizeCwdKey(activeCwd))
+      ? activeConversationId
+      : '';
+    const convId = activeForCwd || getSavedConversationId(activeCwd);
+    if (convId) {
+      rememberConversationId(convId, activeCwd);
+    }
+    config.pendingRestartSession = {
+      openMiniCmd: Boolean(terminalMode),
+      wasFullscreen: Boolean(terminalFullscreen),
+      cwd: activeCwd,
+      conversationId: convId || '',
+      continueLast: !convId && !awaitingNewConversation,
+      savedAt: Date.now(),
+    };
+    saveConfig(app.getPath('userData'), config);
+  } else if (config && config.pendingRestartSession) {
+    config.pendingRestartSession = null;
+    saveConfig(app.getPath('userData'), config);
+  }
   if (watcher) watcher.stop();
   // Release lock before relaunch so the new instance doesn't collide with this exiting process.
   app.releaseSingleInstanceLock();
@@ -1148,7 +1292,12 @@ function setupIPC() {
     config.miniCmdAutoYes = next;
     saveConfig(app.getPath('userData'), config);
     if (terminalMode) {
-      return openMiniCmdMode({ restart: true, autoYes: next });
+      return openMiniCmdMode({
+        restart: true,
+        autoYes: next,
+        resume: config.miniCmdAutoResume !== false,
+        continueLast: config.miniCmdAutoResume !== false,
+      });
     }
     return { ok: true, autoYes: next };
   });
@@ -1334,6 +1483,11 @@ function setupIPC() {
 
 app.whenReady().then(() => {
   config = loadConfig(app.getPath('userData'));
+  const pendingRestart = config.pendingRestartSession;
+  if (pendingRestart) {
+    config.pendingRestartSession = null;
+    saveConfig(app.getPath('userData'), config);
+  }
   trayIcon = createMikuTrayIcon();
 
   cleanupLegacyHook();
@@ -1344,6 +1498,25 @@ app.whenReady().then(() => {
   createTray(trayIcon);
   startAgyWatcher();
   startCursorTracking();
+
+  if (
+    pendingRestart &&
+    pendingRestart.openMiniCmd &&
+    config.miniCmdAutoResume !== false &&
+    Date.now() - (pendingRestart.savedAt || 0) < 60000 &&
+    bubbleWin &&
+    !bubbleWin.isDestroyed()
+  ) {
+    bubbleWin.webContents.once('did-finish-load', () => {
+      terminalFullscreen = Boolean(pendingRestart.wasFullscreen);
+      openMiniCmdMode({
+        cwd: pendingRestart.cwd || null,
+        resume: true,
+        conversationId: pendingRestart.conversationId || '',
+        continueLast: Boolean(pendingRestart.continueLast),
+      });
+    });
+  }
 
   try {
     globalShortcut.register('CommandOrControl+Shift+M', () => {

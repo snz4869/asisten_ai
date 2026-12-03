@@ -238,9 +238,15 @@ while ($true) {
       $env:MIKU_IN_MINI_CMD = '1'
       $env:MIKU_CMD_AGY = $agy
       $autoYesFlag = if ($cmd.autoYes) { ' --dangerously-skip-permissions' } else { '' }
+      $resumeFlag = ''
+      if ($cmd.resumeConversationId -and ([string]$cmd.resumeConversationId -match '^[A-Za-z0-9_-]{8,128}$')) {
+        $resumeFlag = ' --conversation ' + [string]$cmd.resumeConversationId
+      } elseif ($cmd.continueLast) {
+        $resumeFlag = ' --continue'
+      }
 
       $cmdArgs = if ($agy) {
-        'cmd.exe /k "title ' + $tag + ' & call "%MIKU_CMD_AGY%"' + $autoYesFlag + '"'
+        'cmd.exe /k "title ' + $tag + ' & call "%MIKU_CMD_AGY%"' + $autoYesFlag + $resumeFlag + '"'
       } else {
         'cmd.exe /k "title ' + $tag + '"'
       }
@@ -505,7 +511,18 @@ class MiniCmdController {
     }
   }
 
-  async open({ cwd, agyPath, rect, topmost = true, restart = false, autoYes = false, theme = 'mao', ownerHwnd = '' }) {
+  async open({
+    cwd,
+    agyPath,
+    rect,
+    topmost = true,
+    restart = false,
+    autoYes = false,
+    resumeConversationId = '',
+    continueLast = false,
+    theme = 'mao',
+    ownerHwnd = '',
+  }) {
     const themeChanged = Boolean(theme && theme !== this.theme);
     this.theme = theme;
     const resolvedCwd = cwd && fs.existsSync(cwd) ? cwd : path.resolve(__dirname, '..');
@@ -518,6 +535,9 @@ class MiniCmdController {
       if (shown.alive) return shown;
     }
 
+    const safeResumeId = typeof resumeConversationId === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(resumeConversationId.trim())
+      ? resumeConversationId.trim()
+      : '';
     const tag = `MIKU_CMD_${crypto.randomBytes(4).toString('hex')}`;
     const res = await this._send({
       op: 'open',
@@ -525,6 +545,8 @@ class MiniCmdController {
       cwd: resolvedCwd,
       agy: agyPath || '',
       autoYes: resolvedAutoYes,
+      resumeConversationId: safeResumeId,
+      continueLast: Boolean(!safeResumeId && continueLast),
       x: Math.round(rect.x),
       y: Math.round(rect.y),
       w: Math.round(rect.width),

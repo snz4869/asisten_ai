@@ -212,6 +212,11 @@
         <input type="checkbox" id="chk-ontop" />
         <span>Selalu tampil di atas jendela lain (Always on Top)</span>
       </label>
+
+      <label class="check-row">
+        <input type="checkbox" id="chk-auto-resume" />
+        <span>Otomatis lanjutkan chat AGY terakhir saat restart</span>
+      </label>
     </div>
 
     <div class="footer">
@@ -231,6 +236,7 @@
     const chkEyeTrack = document.getElementById('chk-eyetrack');
     const selSize = document.getElementById('sel-size');
     const chkOnTop = document.getElementById('chk-ontop');
+    const chkAutoResume = document.getElementById('chk-auto-resume');
     const toast = document.getElementById('toast');
 
     async function load() {
@@ -242,6 +248,7 @@
       chkEyeTrack.checked = cfg.eyeTracking !== false;
       selSize.value = cfg.mascotSize || 'normal';
       chkOnTop.checked = Boolean(cfg.alwaysOnTop);
+      chkAutoResume.checked = cfg.miniCmdAutoResume !== false;
 
       const src = cfg.resolvedSource === 'custom' ? 'Custom' : 'Auto-detect';
       const status = cfg.resolvedExists ? 'Terhubung' : 'Folder belum ditemukan';
@@ -305,6 +312,7 @@
         eyeTracking: chkEyeTrack.checked,
         mascotSize: selSize.value,
         alwaysOnTop: chkOnTop.checked,
+        miniCmdAutoResume: chkAutoResume.checked,
       });
       await load();
       toast.classList.add('show');
