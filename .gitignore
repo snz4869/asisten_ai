@@ -28,6 +28,7 @@ Desktop.ini
 *.swp
 *.swo
 
-# Runtime local bridge
+# Runtime local bridge & machine-specific workspace hooks
 desktop/.bridge.json
 miku-desktop-config.json
+.agents/hooks.json

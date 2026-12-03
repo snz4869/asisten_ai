@@ -24,13 +24,22 @@ function detectAgyBinary() {
   const candidates = [];
   if (process.env.AGY_PATH) candidates.push(process.env.AGY_PATH);
 
+  const home = os.homedir();
   if (process.platform === 'win32') {
-    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+    const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
     candidates.push(path.join(localAppData, 'agy', 'bin', 'agy.exe'));
     candidates.push(path.join(localAppData, 'Programs', 'agy', 'agy.exe'));
+    candidates.push(path.join(localAppData, 'Programs', 'antigravity', 'bin', 'agy.exe'));
+    candidates.push(path.join(localAppData, 'Programs', 'antigravity', 'bin', 'agy.cmd'));
+    candidates.push(path.join(home, '.local', 'bin', 'agy.exe'));
+    candidates.push(path.join(home, '.agy', 'bin', 'agy.exe'));
+    candidates.push(path.join(appData, 'npm', 'agy.cmd'));
   } else {
-    candidates.push(path.join(os.homedir(), '.local', 'bin', 'agy'));
+    candidates.push(path.join(home, '.local', 'bin', 'agy'));
+    candidates.push(path.join(home, '.agy', 'bin', 'agy'));
     candidates.push('/usr/local/bin/agy');
+    candidates.push('/opt/homebrew/bin/agy');
   }
 
   for (const c of candidates) {
@@ -40,8 +49,16 @@ function detectAgyBinary() {
   try {
     const locator = process.platform === 'win32' ? 'where.exe' : 'which';
     const out = execFileSync(locator, ['agy'], { encoding: 'utf8', timeout: 3000, windowsHide: true });
-    const first = out.split(/\r?\n/).map((l) => l.trim()).find(Boolean);
-    if (first && fs.existsSync(first)) return first;
+    const matches = out
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && fs.existsSync(l));
+    if (matches.length > 0) {
+      const preferredExe = process.platform === 'win32'
+        ? matches.find((m) => /\.exe$/i.test(m))
+        : null;
+      return preferredExe || matches[0];
+    }
   } catch (_) {
     // ignore
   }
@@ -92,10 +109,26 @@ function saveConfig(userDataDir, config) {
 function resolveBrainDirs(config) {
   const custom = (config && config.agyBrainDir || '').trim();
   if (custom) {
+    if (fs.existsSync(custom)) {
+      return {
+        dirs: [custom],
+        source: 'custom',
+        exists: true,
+      };
+    }
+    // Stale path from another device: fall back to local auto-detected brain dirs if available
+    const detected = detectAgyBrainDirs();
+    if (detected.some((d) => fs.existsSync(d))) {
+      return {
+        dirs: detected,
+        source: 'auto',
+        exists: true,
+      };
+    }
     return {
       dirs: [custom],
       source: 'custom',
-      exists: fs.existsSync(custom),
+      exists: false,
     };
   }
   const detected = detectAgyBrainDirs();
@@ -109,7 +142,15 @@ function resolveBrainDirs(config) {
 function resolveAgyBinary(config) {
   const custom = (config && config.agyPath || '').trim();
   if (custom) {
-    return { path: custom, source: 'custom', exists: fs.existsSync(custom) };
+    if (fs.existsSync(custom)) {
+      return { path: custom, source: 'custom', exists: true };
+    }
+    // Stale path from another device: fall back to local auto-detected agy binary if available
+    const detected = detectAgyBinary();
+    if (fs.existsSync(detected)) {
+      return { path: detected, source: 'auto', exists: true };
+    }
+    return { path: custom, source: 'custom', exists: false };
   }
   const detected = detectAgyBinary();
   return { path: detected, source: 'auto', exists: fs.existsSync(detected) };

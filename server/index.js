@@ -4,12 +4,13 @@ const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
 const { spawn } = require('child_process');
+const { detectAgyBinary } = require('../desktop/config');
 
 const app = express();
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server });
 
-const AGY_BIN = process.env.AGY_PATH || 'C:\\Users\\adi yusuf\\AppData\\Local\\agy\\bin\\agy.exe';
+const AGY_BIN = detectAgyBinary();
 const PORT = process.env.PORT || 3939;
 
 app.use(express.static(path.join(__dirname, '../public')));
@@ -45,8 +46,12 @@ wss.on('connection', (ws) => {
 function executeAgy(promptText) {
   broadcast({ type: 'state', state: 'thinking', message: 'Memproses perintah via AGY CLI...' });
 
-  const cmd = fs.existsSync(AGY_BIN) ? AGY_BIN : 'agy';
-  const child = spawn(cmd, [promptText], { shell: true });
+  const hasExactBin = path.isAbsolute(AGY_BIN) && fs.existsSync(AGY_BIN);
+  const cmd = hasExactBin ? AGY_BIN : (process.platform === 'win32' ? 'agy.exe' : 'agy');
+  const needsShell = process.platform === 'win32' && (/\.(cmd|bat)$/i.test(cmd) || !hasExactBin);
+  const child = needsShell
+    ? spawn(`"${cmd}"`, [`"${String(promptText).replace(/"/g, '\\"')}"`], { shell: true, windowsHide: true })
+    : spawn(cmd, [promptText], { shell: false, windowsHide: true });
 
   let speaking = false;
 

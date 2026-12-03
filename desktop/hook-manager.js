@@ -20,7 +20,7 @@ const BRIDGE_FILE_PATHS = [
   path.join(__dirname, '.bridge.json'),
 ];
 
-const HOOKS_JSON_PATH = HOOKS_JSON_PATHS[0];
+const HOOKS_JSON_PATH = HOOKS_JSON_PATHS[1];
 const BRIDGE_FILE_PATH = BRIDGE_FILE_PATHS[0];
 const HOOK_KEY = 'miku-companion';
 
@@ -130,6 +130,16 @@ function uninstallHook() {
     }
   }
   return getHookStatus();
+}
+
+function syncHookPathIfInstalled() {
+  const status = getHookStatus();
+  if (!status.installed || !status.enabled) return status;
+  const isCanonical = status.hooksPath === HOOKS_JSON_PATH;
+  if (!status.pathMatches || !isCanonical) {
+    return installHook();
+  }
+  return status;
 }
 
 class MikuHookBridge {
@@ -287,6 +297,7 @@ module.exports = {
   getHookStatus,
   installHook,
   uninstallHook,
+  syncHookPathIfInstalled,
   HOOKS_JSON_PATH,
   BRIDGE_FILE_PATH,
 };

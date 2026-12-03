@@ -28,7 +28,13 @@ const {
   detectAgyBinary,
 } = require('./config');
 const { AgyTranscriptWatcher } = require('./agy-watcher');
-const { MikuHookBridge, getHookStatus, installHook, uninstallHook } = require('./hook-manager');
+const {
+  MikuHookBridge,
+  getHookStatus,
+  installHook,
+  uninstallHook,
+  syncHookPathIfInstalled,
+} = require('./hook-manager');
 const { MiniCmdController } = require('./mini-cmd');
 
 // Register custom asset protocol before app ready so Live2D Cubism 4 loads local models cleanly
@@ -174,8 +180,11 @@ function createMikuTrayIcon() {
 }
 
 function toMikuAssetUrl(absFilePath) {
-  const normalized = path.resolve(absFilePath).replace(/\\/g, '/');
-  const encoded = normalized.split('/').map((seg, i) => (i === 0 && /^[a-zA-Z]:$/.test(seg) ? seg : encodeURIComponent(seg))).join('/');
+  const normalized = path.resolve(absFilePath).replace(/\\/g, '/').replace(/^\/+/, '');
+  const encoded = normalized
+    .split('/')
+    .map((seg, i) => (i === 0 && /^[a-zA-Z]:$/.test(seg) ? seg : encodeURIComponent(seg)))
+    .join('/');
   return `miku-asset://local/${encoded}`;
 }
 
@@ -941,13 +950,25 @@ function sendReplyToAgy({ conversationId, text }) {
   );
 
   const args = ['--conversation', conversationId, '-p', text, '--output-format', 'stream-json'];
+  const needsShell =
+    process.platform === 'win32' &&
+    (/\.(cmd|bat)$/i.test(resolvedAgy.path) || !path.isAbsolute(resolvedAgy.path));
   let child;
   try {
-    child = spawn(resolvedAgy.path, args, {
-      shell: false,
-      windowsHide: true,
-      env: { ...process.env },
-    });
+    if (needsShell) {
+      const q = (s) => `"${String(s).replace(/"/g, '\\"')}"`;
+      child = spawn(q(resolvedAgy.path), args.map(q), {
+        shell: true,
+        windowsHide: true,
+        env: { ...process.env },
+      });
+    } else {
+      child = spawn(resolvedAgy.path, args, {
+        shell: false,
+        windowsHide: true,
+        env: { ...process.env },
+      });
+    }
   } catch (err) {
     setMascotState('idle', '');
     showBubble(
@@ -1651,6 +1672,11 @@ app.whenReady().then(() => {
   createBubbleWindow();
   createTray(trayIcon);
   startAgyWatcher();
+  try {
+    syncHookPathIfInstalled();
+  } catch (err) {
+    console.error('[HookManager] Failed to sync hook path:', err.message);
+  }
   startHookBridge();
   startCursorTracking();
 
