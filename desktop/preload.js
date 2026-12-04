@@ -86,6 +86,26 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   workflowDeletePreset: (id) => ipcRenderer.invoke('workflow:delete-preset', id),
   workflowSendOcrToNote: (payload) => ipcRenderer.invoke('workflow:ocr-to-note', payload),
 
+  // Meeting Notulen (System Audio + Mic -> Whisper Offline -> AGY)
+  openNotulen: () => ipcRenderer.send('notulen:open'),
+  toggleNotulen: () => ipcRenderer.send('notulen:toggle'),
+  notulenClose: () => ipcRenderer.send('notulen:close'),
+  notulenMinimize: () => ipcRenderer.send('notulen:minimize'),
+  notulenTogglePin: () => ipcRenderer.invoke('notulen:toggle-pin'),
+  notulenGetEnv: () => ipcRenderer.invoke('notulen:get-env'),
+  notulenInstallWhisper: () => ipcRenderer.invoke('notulen:install-whisper'),
+  notulenStartRecording: (payload) => ipcRenderer.invoke('notulen:start-rec', payload || {}),
+  notulenAppendChunk: (uint8) => ipcRenderer.send('notulen:append-chunk', uint8),
+  notulenStopRecording: () => ipcRenderer.invoke('notulen:stop-rec'),
+  notulenImportFile: (payload) => ipcRenderer.invoke('notulen:import-file', payload || {}),
+  notulenProcess: (payload) => ipcRenderer.invoke('notulen:process', payload || {}),
+  notulenCancel: () => ipcRenderer.invoke('notulen:cancel'),
+  notulenListSessions: () => ipcRenderer.invoke('notulen:list'),
+  notulenGetSession: (id) => ipcRenderer.invoke('notulen:get', id),
+  notulenDeleteSession: (id) => ipcRenderer.invoke('notulen:delete', id),
+  notulenOpenFolder: (id) => ipcRenderer.send('notulen:open-folder', id || ''),
+  notulenSendToHub: (payload) => ipcRenderer.invoke('notulen:send-to-hub', payload || {}),
+
   // Subscriptions
   onStateChange: (cb) => {
     const handler = (_, payload) => cb(payload);
@@ -141,5 +161,10 @@ contextBridge.exposeInMainWorld('mikuAPI', {
     const handler = (_, payload) => cb(payload);
     ipcRenderer.on('snip:init', handler);
     return () => ipcRenderer.removeListener('snip:init', handler);
+  },
+  onNotulenProgress: (cb) => {
+    const handler = (_, payload) => cb(payload);
+    ipcRenderer.on('notulen:progress', handler);
+    return () => ipcRenderer.removeListener('notulen:progress', handler);
   },
 });

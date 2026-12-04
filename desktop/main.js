@@ -15,6 +15,8 @@ const {
   powerMonitor,
   powerSaveBlocker,
   Notification,
+  session,
+  desktopCapturer,
 } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
@@ -36,6 +38,7 @@ const { MiniCmdController } = require('./mini-cmd');
 const { CompanionManager } = require('./companion-manager');
 const { captureScreenRegion, cropAndOcr } = require('./snip-ocr');
 const { captureDesktopWindows, applyWindowPreset } = require('./windows-workflow');
+const { MeetingNotulenManager } = require('./meeting-notulen');
 const {
   getGitChanges,
   getFileDiff,
@@ -108,6 +111,8 @@ let bubbleWin = null;
 let settingsWin = null;
 let changesWin = null;
 let hubWin = null;
+let notulenWin = null;
+let notulenManager = null;
 let snipWin = null;
 let tray = null;
 let watcher = null;
@@ -325,6 +330,9 @@ function broadcastAvatarConfig() {
       assistantName: payload.assistantName,
     };
     changesWin.webContents.send('changes:update', lastChangesSummary);
+  }
+  if (notulenWin && !notulenWin.isDestroyed()) {
+    notulenWin.webContents.send('miku:avatar-config', payload);
   }
   pushHubState();
 }
@@ -1442,6 +1450,65 @@ function toggleHubWindow(tab = '') {
   }
 }
 
+// ---- Meeting Notulen (System Audio Loopback + Mic -> Whisper Offline -> AGY) ----
+
+function ensureNotulenManager() {
+  if (!notulenManager) {
+    notulenManager = new MeetingNotulenManager({
+      baseDir: path.join(app.getPath('userData'), 'meeting-notulen'),
+      getAgyPath: () => resolveAgyBinary(config),
+      getWorkspaceCwd: () => getMiniCmdCwd(),
+      onProgress: (payload) => {
+        if (notulenWin && !notulenWin.isDestroyed()) {
+          notulenWin.webContents.send('notulen:progress', payload);
+        }
+      },
+    });
+  }
+  return notulenManager;
+}
+
+function openNotulenWindow() {
+  ensureNotulenManager();
+  if (notulenWin && !notulenWin.isDestroyed()) {
+    if (notulenWin.isMinimized()) notulenWin.restore();
+    notulenWin.show();
+    notulenWin.focus();
+    notulenWin.moveTop();
+    return;
+  }
+
+  notulenWin = new BrowserWindow({
+    width: 470,
+    height: 640,
+    minWidth: 400,
+    minHeight: 500,
+    resizable: true,
+    frame: false,
+    backgroundColor: '#131632',
+    icon: trayIcon,
+    alwaysOnTop: Boolean(config.alwaysOnTop),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  notulenWin.loadFile(path.join(__dirname, 'notulen.html'));
+  notulenWin.on('closed', () => {
+    notulenWin = null;
+  });
+}
+
+function toggleNotulenWindow() {
+  if (notulenWin && !notulenWin.isDestroyed() && notulenWin.isVisible()) {
+    notulenWin.close();
+  } else {
+    openNotulenWindow();
+  }
+}
+
 // ---- Workflow Windows & Privacy (Privacy Mode / Keep Awake / Presets / Quick Snip + OCR) ----
 
 function isKeepAwakeActive() {
@@ -1495,6 +1562,7 @@ function setPrivacyMode(enabled) {
       mascotVisible: Boolean(mascotWin && !mascotWin.isDestroyed() && mascotWin.isVisible()),
       miniCmdVisible: Boolean(terminalMode && bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()),
       hubVisible: Boolean(hubWin && !hubWin.isDestroyed() && hubWin.isVisible()),
+      notulenVisible: Boolean(notulenWin && !notulenWin.isDestroyed() && notulenWin.isVisible()),
       changesVisible: Boolean(changesWin && !changesWin.isDestroyed() && changesWin.isVisible()),
       settingsVisible: Boolean(settingsWin && !settingsWin.isDestroyed() && settingsWin.isVisible()),
     };
@@ -1503,6 +1571,7 @@ function setPrivacyMode(enabled) {
     if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
     if (miniCmd && miniCmd.hasSession) miniCmd.hide();
     if (hubWin && !hubWin.isDestroyed()) hubWin.hide();
+    if (notulenWin && !notulenWin.isDestroyed()) notulenWin.hide();
     if (changesWin && !changesWin.isDestroyed()) changesWin.hide();
     if (settingsWin && !settingsWin.isDestroyed()) settingsWin.hide();
   } else {
@@ -1515,6 +1584,7 @@ function setPrivacyMode(enabled) {
       syncTerminalBounds({ show: true, focus: false });
     }
     if (saved.hubVisible && hubWin && !hubWin.isDestroyed()) hubWin.show();
+    if (saved.notulenVisible && notulenWin && !notulenWin.isDestroyed()) notulenWin.show();
     if (saved.changesVisible && changesWin && !changesWin.isDestroyed()) changesWin.show();
     if (saved.settingsVisible && settingsWin && !settingsWin.isDestroyed()) settingsWin.show();
   }
@@ -2091,6 +2161,10 @@ function buildMenuTemplate() {
     {
       label: 'Companion Hub: Pomodoro, Note & Tools (Ctrl+Shift+H)',
       click: () => openHubWindow(),
+    },
+    {
+      label: '🎙️ Notulen Meeting: Rekam & Rangkum (Ctrl+Shift+L)',
+      click: () => openNotulenWindow(),
     },
     {
       label: 'Quick Snip & OCR Offline (Ctrl+Shift+O)',
@@ -3043,6 +3117,96 @@ function setupIPC() {
       text: payload.text,
     });
   });
+
+  // Meeting Notulen IPC
+  ipcMain.on('notulen:open', () => openNotulenWindow());
+  ipcMain.on('notulen:toggle', () => toggleNotulenWindow());
+  ipcMain.on('notulen:close', () => {
+    if (notulenWin && !notulenWin.isDestroyed()) notulenWin.close();
+  });
+  ipcMain.on('notulen:minimize', () => {
+    if (notulenWin && !notulenWin.isDestroyed()) notulenWin.minimize();
+  });
+  ipcMain.handle('notulen:toggle-pin', () => {
+    if (!notulenWin || notulenWin.isDestroyed()) return { ok: false, pinned: false };
+    const next = !notulenWin.isAlwaysOnTop();
+    notulenWin.setAlwaysOnTop(next);
+    return { ok: true, pinned: next };
+  });
+  ipcMain.handle('notulen:get-env', () => {
+    const mgr = ensureNotulenManager();
+    const pinned = Boolean(notulenWin && !notulenWin.isDestroyed() && notulenWin.isAlwaysOnTop());
+    return { ...mgr.getEnvironment(), pinned };
+  });
+  ipcMain.handle('notulen:install-whisper', async () => {
+    const mgr = ensureNotulenManager();
+    return mgr.installWhisper();
+  });
+  ipcMain.handle('notulen:start-rec', (_, payload) => {
+    const mgr = ensureNotulenManager();
+    const res = mgr.startRecording(payload || {});
+    if (res && res.ok) {
+      emitMascotEvent({ type: 'greeting', text: '🎙️ Merekam audio meeting (Sistem + Mic)...', sound: false });
+    }
+    return res;
+  });
+  ipcMain.on('notulen:append-chunk', (_, chunk) => {
+    if (notulenManager) notulenManager.appendPcmChunk(chunk);
+  });
+  ipcMain.handle('notulen:stop-rec', () => {
+    if (!notulenManager) return { ok: false, error: 'Recorder belum aktif.' };
+    return notulenManager.stopRecording();
+  });
+  ipcMain.handle('notulen:import-file', async (_, payload) => {
+    const parent = (notulenWin && !notulenWin.isDestroyed()) ? notulenWin : mascotWin;
+    const picked = await dialog.showOpenDialog(parent, {
+      title: 'Pilih File Rekaman Audio / Video Meeting',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Audio / Video', extensions: ['wav', 'mp3', 'm4a', 'ogg', 'webm', 'mp4', 'mkv', 'flac'] },
+        { name: 'All Files', extensions: ['*'] },
+      ],
+    });
+    if (picked.canceled || !picked.filePaths[0]) return { canceled: true };
+    const mgr = ensureNotulenManager();
+    return mgr.createSessionFromFile({
+      filePath: picked.filePaths[0],
+      title: (payload && payload.title) || '',
+    });
+  });
+  ipcMain.handle('notulen:process', async (_, payload) => {
+    const mgr = ensureNotulenManager();
+    const res = await mgr.processSession(payload || {});
+    if (res && res.ok) {
+      emitMascotEvent({ type: 'celebrate', text: '📝 Notulen meeting selesai dibuat!' });
+    }
+    return res;
+  });
+  ipcMain.handle('notulen:cancel', () => {
+    return notulenManager ? notulenManager.cancelProcessing() : { ok: false };
+  });
+  ipcMain.handle('notulen:list', () => {
+    return ensureNotulenManager().listSessions(30);
+  });
+  ipcMain.handle('notulen:get', (_, id) => {
+    return ensureNotulenManager().getSession(id);
+  });
+  ipcMain.handle('notulen:delete', (_, id) => {
+    return ensureNotulenManager().deleteSession(id);
+  });
+  ipcMain.on('notulen:open-folder', (_, id) => {
+    const mgr = ensureNotulenManager();
+    const target = id ? path.join(mgr.baseDir, path.basename(id)) : mgr.baseDir;
+    if (fs.existsSync(target)) shell.openPath(target);
+  });
+  ipcMain.handle('notulen:send-to-hub', (_, payload) => {
+    if (!companion || !payload || !payload.text) return { ok: false };
+    return companion.appendTextToActiveNote({
+      scope: 'project',
+      cwd: getMiniCmdCwd(),
+      text: payload.text,
+    });
+  });
 }
 
 app.whenReady().then(() => {
@@ -3072,6 +3236,24 @@ app.whenReady().then(() => {
 
   cleanupLegacyHook();
   registerAssetProtocol();
+  // Enable native Windows WASAPI system audio loopback capture for Meeting Notulen
+  try {
+    session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+      try {
+        const sources = await desktopCapturer.getSources({ types: ['screen'] });
+        if (sources && sources.length > 0) {
+          callback({ video: sources[0], audio: 'loopback' });
+        } else {
+          callback({});
+        }
+      } catch (err) {
+        console.error('[Notulen] DisplayMedia handler error:', err.message);
+        callback({});
+      }
+    });
+  } catch (err) {
+    console.error('[Notulen] Failed to register DisplayMedia handler:', err.message);
+  }
   setupIPC();
   createMascotWindow();
   createBubbleWindow();
@@ -3130,6 +3312,9 @@ app.whenReady().then(() => {
     });
     globalShortcut.register('CommandOrControl+Shift+O', () => {
       startQuickSnip('ocr');
+    });
+    globalShortcut.register('CommandOrControl+Shift+L', () => {
+      toggleNotulenWindow();
     });
     globalShortcut.register('CommandOrControl+Shift+B', () => {
       togglePrivacyMode();
@@ -3194,6 +3379,10 @@ app.on('will-quit', () => {
     keepAwakeBlockerId = null;
   }
   cleanupSnipSession({ restoreWindows: false });
+  if (notulenManager) {
+    try { notulenManager.stopRecording(); } catch (_) {}
+    try { notulenManager.cancelProcessing(); } catch (_) {}
+  }
   if (companion) companion.stop();
   if (watcher) watcher.stop();
   if (miniCmd) miniCmd.dispose();

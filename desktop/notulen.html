@@ -1,0 +1,1299 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>Meeting Notulen — Whisper Offline + AGY</title>
+  <style>
+    :root {
+      --bg-base: #131632;
+      --bg-card: rgba(24, 28, 60, 0.86);
+      --bg-input: rgba(12, 15, 36, 0.78);
+      --border: rgba(244, 188, 102, 0.28);
+      --border-strong: rgba(244, 188, 102, 0.62);
+      --accent: #F4BC66;
+      --accent-2: #57B5F9;
+      --accent-soft: rgba(244, 188, 102, 0.14);
+      --text-main: #FAF6F0;
+      --text-dim: #A9AFD4;
+      --success: #4ADE80;
+      --danger: #FF5C7A;
+      --warn: #FBBF24;
+    }
+    body[data-theme="miku"] {
+      --bg-base: #0A1426;
+      --bg-card: rgba(14, 28, 52, 0.88);
+      --bg-input: rgba(8, 16, 32, 0.8);
+      --border: rgba(0, 232, 255, 0.28);
+      --border-strong: rgba(0, 232, 255, 0.62);
+      --accent: #00E8FF;
+      --accent-2: #FF4DB8;
+      --accent-soft: rgba(0, 232, 255, 0.14);
+      --text-main: #EDF6FF;
+      --text-dim: #92AECB;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      background: var(--bg-base);
+      color: var(--text-main);
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+    }
+    .shell {
+      display: flex;
+      flex-direction: column;
+      width: 100%; height: 100%;
+      border: 1.5px solid var(--border-strong);
+      background: radial-gradient(circle at top right, var(--accent-soft), transparent 55%), var(--bg-base);
+    }
+
+    /* Titlebar */
+    .titlebar {
+      height: 42px;
+      padding: 0 10px 0 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      background: rgba(8, 11, 26, 0.72);
+      -webkit-app-region: drag;
+      flex-shrink: 0;
+    }
+    .tb-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .tb-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+      flex-shrink: 0;
+    }
+    .tb-dot.rec {
+      background: var(--danger);
+      box-shadow: 0 0 10px var(--danger);
+      animation: pulse 1.1s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+    .tb-title {
+      font-size: 12.5px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+      color: var(--accent);
+      white-space: nowrap;
+    }
+    .tb-rec-pill {
+      display: none;
+      font-size: 10.5px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(255, 92, 122, 0.2);
+      border: 1px solid var(--danger);
+      color: #ff8ea3;
+      font-variant-numeric: tabular-nums;
+    }
+    .tb-rec-pill.show { display: inline-block; }
+    .tb-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      -webkit-app-region: no-drag;
+    }
+    .tb-btn {
+      width: 28px; height: 24px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: rgba(255,255,255,0.04);
+      color: var(--text-dim);
+      font-size: 12px;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      transition: all 0.12s;
+    }
+    .tb-btn:hover { background: var(--accent-soft); color: var(--text-main); border-color: var(--accent); }
+    .tb-btn.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+    .tb-btn.close:hover { background: var(--danger); color: #fff; border-color: var(--danger); }
+
+    /* Tabs */
+    .tabs {
+      display: flex;
+      gap: 6px;
+      padding: 8px 12px 0;
+      border-bottom: 1px solid var(--border);
+      background: rgba(10, 14, 32, 0.35);
+      flex-shrink: 0;
+    }
+    .tab {
+      flex: 1;
+      padding: 8px 6px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-dim);
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .tab:hover { color: var(--text-main); }
+    .tab.active {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+    }
+
+    /* Main Content */
+    .content {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .content::-webkit-scrollbar { width: 6px; }
+    .content::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+
+    .pane { display: none; flex-direction: column; gap: 10px; }
+    .pane.active { display: flex; }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px 12px;
+    }
+    .card-title {
+      font-size: 11px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--accent);
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    label.field-label {
+      display: block;
+      font-size: 11px;
+      color: var(--text-dim);
+      margin-bottom: 4px;
+      font-weight: 600;
+    }
+    input[type="text"], select {
+      width: 100%;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text-main);
+      padding: 8px 10px;
+      font-size: 12.5px;
+      outline: none;
+      font-family: inherit;
+    }
+    input[type="text"]:focus, select:focus {
+      border-color: var(--accent);
+    }
+    select option { background: #10162c; color: #eef8ff; }
+
+    .row { display: flex; gap: 8px; align-items: center; }
+    .col { flex: 1; min-width: 0; }
+
+    /* Source Toggles + Meters */
+    .source-box {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .source-item {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 10px;
+    }
+    .source-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    .switch-label {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+    }
+    .switch-label input { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
+    .meter-track {
+      height: 6px;
+      background: rgba(255,255,255,0.08);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .meter-bar {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--success), var(--accent), var(--danger));
+      transition: width 0.06s linear;
+    }
+    .source-sub {
+      font-size: 10.5px;
+      color: var(--text-dim);
+      margin-top: 4px;
+    }
+
+    /* Timer & Primary Buttons */
+    .rec-timer {
+      text-align: center;
+      font-size: 32px;
+      font-weight: 900;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 2px;
+      color: var(--text-main);
+      margin: 2px 0 8px;
+    }
+    .rec-timer.recording {
+      color: #ff8ea3;
+      text-shadow: 0 0 18px rgba(255, 92, 122, 0.45);
+    }
+
+    .btn {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 12px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      color: var(--text-main);
+      background: rgba(255,255,255,0.06);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: all 0.14s;
+      font-family: inherit;
+    }
+    .btn:hover:not(:disabled) {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary {
+      width: 100%;
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      border: none;
+      color: #08121f;
+      font-weight: 800;
+      padding: 11px 14px;
+      font-size: 13px;
+    }
+    .btn-primary:hover:not(:disabled) {
+      filter: brightness(1.08);
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    }
+    .btn-danger {
+      background: linear-gradient(90deg, #ff4769, #ff6b8b);
+      border: none;
+      color: #fff;
+      font-weight: 800;
+    }
+    .btn-danger:hover:not(:disabled) {
+      filter: brightness(1.08);
+      background: linear-gradient(90deg, #ff4769, #ff6b8b);
+    }
+    .btn-sm { padding: 6px 9px; font-size: 11.5px; border-radius: 8px; }
+
+    /* Progress & Live Log */
+    .progress-card { display: none; }
+    .progress-card.show { display: block; }
+    .progress-track {
+      height: 8px;
+      background: rgba(255,255,255,0.09);
+      border-radius: 999px;
+      overflow: hidden;
+      margin: 6px 0 8px;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), var(--success));
+      transition: width 0.2s ease;
+    }
+    .progress-msg {
+      font-size: 11.5px;
+      color: var(--text-dim);
+      margin-bottom: 6px;
+    }
+    .live-log {
+      max-height: 120px;
+      overflow-y: auto;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 9px;
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      color: #cfe6ff;
+      line-height: 1.45;
+      white-space: pre-wrap;
+    }
+
+    /* Env Banner */
+    .env-pill {
+      font-size: 11px;
+      padding: 6px 9px;
+      border-radius: 8px;
+      background: rgba(74, 222, 128, 0.1);
+      border: 1px solid rgba(74, 222, 128, 0.35);
+      color: #9ff7be;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .env-pill.warn {
+      background: rgba(251, 191, 36, 0.12);
+      border-color: rgba(251, 191, 36, 0.45);
+      color: #fde68a;
+    }
+
+    /* Result Viewer */
+    .result-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .view-switch {
+      display: inline-flex;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .view-switch button {
+      border: none;
+      background: transparent;
+      color: var(--text-dim);
+      padding: 5px 10px;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .view-switch button.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .md-view {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 13px;
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--text-main);
+      min-height: 260px;
+      user-select: text;
+      word-break: break-word;
+    }
+    .md-view h1 { font-size: 16px; color: var(--accent); margin: 2px 0 8px; }
+    .md-view h2 { font-size: 13.5px; color: var(--accent-2); margin: 12px 0 6px; border-bottom: 1px solid var(--border); padding-bottom: 3px; }
+    .md-view h3 { font-size: 12.5px; color: var(--accent); margin: 8px 0 4px; }
+    .md-view ul { padding-left: 18px; margin: 4px 0 8px; }
+    .md-view li { margin-bottom: 4px; }
+    .md-view p { margin-bottom: 6px; }
+    .md-view table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 11.5px; }
+    .md-view th, .md-view td { border: 1px solid var(--border); padding: 5px 7px; text-align: left; }
+    .md-view th { background: var(--accent-soft); color: var(--accent); }
+    .md-view pre { white-space: pre-wrap; font-family: Consolas, monospace; font-size: 11.5px; color: #cfe6ff; }
+
+    /* History List */
+    .history-list { display: flex; flex-direction: column; gap: 8px; }
+    .history-item {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 11px;
+      cursor: pointer;
+      transition: border-color 0.14s, background 0.14s;
+    }
+    .history-item:hover { border-color: var(--accent); background: rgba(255,255,255,0.06); }
+    .hist-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .hist-title { font-size: 12.5px; font-weight: 700; color: var(--text-main); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hist-meta { font-size: 11px; color: var(--text-dim); margin-top: 3px; display: flex; justify-content: space-between; align-items: center; }
+    .badge {
+      font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 999px;
+      background: rgba(74, 222, 128, 0.16); color: #86efac; border: 1px solid rgba(74, 222, 128, 0.35);
+      flex-shrink: 0;
+    }
+    .badge.warn { background: rgba(251, 191, 36, 0.16); color: #fde68a; border-color: rgba(251, 191, 36, 0.4); }
+    .badge.err { background: rgba(255, 92, 122, 0.16); color: #fda4af; border-color: rgba(255, 92, 122, 0.4); }
+
+    .toast {
+      position: fixed;
+      bottom: 12px; left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: rgba(10, 16, 36, 0.96);
+      border: 1px solid var(--accent);
+      color: var(--text-main);
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.2s;
+      z-index: 99;
+      white-space: nowrap;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+<div class="shell">
+  <!-- Titlebar -->
+  <div class="titlebar">
+    <div class="tb-left">
+      <span class="tb-dot" id="statusDot"></span>
+      <span class="tb-title" id="tbTitle">MEETING NOTULEN</span>
+      <span class="tb-rec-pill" id="tbRecPill">REC 00:00</span>
+    </div>
+    <div class="tb-actions">
+      <button class="tb-btn" id="pinBtn" title="Always on Top (Pin)">&#128204;</button>
+      <button class="tb-btn" id="minBtn" title="Minimize">&#8212;</button>
+      <button class="tb-btn close" id="closeBtn" title="Tutup">&#10005;</button>
+    </div>
+  </div>
+
+  <!-- Tabs -->
+  <div class="tabs">
+    <button class="tab active" data-tab="record">&#127897; Rekam</button>
+    <button class="tab" data-tab="result">&#128221; Notulen</button>
+    <button class="tab" data-tab="history">&#128193; Riwayat</button>
+  </div>
+
+  <!-- Content -->
+  <div class="content">
+    <!-- TAB 1: RECORD -->
+    <div class="pane active" id="pane-record">
+      <div class="env-pill" id="envPill">
+        <span id="envText">Memeriksa Whisper lokal &amp; AGY CLI...</span>
+        <button class="btn btn-sm" id="installWhisperBtn" style="display:none; padding:4px 8px; font-size:10.5px;">&#11015; Pasang Whisper</button>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Sesi Meeting</span>
+          <span style="font-size:10px; color:var(--text-dim);">Zoom &bull; Teams &bull; GMeet</span>
+        </div>
+        <label class="field-label" for="meetingTitle">Judul Meeting (opsional)</label>
+        <input type="text" id="meetingTitle" placeholder="Contoh: Daily Standup Sprint 12" />
+
+        <div class="row" style="margin-top:8px;">
+          <div class="col">
+            <label class="field-label" for="whisperModel">Model Whisper Lokal</label>
+            <select id="whisperModel">
+              <option value="tiny">tiny (~75MB — Tercepat)</option>
+              <option value="base" selected>base (~145MB — Cepat &amp; Seimbang)</option>
+              <option value="small">small (~460MB — Akurat ID+EN)</option>
+              <option value="medium">medium (~1.5GB — Paling Akurat)</option>
+            </select>
+          </div>
+          <div class="col">
+            <label class="field-label" for="whisperLang">Bahasa</label>
+            <select id="whisperLang">
+              <option value="id" selected>Indonesia (ID)</option>
+              <option value="auto">Auto Deteksi</option>
+              <option value="en">English (EN)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Sumber Audio (Rekam Bersamaan)</div>
+        <div class="source-box">
+          <div class="source-item">
+            <div class="source-head">
+              <label class="switch-label">
+                <input type="checkbox" id="chkSystem" checked />
+                <span>&#128266; Suara Sistem (Speaker / Lawan Bicara)</span>
+              </label>
+              <span id="sysStatus" style="font-size:10.5px; color:var(--text-dim);">Siap</span>
+            </div>
+            <div class="meter-track"><div class="meter-bar" id="sysMeter"></div></div>
+          </div>
+
+          <div class="source-item">
+            <div class="source-head">
+              <label class="switch-label">
+                <input type="checkbox" id="chkMic" checked />
+                <span>&#127908; Mikrofon Saya</span>
+              </label>
+              <span id="micStatus" style="font-size:10.5px; color:var(--text-dim);">Siap</span>
+            </div>
+            <div class="meter-track"><div class="meter-bar" id="micMeter"></div></div>
+            <div style="margin-top:6px;">
+              <select id="micSelect" style="padding:5px 8px; font-size:11.5px;">
+                <option value="">Mikrofon Default Windows</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="rec-timer" id="recTimer">00:00</div>
+        <div id="idleControls" style="display:flex; flex-direction:column; gap:7px;">
+          <button class="btn btn-primary" id="startRecBtn">&#128308; Mulai Rekam Meeting</button>
+          <button class="btn" id="importAudioBtn">&#128194; Import Rekaman Audio (WAV / MP3 / M4A / MP4)</button>
+        </div>
+        <div id="activeControls" style="display:none; gap:8px;" class="row">
+          <button class="btn col" id="pauseRecBtn">&#9208; Jeda</button>
+          <button class="btn btn-danger col" id="stopRecBtn">&#9209; Selesai &amp; Buat Notulen</button>
+        </div>
+      </div>
+
+      <div class="card progress-card" id="progressCard">
+        <div class="card-title">
+          <span id="progressTitle">Memproses Audio...</span>
+          <button class="btn btn-sm" id="cancelProcBtn">Batal</button>
+        </div>
+        <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+        <div class="progress-msg" id="progressMsg">Menyiapkan...</div>
+        <div class="live-log" id="liveLog"></div>
+      </div>
+    </div>
+
+    <!-- TAB 2: RESULT -->
+    <div class="pane" id="pane-result">
+      <div class="card">
+        <div class="card-title">
+          <span id="resTitle">Belum Ada Notulen Dipilih</span>
+          <span id="resMeta" style="font-size:10px; color:var(--text-dim);"></span>
+        </div>
+        <div class="result-toolbar">
+          <div class="view-switch">
+            <button class="active" id="viewNotulenBtn">Notulen</button>
+            <button id="viewTranscriptBtn">Transkrip</button>
+          </div>
+          <button class="btn btn-sm" id="copyResultBtn">&#128203; Copy</button>
+          <button class="btn btn-sm" id="sendToHubBtn">&#128204; Ke Notes</button>
+          <button class="btn btn-sm" id="resummarizeBtn">&#10024; Ulangi</button>
+          <button class="btn btn-sm" id="openFolderBtn">&#128194; Folder</button>
+        </div>
+      </div>
+      <div class="md-view" id="mdView">
+        <p style="color:var(--text-dim);">Mulai rekam meeting di tab <b>Rekam</b> atau pilih sesi dari tab <b>Riwayat</b>. Setelah selesai, Whisper lokal akan mentranskrip audionya secara offline lalu AGY menyusun notulen rapi di sini.</p>
+      </div>
+    </div>
+
+    <!-- TAB 3: HISTORY -->
+    <div class="pane" id="pane-history">
+      <div class="row" style="justify-content:space-between;">
+        <span style="font-size:11.5px; color:var(--text-dim);">Rekaman &amp; notulen tersimpan lokal di PC-mu</span>
+        <button class="btn btn-sm" id="openBaseDirBtn">&#128194; Buka Folder</button>
+      </div>
+      <div class="history-list" id="historyList"></div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const api = window.mikuAPI;
+  if (!api) return;
+
+  // UI refs
+  const statusDot = document.getElementById('statusDot');
+  const tbTitle = document.getElementById('tbTitle');
+  const tbRecPill = document.getElementById('tbRecPill');
+  const pinBtn = document.getElementById('pinBtn');
+  const minBtn = document.getElementById('minBtn');
+  const closeBtn = document.getElementById('closeBtn');
+
+  const envPill = document.getElementById('envPill');
+  const envText = document.getElementById('envText');
+  const installWhisperBtn = document.getElementById('installWhisperBtn');
+  const meetingTitleEl = document.getElementById('meetingTitle');
+  const whisperModelEl = document.getElementById('whisperModel');
+  const whisperLangEl = document.getElementById('whisperLang');
+  const chkSystem = document.getElementById('chkSystem');
+  const chkMic = document.getElementById('chkMic');
+  const micSelect = document.getElementById('micSelect');
+  const sysStatus = document.getElementById('sysStatus');
+  const micStatus = document.getElementById('micStatus');
+  const sysMeter = document.getElementById('sysMeter');
+  const micMeter = document.getElementById('micMeter');
+
+  const recTimerEl = document.getElementById('recTimer');
+  const idleControls = document.getElementById('idleControls');
+  const activeControls = document.getElementById('activeControls');
+  const startRecBtn = document.getElementById('startRecBtn');
+  const importAudioBtn = document.getElementById('importAudioBtn');
+  const pauseRecBtn = document.getElementById('pauseRecBtn');
+  const stopRecBtn = document.getElementById('stopRecBtn');
+
+  const progressCard = document.getElementById('progressCard');
+  const progressTitle = document.getElementById('progressTitle');
+  const progressFill = document.getElementById('progressFill');
+  const progressMsg = document.getElementById('progressMsg');
+  const liveLog = document.getElementById('liveLog');
+  const cancelProcBtn = document.getElementById('cancelProcBtn');
+
+  const resTitle = document.getElementById('resTitle');
+  const resMeta = document.getElementById('resMeta');
+  const viewNotulenBtn = document.getElementById('viewNotulenBtn');
+  const viewTranscriptBtn = document.getElementById('viewTranscriptBtn');
+  const copyResultBtn = document.getElementById('copyResultBtn');
+  const sendToHubBtn = document.getElementById('sendToHubBtn');
+  const resummarizeBtn = document.getElementById('resummarizeBtn');
+  const openFolderBtn = document.getElementById('openFolderBtn');
+  const mdView = document.getElementById('mdView');
+
+  const historyList = document.getElementById('historyList');
+  const openBaseDirBtn = document.getElementById('openBaseDirBtn');
+  const toastEl = document.getElementById('toast');
+
+  // State
+  let isRecording = false;
+  let isPaused = false;
+  let activeSessionId = '';
+  let currentResultSession = null;
+  let resultViewMode = 'notulen'; // 'notulen' | 'transcript'
+  let recSeconds = 0;
+  let recTimerHandle = null;
+
+  // Audio graph state
+  let audioCtx = null;
+  let sysStream = null;
+  let micStream = null;
+  let sysAnalyser = null;
+  let micAnalyser = null;
+  let processorNode = null;
+  let meterRaf = 0;
+  let pcmQueue = [];
+  let pcmSamplesQueued = 0;
+  const TARGET_RATE = 16000;
+
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => toastEl.classList.remove('show'), 2500);
+  }
+
+  function fmtDuration(sec) {
+    sec = Math.max(0, Math.floor(sec || 0));
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    const mm = String(m).padStart(2, '0');
+    const ss = String(s).padStart(2, '0');
+    return h > 0 ? `${String(h).padStart(2, '0')}:${mm}:${ss}` : `${mm}:${ss}`;
+  }
+
+  function switchTab(name) {
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
+    document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('active', p.id === `pane-${name}`));
+    if (name === 'history') loadHistory();
+  }
+
+  document.querySelectorAll('.tab').forEach((t) => {
+    t.addEventListener('click', () => switchTab(t.dataset.tab));
+  });
+
+  // Titlebar controls
+  pinBtn.addEventListener('click', async () => {
+    const res = await api.notulenTogglePin();
+    pinBtn.classList.toggle('active', Boolean(res && res.pinned));
+  });
+  minBtn.addEventListener('click', () => api.notulenMinimize());
+  closeBtn.addEventListener('click', () => {
+    if (isRecording) {
+      showToast('Hentikan rekaman dulu sebelum menutup jendela');
+      return;
+    }
+    api.notulenClose();
+  });
+
+  // Theme sync
+  function applyTheme(info) {
+    if (!info) return;
+    if (info.theme === 'miku') document.body.setAttribute('data-theme', 'miku');
+    else document.body.removeAttribute('data-theme');
+    if (info.assistantName) tbTitle.textContent = `${info.assistantName} // NOTULEN`;
+  }
+  api.getAvatarConfig().then(applyTheme).catch(() => {});
+  api.onAvatarConfigChange(applyTheme);
+
+  // Load microphones
+  async function loadMicDevices() {
+    try {
+      const devs = await navigator.mediaDevices.enumerateDevices();
+      const mics = devs.filter((d) => d.kind === 'audioinput');
+      const prev = micSelect.value;
+      micSelect.innerHTML = '<option value="">Mikrofon Default Windows</option>';
+      mics.forEach((m, idx) => {
+        const opt = document.createElement('option');
+        opt.value = m.deviceId;
+        opt.textContent = m.label || `Mikrofon #${idx + 1}`;
+        micSelect.appendChild(opt);
+      });
+      if (prev) micSelect.value = prev;
+    } catch (_) {}
+  }
+
+  // Refresh environment
+  async function refreshEnv() {
+    const env = await api.notulenGetEnv();
+    if (!env) return;
+    if (env.pinned) pinBtn.classList.add('active');
+    if (env.whisperReady && env.agyReady) {
+      envPill.classList.remove('warn');
+      envText.textContent = 'Siap • Whisper Lokal (Offline) + AGY CLI aktif';
+      installWhisperBtn.style.display = 'none';
+    } else {
+      envPill.classList.add('warn');
+      const miss = [];
+      if (!env.whisperReady) miss.push('Whisper lokal belum terpasang');
+      if (!env.agyReady) miss.push('AGY CLI belum ditemukan');
+      envText.textContent = `Perlu setup: ${miss.join(', ')}`;
+      installWhisperBtn.style.display = env.whisperReady ? 'none' : 'inline-flex';
+    }
+  }
+
+  installWhisperBtn.addEventListener('click', async () => {
+    installWhisperBtn.disabled = true;
+    progressCard.classList.add('show');
+    progressTitle.textContent = 'Memasang Whisper Lokal (faster-whisper)...';
+    progressFill.style.width = '10%';
+    progressMsg.textContent = 'Menjalankan pip install faster-whisper...';
+    liveLog.textContent = '';
+    const res = await api.notulenInstallWhisper();
+    installWhisperBtn.disabled = false;
+    if (res && res.ok) {
+      progressFill.style.width = '100%';
+      progressMsg.textContent = 'Whisper lokal siap dipakai!';
+      showToast('Whisper lokal berhasil terpasang!');
+      await refreshEnv();
+    } else {
+      progressMsg.textContent = 'Gagal pasang: ' + ((res && res.error) || 'Error');
+      showToast('Gagal memasang Whisper lokal');
+    }
+  });
+
+  // Downsample Float32 -> 16kHz Int16 PCM
+  function downsampleTo16k(float32, inputRate) {
+    if (inputRate === TARGET_RATE) {
+      const out = new Int16Array(float32.length);
+      for (let i = 0; i < float32.length; i++) {
+        const s = Math.max(-1, Math.min(1, float32[i]));
+        out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      }
+      return out;
+    }
+    const ratio = inputRate / TARGET_RATE;
+    const newLen = Math.max(1, Math.floor(float32.length / ratio));
+    const out = new Int16Array(newLen);
+    let offsetResult = 0;
+    let offsetBuffer = 0;
+    while (offsetResult < newLen) {
+      const nextOffsetBuffer = Math.min(float32.length, Math.round((offsetResult + 1) * ratio));
+      let accum = 0;
+      let count = 0;
+      for (let i = offsetBuffer; i < nextOffsetBuffer; i++) {
+        accum += float32[i];
+        count++;
+      }
+      const avg = count > 0 ? accum / count : 0;
+      const s = Math.max(-1, Math.min(1, avg));
+      out[offsetResult] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      offsetResult++;
+      offsetBuffer = nextOffsetBuffer;
+    }
+    return out;
+  }
+
+  function flushPcmQueue() {
+    if (pcmSamplesQueued === 0) return;
+    const merged = new Int16Array(pcmSamplesQueued);
+    let offset = 0;
+    for (const part of pcmQueue) {
+      merged.set(part, offset);
+      offset += part.length;
+    }
+    pcmQueue = [];
+    pcmSamplesQueued = 0;
+    api.notulenAppendChunk(new Uint8Array(merged.buffer));
+  }
+
+  function updateMeters() {
+    if (!isRecording) {
+      sysMeter.style.width = '0%';
+      micMeter.style.width = '0%';
+      return;
+    }
+    const readLevel = (analyser) => {
+      if (!analyser || isPaused) return 0;
+      const data = new Uint8Array(analyser.fftSize);
+      analyser.getByteTimeDomainData(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) {
+        const v = (data[i] - 128) / 128;
+        sum += v * v;
+      }
+      const rms = Math.sqrt(sum / data.length);
+      return Math.min(100, Math.round(rms * 360));
+    };
+    sysMeter.style.width = `${readLevel(sysAnalyser)}%`;
+    micMeter.style.width = `${readLevel(micAnalyser)}%`;
+    meterRaf = requestAnimationFrame(updateMeters);
+  }
+
+  function cleanupAudioGraph() {
+    cancelAnimationFrame(meterRaf);
+    if (processorNode) {
+      try { processorNode.disconnect(); } catch (_) {}
+      processorNode = null;
+    }
+    if (audioCtx) {
+      try { audioCtx.close(); } catch (_) {}
+      audioCtx = null;
+    }
+    [sysStream, micStream].forEach((st) => {
+      if (st) st.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
+    });
+    sysStream = null;
+    micStream = null;
+    sysAnalyser = null;
+    micAnalyser = null;
+    sysMeter.style.width = '0%';
+    micMeter.style.width = '0%';
+  }
+
+  async function startRecording() {
+    const wantSys = chkSystem.checked;
+    const wantMic = chkMic.checked;
+    if (!wantSys && !wantMic) {
+      showToast('Aktifkan minimal Suara Sistem atau Mikrofon');
+      return;
+    }
+
+    startRecBtn.disabled = true;
+    sysStatus.textContent = wantSys ? 'Menghubungkan...' : 'Nonaktif';
+    micStatus.textContent = wantMic ? 'Menghubungkan...' : 'Nonaktif';
+
+    try {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const mixer = audioCtx.createGain();
+      mixer.gain.value = 1.0;
+
+      let connectedCount = 0;
+
+      if (wantSys) {
+        try {
+          sysStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+          // Stop dummy video track immediately so zero GPU/CPU is used for video
+          sysStream.getVideoTracks().forEach((vt) => vt.stop());
+          if (sysStream.getAudioTracks().length > 0) {
+            const sysSrc = audioCtx.createMediaStreamSource(new MediaStream(sysStream.getAudioTracks()));
+            const sysGain = audioCtx.createGain();
+            sysGain.gain.value = 1.0;
+            sysAnalyser = audioCtx.createAnalyser();
+            sysAnalyser.fftSize = 512;
+            sysSrc.connect(sysGain);
+            sysGain.connect(sysAnalyser);
+            sysGain.connect(mixer);
+            sysStatus.textContent = 'Aktif (Loopback)';
+            connectedCount++;
+          } else {
+            sysStatus.textContent = 'Track audio kosong';
+          }
+        } catch (err) {
+          sysStatus.textContent = 'Gagal: ' + (err.message || 'ditolak');
+        }
+      }
+
+      if (wantMic) {
+        try {
+          const audioConstraints = {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          };
+          if (micSelect.value) audioConstraints.deviceId = { exact: micSelect.value };
+          micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+          const micSrc = audioCtx.createMediaStreamSource(micStream);
+          const micGain = audioCtx.createGain();
+          micGain.gain.value = 1.15;
+          micAnalyser = audioCtx.createAnalyser();
+          micAnalyser.fftSize = 512;
+          micSrc.connect(micGain);
+          micGain.connect(micAnalyser);
+          micGain.connect(mixer);
+          micStatus.textContent = 'Aktif';
+          connectedCount++;
+          loadMicDevices();
+        } catch (err) {
+          micStatus.textContent = 'Gagal: ' + (err.message || 'tidak ada mic');
+        }
+      }
+
+      if (connectedCount === 0) {
+        cleanupAudioGraph();
+        startRecBtn.disabled = false;
+        showToast('Tidak ada sumber audio yang berhasil terhubung');
+        return;
+      }
+
+      const startRes = await api.notulenStartRecording({
+        title: meetingTitleEl.value.trim(),
+        sampleRate: TARGET_RATE,
+        captureSystem: Boolean(sysAnalyser),
+        captureMic: Boolean(micAnalyser),
+      });
+      if (!startRes || !startRes.ok) {
+        cleanupAudioGraph();
+        startRecBtn.disabled = false;
+        showToast((startRes && startRes.error) || 'Gagal memulai rekaman');
+        return;
+      }
+
+      activeSessionId = startRes.sessionId;
+      pcmQueue = [];
+      pcmSamplesQueued = 0;
+
+      // Capture mixed mono PCM chunks & stream directly to WAV file in main process
+      processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
+      const silentOut = audioCtx.createGain();
+      silentOut.gain.value = 0;
+      mixer.connect(processorNode);
+      processorNode.connect(silentOut);
+      silentOut.connect(audioCtx.destination);
+
+      processorNode.onaudioprocess = (e) => {
+        if (!isRecording || isPaused) return;
+        const input = e.inputBuffer.getChannelData(0);
+        const pcm16 = downsampleTo16k(input, audioCtx.sampleRate);
+        pcmQueue.push(pcm16);
+        pcmSamplesQueued += pcm16.length;
+        // Flush roughly every 0.4s (6400 samples @ 16kHz)
+        if (pcmSamplesQueued >= 6400) {
+          flushPcmQueue();
+        }
+      };
+
+      isRecording = true;
+      isPaused = false;
+      recSeconds = 0;
+      recTimerEl.textContent = '00:00';
+      recTimerEl.classList.add('recording');
+      statusDot.classList.add('rec');
+      tbRecPill.textContent = 'REC 00:00';
+      tbRecPill.classList.add('show');
+      idleControls.style.display = 'none';
+      activeControls.style.display = 'flex';
+      pauseRecBtn.innerHTML = '&#9208; Jeda';
+
+      recTimerHandle = setInterval(() => {
+        if (!isPaused) {
+          recSeconds++;
+          const txt = fmtDuration(recSeconds);
+          recTimerEl.textContent = txt;
+          tbRecPill.textContent = `REC ${txt}`;
+        }
+      }, 1000);
+
+      updateMeters();
+      showToast('Rekaman meeting dimulai!');
+    } catch (err) {
+      cleanupAudioGraph();
+      showToast('Error audio: ' + err.message);
+    } finally {
+      startRecBtn.disabled = false;
+    }
+  }
+
+  pauseRecBtn.addEventListener('click', () => {
+    if (!isRecording) return;
+    isPaused = !isPaused;
+    pauseRecBtn.innerHTML = isPaused ? '&#9654; Lanjut' : '&#9208; Jeda';
+    tbRecPill.textContent = isPaused ? `JEDA ${fmtDuration(recSeconds)}` : `REC ${fmtDuration(recSeconds)}`;
+  });
+
+  async function stopAndProcess() {
+    if (!isRecording) return;
+    isRecording = false;
+    isPaused = false;
+    clearInterval(recTimerHandle);
+    flushPcmQueue();
+    cleanupAudioGraph();
+
+    recTimerEl.classList.remove('recording');
+    statusDot.classList.remove('rec');
+    tbRecPill.classList.remove('show');
+    idleControls.style.display = 'flex';
+    activeControls.style.display = 'none';
+    sysStatus.textContent = 'Siap';
+    micStatus.textContent = 'Siap';
+
+    const stopRes = await api.notulenStopRecording();
+    if (!stopRes || !stopRes.ok) {
+      showToast((stopRes && stopRes.error) || 'Gagal menyimpan rekaman');
+      return;
+    }
+
+    await runPipeline(stopRes.sessionId, false);
+  }
+
+  async function runPipeline(sessionId, skipWhisper = false) {
+    progressCard.classList.add('show');
+    progressTitle.textContent = skipWhisper ? 'Menyusun Ulang Notulen via AGY...' : 'Whisper Lokal -> AGY Notulen';
+    progressFill.style.width = '5%';
+    progressMsg.textContent = 'Memulai pemrosesan...';
+    liveLog.textContent = '';
+    startRecBtn.disabled = true;
+    importAudioBtn.disabled = true;
+
+    const res = await api.notulenProcess({
+      sessionId,
+      model: whisperModelEl.value,
+      language: whisperLangEl.value,
+      skipWhisper,
+    });
+
+    startRecBtn.disabled = false;
+    importAudioBtn.disabled = false;
+
+    if (res && res.ok && res.session) {
+      progressFill.style.width = '100%';
+      progressMsg.textContent = 'Selesai! Notulen siap dibaca.';
+      showSessionResult(res.session);
+      switchTab('result');
+      showToast('Notulen meeting selesai dibuat!');
+    } else {
+      progressMsg.textContent = 'Gagal: ' + ((res && res.error) || 'Terjadi error');
+      if (res && res.session) {
+        currentResultSession = res.session;
+      }
+      showToast((res && res.error) || 'Gagal memproses notulen');
+    }
+  }
+
+  startRecBtn.addEventListener('click', startRecording);
+  stopRecBtn.addEventListener('click', stopAndProcess);
+
+  importAudioBtn.addEventListener('click', async () => {
+    const pick = await api.notulenImportFile({ title: meetingTitleEl.value.trim() });
+    if (!pick || pick.canceled) return;
+    if (!pick.ok) {
+      showToast(pick.error || 'Gagal import file audio');
+      return;
+    }
+    await runPipeline(pick.sessionId, false);
+  });
+
+  cancelProcBtn.addEventListener('click', async () => {
+    await api.notulenCancel();
+    progressCard.classList.remove('show');
+    startRecBtn.disabled = false;
+    importAudioBtn.disabled = false;
+    showToast('Proses dibatalkan');
+  });
+
+  api.onNotulenProgress((p) => {
+    if (!p) return;
+    progressCard.classList.add('show');
+    if (typeof p.progress === 'number') progressFill.style.width = `${Math.max(0, Math.min(100, p.progress))}%`;
+    if (p.message) progressMsg.textContent = p.message;
+    if (p.segmentLine) {
+      liveLog.textContent += (liveLog.textContent ? '\n' : '') + p.segmentLine;
+      liveLog.scrollTop = liveLog.scrollHeight;
+    }
+  });
+
+  // Simple safe Markdown renderer
+  function escapeHtml(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+  function inlineMd(s) {
+    return escapeHtml(s)
+      .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+      .replace(/`([^`]+)`/g, '<code style="background:rgba(255,255,255,0.1);padding:1px 4px;border-radius:4px;">$1</code>');
+  }
+  function renderMarkdown(md) {
+    const lines = String(md || '').split(/\r?\n/);
+    let html = '';
+    let inList = false;
+    let inTable = false;
+    let tableHeaderDone = false;
+
+    const closeAll = () => {
+      if (inList) { html += '</ul>'; inList = false; }
+      if (inTable) { html += '</tbody></table>'; inTable = false; tableHeaderDone = false; }
+    };
+
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line) { closeAll(); continue; }
+
+      if (/^\|.*\|$/.test(line)) {
+        if (inList) { html += '</ul>'; inList = false; }
+        const cells = line.slice(1, -1).split('|').map((c) => c.trim());
+        if (cells.every((c) => /^[-:]+$/.test(c))) continue;
+        if (!inTable) {
+          html += '<table><thead><tr>' + cells.map((c) => `<th>${inlineMd(c)}</th>`).join('') + '</tr></thead><tbody>';
+          inTable = true;
+          tableHeaderDone = true;
+        } else {
+          html += '<tr>' + cells.map((c) => `<td>${inlineMd(c)}</td>`).join('') + '</tr>';
+        }
+        continue;
+      }
+
+      if (inTable) { html += '</tbody></table>'; inTable = false; tableHeaderDone = false; }
+
+      if (line.startsWith('### ')) { closeAll(); html += `<h3>${inlineMd(line.slice(4))}</h3>`; continue; }
+      if (line.startsWith('## ')) { closeAll(); html += `<h2>${inlineMd(line.slice(3))}</h2>`; continue; }
+      if (line.startsWith('# ')) { closeAll(); html += `<h1>${inlineMd(line.slice(2))}</h1>`; continue; }
+      if (/^[-*•]\s+/.test(line)) {
+        if (!inList) { html += '<ul>'; inList = true; }
+        html += `<li>${inlineMd(line.replace(/^[-*•]\s+/, ''))}</li>`;
+        continue;
+      }
+      closeAll();
+      html += `<p>${inlineMd(line)}</p>`;
+    }
+    closeAll();
+    return html || '<p style="color:var(--text-dim);">(Kosong)</p>';
+  }
+
+  function showSessionResult(session) {
+    currentResultSession = session;
+    resTitle.textContent = (session.meta && session.meta.title) || session.id;
+    const dur = fmtDuration((session.meta && session.meta.durationSec) || 0);
+    resMeta.textContent = dur;
+    renderCurrentResult();
+  }
+
+  function renderCurrentResult() {
+    viewNotulenBtn.classList.toggle('active', resultViewMode === 'notulen');
+    viewTranscriptBtn.classList.toggle('active', resultViewMode === 'transcript');
+    if (!currentResultSession) return;
+    if (resultViewMode === 'notulen') {
+      mdView.innerHTML = currentResultSession.notulen
+        ? renderMarkdown(currentResultSession.notulen)
+        : '<p style="color:var(--text-dim);">Notulen belum dibuat. Klik <b>Ulangi</b> untuk menyusun notulen.</p>';
+    } else {
+      mdView.innerHTML = `<pre>${escapeHtml(currentResultSession.transcript || '(Transkrip kosong)')}</pre>`;
+    }
+  }
+
+  viewNotulenBtn.addEventListener('click', () => { resultViewMode = 'notulen'; renderCurrentResult(); });
+  viewTranscriptBtn.addEventListener('click', () => { resultViewMode = 'transcript'; renderCurrentResult(); });
+
+  copyResultBtn.addEventListener('click', async () => {
+    if (!currentResultSession) return;
+    const txt = resultViewMode === 'notulen' ? currentResultSession.notulen : currentResultSession.transcript;
+    if (!txt) { showToast('Belum ada teks untuk disalin'); return; }
+    await navigator.clipboard.writeText(txt);
+    showToast(resultViewMode === 'notulen' ? 'Notulen disalin ke clipboard!' : 'Transkrip disalin!');
+  });
+
+  sendToHubBtn.addEventListener('click', async () => {
+    if (!currentResultSession || !currentResultSession.notulen) {
+      showToast('Belum ada notulen untuk dikirim');
+      return;
+    }
+    const r = await api.notulenSendToHub({ text: currentResultSession.notulen });
+    showToast(r && r.ok ? 'Notulen ditambahkan ke Quick Notes Hub!' : 'Gagal mengirim ke Notes Hub');
+  });
+
+  resummarizeBtn.addEventListener('click', async () => {
+    if (!currentResultSession) return;
+    switchTab('record');
+    await runPipeline(currentResultSession.id, Boolean(currentResultSession.transcript));
+  });
+
+  openFolderBtn.addEventListener('click', () => {
+    if (!currentResultSession) return;
+    api.notulenOpenFolder(currentResultSession.id);
+  });
+
+  openBaseDirBtn.addEventListener('click', () => api.notulenOpenFolder(''));
+
+  async function loadHistory() {
+    const items = await api.notulenListSessions();
+    if (!items || items.length === 0) {
+      historyList.innerHTML = '<div class="card" style="color:var(--text-dim); font-size:12px;">Belum ada rekaman meeting. Mulai rekam di tab <b>Rekam</b>.</div>';
+      return;
+    }
+    historyList.innerHTML = '';
+    for (const item of items) {
+      const div = document.createElement('div');
+      div.className = 'history-item';
+      const dateStr = item.createdAt
+        ? new Date(item.createdAt).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+        : item.id;
+      const badgeCls = item.status === 'done' ? '' : (item.status === 'error' ? 'err' : 'warn');
+      const badgeTxt = item.status === 'done' ? 'Selesai' : (item.status === 'error' ? 'Error' : item.status);
+
+      div.innerHTML = `
+        <div class="hist-top">
+          <span class="hist-title">${escapeHtml(item.title)}</span>
+          <span class="badge ${badgeCls}">${escapeHtml(badgeTxt)}</span>
+        </div>
+        <div class="hist-meta">
+          <span>${escapeHtml(dateStr)} &bull; ${fmtDuration(item.durationSec)}</span>
+          <button class="btn btn-sm del-btn" style="padding:2px 7px; font-size:10.5px;">Hapus</button>
+        </div>
+      `;
+      div.addEventListener('click', async (e) => {
+        if (e.target.closest('.del-btn')) return;
+        const full = await api.notulenGetSession(item.id);
+        if (full) {
+          showSessionResult(full);
+          resultViewMode = full.notulen ? 'notulen' : 'transcript';
+          renderCurrentResult();
+          switchTab('result');
+        }
+      });
+      div.querySelector('.del-btn').addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const r = await api.notulenDeleteSession(item.id);
+        if (r && r.ok) {
+          if (currentResultSession && currentResultSession.id === item.id) currentResultSession = null;
+          loadHistory();
+          showToast('Sesi dihapus');
+        }
+      });
+      historyList.appendChild(div);
+    }
+  }
+
+  // Init
+  refreshEnv();
+  loadMicDevices();
+})();
+</script>
+</body>
+</html>
