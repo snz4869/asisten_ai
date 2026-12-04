@@ -1890,14 +1890,11 @@ function startCompanionManager() {
       refreshTrayMenu();
     },
     onReminderFired: (rem) => {
-      const { assistantName } = getActiveThemeInfo();
       const text = `⏰ ${rem.title}`;
-      emitMascotEvent({ type: 'reminder', text });
-      showDesktopNotification({
-        title: `${assistantName} — Pengingat`,
-        body: rem.title,
-        onClickTab: 'reminders',
-      });
+      if (!privacyMode && mascotWin && !mascotWin.isDestroyed() && mascotWin.isVisible()) {
+        try { mascotWin.moveTop(); } catch (_) {}
+      }
+      emitMascotEvent({ type: 'reminder', text, reminderId: rem.id });
       refreshTrayMenu();
     },
     onCompanionMessage: ({ kind, text }) => {
@@ -3080,14 +3077,22 @@ function setupIPC() {
   ));
   ipcMain.handle('hub:reminder-snooze', (_, payload) => {
     if (!companion || !payload) return { ok: false };
-    return companion.snoozeReminder(payload.id, payload.minutes);
+    const res = companion.snoozeReminder(payload.id, payload.minutes);
+    if (res && res.ok) emitMascotEvent({ type: 'reminder-clear', reminderId: payload.id, sound: false });
+    return res;
   });
-  ipcMain.handle('hub:reminder-dismiss', (_, id) => (
-    companion ? companion.dismissReminder(id) : { ok: false }
-  ));
-  ipcMain.handle('hub:reminder-delete', (_, id) => (
-    companion ? companion.deleteReminder(id) : { ok: false }
-  ));
+  ipcMain.handle('hub:reminder-dismiss', (_, id) => {
+    if (!companion) return { ok: false };
+    const res = companion.dismissReminder(id);
+    if (res && res.ok) emitMascotEvent({ type: 'reminder-clear', reminderId: id, sound: false });
+    return res;
+  });
+  ipcMain.handle('hub:reminder-delete', (_, id) => {
+    if (!companion) return { ok: false };
+    const res = companion.deleteReminder(id);
+    if (res && res.ok) emitMascotEvent({ type: 'reminder-clear', reminderId: id, sound: false });
+    return res;
+  });
   ipcMain.handle('hub:reminder-clear-done', () => (
     companion ? companion.clearDoneReminders() : { ok: false }
   ));

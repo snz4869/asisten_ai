@@ -278,9 +278,54 @@
       color: #DCFCE7;
     }
     .mascot-toast.kind-reminder {
-      border-color: rgba(255, 107, 142, 0.95);
-      background: rgba(40, 14, 34, 0.95);
+      border-color: rgba(255, 107, 142, 0.98);
+      background: rgba(42, 14, 34, 0.96);
       color: #FFE4EC;
+      white-space: normal;
+      min-width: 155px;
+      padding: 7px 10px;
+      animation: alarmGlow 1.5s ease-in-out infinite;
+    }
+    @keyframes alarmGlow {
+      0%, 100% { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 10px rgba(255, 107, 142, 0.35); }
+      50% { box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55), 0 0 18px rgba(255, 107, 142, 0.78); }
+    }
+    .toast-msg {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      word-break: break-word;
+    }
+    .toast-actions {
+      display: flex;
+      justify-content: center;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .toast-btn {
+      border: 1px solid rgba(255, 170, 195, 0.55);
+      background: rgba(255, 107, 142, 0.22);
+      color: #FFF0F5;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      cursor: pointer;
+      line-height: 1.4;
+      transition: background 0.14s, transform 0.12s;
+    }
+    .toast-btn:hover {
+      background: rgba(255, 107, 142, 0.45);
+      transform: translateY(-1px);
+    }
+    .toast-btn.ok {
+      border-color: rgba(74, 222, 128, 0.65);
+      background: rgba(74, 222, 128, 0.22);
+      color: #DCFCE7;
+    }
+    .toast-btn.ok:hover {
+      background: rgba(74, 222, 128, 0.42);
     }
     .mascot-toast:hover {
       filter: brightness(1.1);
@@ -417,6 +462,7 @@
     let lipSyncPhase = 0;
     let toastTimer = null;
     let toastAction = null;
+    let activeReminderId = null;
     let audioCtx = null;
 
     function playChime(kind) {
@@ -453,11 +499,11 @@
             { f: 1975.53, t: 0.06, d: 0.14, g: 0.035, w: 'sine' },
           ],
           alarm: [
-            { f: 880.0, t: 0, d: 0.12, g: 0.06, w: 'triangle' },
-            { f: 1174.66, t: 0.12, d: 0.12, g: 0.06, w: 'triangle' },
-            { f: 1760.0, t: 0.24, d: 0.24, g: 0.055, w: 'sine' },
-            { f: 1174.66, t: 0.44, d: 0.12, g: 0.05, w: 'triangle' },
-            { f: 1760.0, t: 0.56, d: 0.28, g: 0.05, w: 'sine' },
+            { f: 880.0, t: 0, d: 0.13, g: 0.13, w: 'triangle' },
+            { f: 1174.66, t: 0.13, d: 0.13, g: 0.13, w: 'triangle' },
+            { f: 1760.0, t: 0.26, d: 0.25, g: 0.12, w: 'sine' },
+            { f: 1174.66, t: 0.48, d: 0.13, g: 0.11, w: 'triangle' },
+            { f: 1760.0, t: 0.61, d: 0.3, g: 0.11, w: 'sine' },
           ],
         };
         const notes = recipes[kind] || recipes.done;
@@ -477,22 +523,76 @@
       } catch (_) {}
     }
 
-    function showMascotToast(text, { kind = 'info', durationMs = 4600, action = 'open-cmd' } = {}) {
+    function showMascotToast(text, { kind = 'info', durationMs = 4600, action = 'open-cmd', reminderId = null } = {}) {
       if (!text) return;
+      // Don't let casual info/greeting toasts overwrite a sticky ringing alarm
+      if (activeReminderId && kind !== 'reminder' && mascotToast.classList.contains('visible')) {
+        return;
+      }
       if (toastTimer) {
         clearTimeout(toastTimer);
         toastTimer = null;
       }
       toastAction = action;
-      mascotToast.textContent = text;
+      activeReminderId = kind === 'reminder' ? (reminderId || '__sticky__') : null;
+      mascotToast.textContent = '';
+
+      if (kind === 'reminder') {
+        const msg = document.createElement('div');
+        msg.className = 'toast-msg';
+        msg.textContent = text;
+        const actions = document.createElement('div');
+        actions.className = 'toast-actions';
+
+        const snoozeBtn = document.createElement('button');
+        snoozeBtn.type = 'button';
+        snoozeBtn.className = 'toast-btn';
+        snoozeBtn.dataset.remAction = 'snooze';
+        snoozeBtn.textContent = '+5m';
+
+        const okBtn = document.createElement('button');
+        okBtn.type = 'button';
+        okBtn.className = 'toast-btn ok';
+        okBtn.dataset.remAction = 'dismiss';
+        okBtn.textContent = '✓ OK';
+
+        actions.appendChild(snoozeBtn);
+        actions.appendChild(okBtn);
+        mascotToast.appendChild(msg);
+        mascotToast.appendChild(actions);
+      } else {
+        mascotToast.textContent = text;
+      }
+
       mascotToast.className = `mascot-toast visible kind-${kind}`;
       if (durationMs > 0) {
         toastTimer = setTimeout(() => {
           mascotToast.classList.remove('visible');
           toastAction = null;
+          activeReminderId = null;
           toastTimer = null;
         }, durationMs);
       }
+    }
+
+    function clearStickyReminder(reminderId = '') {
+      if (!activeReminderId) return;
+      if (reminderId && activeReminderId !== reminderId && activeReminderId !== '__sticky__') return;
+      activeReminderId = null;
+      toastAction = null;
+      mascotToast.classList.remove('visible');
+      // If another fired reminder is still pending, show it next
+      window.mikuAPI.getHubState().then((st) => {
+        const nextFired = st && Array.isArray(st.reminders) && st.reminders.find((r) => r.status === 'fired');
+        if (nextFired) {
+          showMascotToast(`⏰ ${nextFired.title}`, {
+            kind: 'reminder',
+            durationMs: 0,
+            action: 'open-hub:reminders',
+            reminderId: nextFired.id,
+          });
+        }
+      }).catch(() => {});
     }
 
     function spawnParticles(symbols = ['✦', '✨', '♪'], count = 5) {
@@ -541,7 +641,23 @@
     });
     mascotToast.addEventListener('click', (e) => {
       e.stopPropagation();
+      const remBtn = e.target && e.target.closest ? e.target.closest('[data-rem-action]') : null;
+      if (remBtn) {
+        const actionType = remBtn.dataset.remAction;
+        const rid = activeReminderId && activeReminderId !== '__sticky__' ? activeReminderId : '';
+        activeReminderId = null;
+        toastAction = null;
+        mascotToast.classList.remove('visible');
+        if (actionType === 'snooze' && rid) {
+          window.mikuAPI.hubSnoozeReminder({ id: rid, minutes: 5 }).catch(() => {});
+          showMascotToast('⏰ Ditunda 5 menit', { kind: 'info', durationMs: 2600, action: 'none' });
+        } else if (actionType === 'dismiss' && rid) {
+          window.mikuAPI.hubDismissReminder(rid).catch(() => {});
+        }
+        return;
+      }
       const act = toastAction;
+      activeReminderId = null;
       mascotToast.classList.remove('visible');
       toastAction = null;
       if (act === 'none') {
@@ -881,8 +997,15 @@
         triggerSpecialReaction({ expr: 'exp_07', fallbackIdx: 6, motionIdx: 1, durationMs: 4200 });
         spawnParticles(['⏰', '✦', '!'], 5);
         if (evt.text) {
-          showMascotToast(evt.text, { kind: 'reminder', durationMs: 12000, action: 'open-hub:reminders' });
+          showMascotToast(evt.text, {
+            kind: 'reminder',
+            durationMs: 0,
+            action: 'open-hub:reminders',
+            reminderId: evt.reminderId || null,
+          });
         }
+      } else if (evt.type === 'reminder-clear') {
+        clearStickyReminder(evt.reminderId || '');
       } else if (evt.type === 'greeting') {
         if (evt.sound !== false) playChime('pat');
         triggerSpecialReaction({ expr: 'exp_03', fallbackIdx: 2, motionIdx: 3, durationMs: 3200 });
@@ -1039,6 +1162,15 @@
     window.mikuAPI.getAvatarConfig().then((cfg) => applyAvatarConfig(cfg));
     window.mikuAPI.getHubState().then((state) => {
       if (state && state.pomodoro) renderPomoPill(state.pomodoro);
+      const fired = state && Array.isArray(state.reminders) && state.reminders.find((r) => r.status === 'fired');
+      if (fired) {
+        showMascotToast(`⏰ ${fired.title}`, {
+          kind: 'reminder',
+          durationMs: 0,
+          action: 'open-hub:reminders',
+          reminderId: fired.id,
+        });
+      }
     }).catch(() => {});
   </script>
 </body>
