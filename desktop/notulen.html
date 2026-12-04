@@ -685,11 +685,74 @@
   let micStream = null;
   let sysAnalyser = null;
   let micAnalyser = null;
-  let processorNode = null;
+  let workletNode = null;
+  let workletBlobUrl = null;
   let meterRaf = 0;
-  let pcmQueue = [];
-  let pcmSamplesQueued = 0;
   const TARGET_RATE = 16000;
+
+  const PCM_WORKLET_SOURCE = `
+    class Pcm16DownsamplerProcessor extends AudioWorkletProcessor {
+      constructor(options) {
+        super();
+        const opts = (options && options.processorOptions) || {};
+        this.targetRate = opts.targetRate || 16000;
+        this.chunkSamples = opts.chunkSamples || 6400;
+        this.ratio = Math.max(1, sampleRate / this.targetRate);
+        this.paused = false;
+        this.phase = 0;
+        this.acc = 0;
+        this.accCount = 0;
+        this.outBuf = new Int16Array(this.chunkSamples);
+        this.outLen = 0;
+
+        this.port.onmessage = (e) => {
+          if (!e.data) return;
+          if (e.data.type === 'pause') this.paused = Boolean(e.data.paused);
+          if (e.data.type === 'flush') this.flush();
+        };
+      }
+
+      flush() {
+        if (this.outLen > 0) {
+          const slice = this.outBuf.slice(0, this.outLen);
+          this.port.postMessage(slice.buffer, [slice.buffer]);
+          this.outLen = 0;
+        }
+      }
+
+      process(inputs) {
+        if (this.paused) return true;
+        const input = inputs[0];
+        if (!input || !input[0] || input[0].length === 0) return true;
+        const chCount = input.length;
+        const frames = input[0].length;
+        for (let i = 0; i < frames; i++) {
+          let s = 0;
+          for (let c = 0; c < chCount; c++) s += input[c][i];
+          s /= chCount;
+          this.acc += s;
+          this.accCount++;
+          this.phase += 1;
+          if (this.phase >= this.ratio) {
+            this.phase -= this.ratio;
+            const avg = this.accCount > 0 ? this.acc / this.accCount : 0;
+            this.acc = 0;
+            this.accCount = 0;
+            const clamped = Math.max(-1, Math.min(1, avg));
+            this.outBuf[this.outLen++] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
+            if (this.outLen >= this.chunkSamples) {
+              const out = this.outBuf;
+              this.port.postMessage(out.buffer, [out.buffer]);
+              this.outBuf = new Int16Array(this.chunkSamples);
+              this.outLen = 0;
+            }
+          }
+        }
+        return true;
+      }
+    }
+    registerProcessor('pcm16-downsampler', Pcm16DownsamplerProcessor);
+  `;
 
   function showToast(msg) {
     toastEl.textContent = msg;
@@ -798,51 +861,6 @@
     }
   });
 
-  // Downsample Float32 -> 16kHz Int16 PCM
-  function downsampleTo16k(float32, inputRate) {
-    if (inputRate === TARGET_RATE) {
-      const out = new Int16Array(float32.length);
-      for (let i = 0; i < float32.length; i++) {
-        const s = Math.max(-1, Math.min(1, float32[i]));
-        out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-      }
-      return out;
-    }
-    const ratio = inputRate / TARGET_RATE;
-    const newLen = Math.max(1, Math.floor(float32.length / ratio));
-    const out = new Int16Array(newLen);
-    let offsetResult = 0;
-    let offsetBuffer = 0;
-    while (offsetResult < newLen) {
-      const nextOffsetBuffer = Math.min(float32.length, Math.round((offsetResult + 1) * ratio));
-      let accum = 0;
-      let count = 0;
-      for (let i = offsetBuffer; i < nextOffsetBuffer; i++) {
-        accum += float32[i];
-        count++;
-      }
-      const avg = count > 0 ? accum / count : 0;
-      const s = Math.max(-1, Math.min(1, avg));
-      out[offsetResult] = s < 0 ? s * 0x8000 : s * 0x7fff;
-      offsetResult++;
-      offsetBuffer = nextOffsetBuffer;
-    }
-    return out;
-  }
-
-  function flushPcmQueue() {
-    if (pcmSamplesQueued === 0) return;
-    const merged = new Int16Array(pcmSamplesQueued);
-    let offset = 0;
-    for (const part of pcmQueue) {
-      merged.set(part, offset);
-      offset += part.length;
-    }
-    pcmQueue = [];
-    pcmSamplesQueued = 0;
-    api.notulenAppendChunk(new Uint8Array(merged.buffer));
-  }
-
   function updateMeters() {
     if (!isRecording) {
       sysMeter.style.width = '0%';
@@ -868,9 +886,14 @@
 
   function cleanupAudioGraph() {
     cancelAnimationFrame(meterRaf);
-    if (processorNode) {
-      try { processorNode.disconnect(); } catch (_) {}
-      processorNode = null;
+    if (workletNode) {
+      try { workletNode.port.onmessage = null; } catch (_) {}
+      try { workletNode.disconnect(); } catch (_) {}
+      workletNode = null;
+    }
+    if (workletBlobUrl) {
+      try { URL.revokeObjectURL(workletBlobUrl); } catch (_) {}
+      workletBlobUrl = null;
     }
     if (audioCtx) {
       try { audioCtx.close(); } catch (_) {}
@@ -976,28 +999,27 @@
       }
 
       activeSessionId = startRes.sessionId;
-      pcmQueue = [];
-      pcmSamplesQueued = 0;
 
-      // Capture mixed mono PCM chunks & stream directly to WAV file in main process
-      processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
-      const silentOut = audioCtx.createGain();
-      silentOut.gain.value = 0;
-      mixer.connect(processorNode);
-      processorNode.connect(silentOut);
-      silentOut.connect(audioCtx.destination);
-
-      processorNode.onaudioprocess = (e) => {
-        if (!isRecording || isPaused) return;
-        const input = e.inputBuffer.getChannelData(0);
-        const pcm16 = downsampleTo16k(input, audioCtx.sampleRate);
-        pcmQueue.push(pcm16);
-        pcmSamplesQueued += pcm16.length;
-        // Flush roughly every 0.4s (6400 samples @ 16kHz)
-        if (pcmSamplesQueued >= 6400) {
-          flushPcmQueue();
+      // Capture mixed mono 16kHz PCM in a dedicated AudioWorklet thread & stream to WAV
+      workletBlobUrl = URL.createObjectURL(new Blob([PCM_WORKLET_SOURCE], { type: 'application/javascript' }));
+      await audioCtx.audioWorklet.addModule(workletBlobUrl);
+      workletNode = new AudioWorkletNode(audioCtx, 'pcm16-downsampler', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        channelCount: 1,
+        processorOptions: { targetRate: TARGET_RATE, chunkSamples: 6400 },
+      });
+      workletNode.port.onmessage = (e) => {
+        if (e.data && e.data.byteLength > 0) {
+          api.notulenAppendChunk(new Uint8Array(e.data));
         }
       };
+
+      const silentOut = audioCtx.createGain();
+      silentOut.gain.value = 0;
+      mixer.connect(workletNode);
+      workletNode.connect(silentOut);
+      silentOut.connect(audioCtx.destination);
 
       isRecording = true;
       isPaused = false;
@@ -1033,6 +1055,7 @@
   pauseRecBtn.addEventListener('click', () => {
     if (!isRecording) return;
     isPaused = !isPaused;
+    if (workletNode) workletNode.port.postMessage({ type: 'pause', paused: isPaused });
     pauseRecBtn.innerHTML = isPaused ? '&#9654; Lanjut' : '&#9208; Jeda';
     tbRecPill.textContent = isPaused ? `JEDA ${fmtDuration(recSeconds)}` : `REC ${fmtDuration(recSeconds)}`;
   });
@@ -1042,7 +1065,10 @@
     isRecording = false;
     isPaused = false;
     clearInterval(recTimerHandle);
-    flushPcmQueue();
+    if (workletNode) {
+      try { workletNode.port.postMessage({ type: 'flush' }); } catch (_) {}
+      await new Promise((r) => setTimeout(r, 60));
+    }
     cleanupAudioGraph();
 
     recTimerEl.classList.remove('recording');
