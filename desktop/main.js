@@ -2128,16 +2128,17 @@ function restartApp() {
   app.quit();
 }
 
-function openMiniGameWindow() {
+function openMiniGameWindow(gameId = '') {
   const gameDir = path.join(APP_REPO_ROOT, 'mini-game');
   if (!fs.existsSync(gameDir)) {
-    dialog.showErrorBox('MIKU BEAT DASH', `Folder mini-game tidak ditemukan:\n${gameDir}`);
+    dialog.showErrorBox('MIKU MINI ARCADE', `Folder mini-game tidak ditemukan:\n${gameDir}`);
     return;
   }
   try {
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
-    const child = spawn(process.execPath, [gameDir], {
+    const args = gameId ? [gameDir, `--game=${gameId}`] : [gameDir];
+    const child = spawn(process.execPath, args, {
       cwd: APP_REPO_ROOT,
       env,
       detached: true,
@@ -2147,7 +2148,7 @@ function openMiniGameWindow() {
     child.unref();
   } catch (err) {
     console.error('[MiniGame] Failed to launch:', err);
-    dialog.showErrorBox('MIKU BEAT DASH', `Gagal membuka mini game:\n${err.message}`);
+    dialog.showErrorBox('MIKU MINI ARCADE', `Gagal membuka mini arcade:\n${err.message}`);
   }
 }
 
@@ -2187,8 +2188,26 @@ function buildMenuTemplate() {
       click: () => openNotulenWindow(),
     },
     {
-      label: '🎮 Mini Game: Miku Beat Dash (Ctrl+Alt+G)',
-      click: () => openMiniGameWindow(),
+      label: '🎮 Miku Mini Arcade (Ctrl+Alt+G)',
+      submenu: [
+        {
+          label: '🕹️ Buka Arcade Hub (Semua Game)',
+          click: () => openMiniGameWindow(),
+        },
+        { type: 'separator' },
+        {
+          label: '🎹 Neon Rhythm 4K (D F J K)',
+          click: () => openMiniGameWindow('rhythm'),
+        },
+        {
+          label: '⌨️ Dev Typing Rush (WPM Trainer)',
+          click: () => openMiniGameWindow('typing'),
+        },
+        {
+          label: '🎵 Miku Beat Dash (Arcade)',
+          click: () => openMiniGameWindow('beat-dash'),
+        },
+      ],
     },
     {
       label: 'Quick Snip & OCR Offline (Ctrl+Shift+O)',

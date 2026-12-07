@@ -334,6 +334,17 @@
     gap: 4px;
     -webkit-app-region: no-drag;
   }
+  .mini-back-wrap {
+    display: flex;
+    align-items: center;
+    -webkit-app-region: no-drag;
+  }
+  .mini-btn.back-btn {
+    width: auto;
+    padding: 0 7px;
+    font-size: 11px;
+    font-weight: 700;
+  }
   .mini-btn {
     width: 26px; height: 22px;
     border: 1px solid rgba(255,255,255,0.1);
@@ -414,6 +425,9 @@
 <!-- Mini Frame Titlebar (only visible in Electron Mini Window) -->
 <div class="mini-titlebar" id="miniTitlebar">
   <div class="mini-title-left">
+    <div class="mini-back-wrap">
+      <button class="mini-btn back-btn" id="miniBackBtn" title="Kembali ke Arcade">&#9664; Arcade</button>
+    </div>
     <span class="mini-dot"></span>
     <span>&gt; MIKU_BEAT_DASH.exe</span>
   </div>
@@ -569,6 +583,13 @@
     });
     minBtn.addEventListener('click', () => window.miniFrame.minimize());
     closeBtn.addEventListener('click', () => window.miniFrame.close());
+    const backBtn = document.getElementById('miniBackBtn');
+    if (backBtn) {
+      backBtn.addEventListener('click', () => {
+        if (window.miniFrame.openLobby) window.miniFrame.openLobby();
+        else window.location.href = 'mini-game/arcade.html';
+      });
+    }
   }
 
   // High-DPI Resize

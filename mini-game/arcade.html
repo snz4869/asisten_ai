@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MIKU MINI ARCADE // 39</title>
+<style>
+  :root {
+    --miku: #39c5bb;
+    --miku-bright: #7ef9ff;
+    --pink: #ff3e9d;
+    --green: #4ade80;
+    --gold: #ffd84d;
+    --bg: #070914;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    width: 100%; height: 100%;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 0%, #162144 0%, #070914 76%);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    color: #eef8ff;
+  }
+
+  .mini-titlebar {
+    display: flex;
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    height: 30px;
+    background: rgba(7, 10, 22, 0.96);
+    border-bottom: 1px solid rgba(57, 197, 187, 0.35);
+    padding: 0 8px 0 12px;
+    align-items: center;
+    justify-content: space-between;
+    z-index: 60;
+    -webkit-app-region: drag;
+    font-family: Consolas, 'Cascadia Code', monospace;
+  }
+  .mini-title-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    color: var(--miku-bright);
+  }
+  .mini-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--miku);
+    box-shadow: 0 0 8px var(--miku);
+  }
+  .mini-controls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    -webkit-app-region: no-drag;
+  }
+  .mini-btn {
+    width: 26px; height: 22px;
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 6px;
+    background: rgba(255,255,255,0.04);
+    color: #b7cde0;
+    font-size: 12px;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    transition: background 0.12s, color 0.12s, border-color 0.12s;
+  }
+  .mini-btn:hover { background: rgba(57, 197, 187, 0.25); color: #fff; }
+  .mini-btn.pinned { background: rgba(57, 197, 187, 0.3); border-color: var(--miku); color: var(--miku-bright); }
+  .mini-btn.close:hover { background: rgba(255, 59, 92, 0.85); color: #fff; border-color: #ff3b5c; }
+
+  body.is-mini-frame {
+    border: 1px solid rgba(57, 197, 187, 0.45);
+  }
+
+  .wrap {
+    height: calc(100vh - 30px);
+    margin-top: 30px;
+    padding: 18px 16px 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow-y: auto;
+  }
+
+  .hero {
+    text-align: center;
+    margin-bottom: 14px;
+  }
+  .pill {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    color: var(--miku-bright);
+    background: rgba(57, 197, 187, 0.14);
+    border: 1px solid rgba(57, 197, 187, 0.38);
+    margin-bottom: 6px;
+  }
+  h1 {
+    font-size: 26px;
+    font-weight: 900;
+    letter-spacing: 1px;
+    background: linear-gradient(90deg, #7ef9ff, #39c5bb, #ff6ec7);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    margin-bottom: 4px;
+  }
+  .sub {
+    font-size: 12px;
+    color: #96b0c7;
+  }
+
+  .cards {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex: 1;
+  }
+
+  .game-card {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 13px 14px;
+    border-radius: 15px;
+    background: linear-gradient(145deg, rgba(16, 24, 52, 0.92), rgba(10, 14, 32, 0.96));
+    border: 1.5px solid rgba(255,255,255,0.1);
+    cursor: pointer;
+    text-align: left;
+    transition: transform 0.14s, border-color 0.15s, box-shadow 0.15s;
+  }
+  .game-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--accent, var(--miku-bright));
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45), 0 0 22px var(--glow, rgba(57, 197, 187, 0.22));
+  }
+  .game-card:active { transform: translateY(0); }
+
+  .game-icon {
+    width: 48px; height: 48px;
+    border-radius: 13px;
+    display: grid;
+    place-items: center;
+    font-size: 24px;
+    flex-shrink: 0;
+    background: var(--icon-bg, rgba(57, 197, 187, 0.15));
+    border: 1px solid var(--accent, rgba(57, 197, 187, 0.4));
+  }
+
+  .game-body { flex: 1; min-width: 0; }
+  .game-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .game-title {
+    font-size: 15px;
+    font-weight: 900;
+    color: #f4fbff;
+    letter-spacing: 0.4px;
+  }
+  .game-tag {
+    font-size: 9.5px;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: 999px;
+    color: var(--accent, var(--miku-bright));
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.12);
+    white-space: nowrap;
+  }
+  .game-desc {
+    font-size: 11.5px;
+    color: #9bb4c9;
+    margin-top: 3px;
+    line-height: 1.35;
+  }
+  .game-stat {
+    margin-top: 6px;
+    font-size: 11px;
+    font-family: Consolas, monospace;
+    color: var(--gold);
+    font-weight: 700;
+  }
+
+  .play-arrow {
+    font-size: 18px;
+    color: var(--accent, var(--miku-bright));
+    opacity: 0.85;
+    padding-left: 2px;
+  }
+
+  .footer {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255,255,255,0.08);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 10.5px;
+    color: #7c97b0;
+    font-family: Consolas, monospace;
+  }
+  kbd {
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.16);
+    color: #dff7ff;
+    font-size: 10px;
+  }
+</style>
+</head>
+<body>
+
+<div class="mini-titlebar">
+  <div class="mini-title-left">
+    <span class="mini-dot"></span>
+    <span>&gt; MIKU_MINI_ARCADE.exe</span>
+  </div>
+  <div class="mini-controls">
+    <button class="mini-btn" id="miniPinBtn" title="Always on Top (Pin)">&#128204;</button>
+    <button class="mini-btn" id="miniMinBtn" title="Minimize">&#8212;</button>
+    <button class="mini-btn close" id="miniCloseBtn" title="Close">&#10005;</button>
+  </div>
+</div>
+
+<div class="wrap">
+  <div>
+    <div class="hero">
+      <div class="pill">39 // OFFLINE DESKTOP ARCADE</div>
+      <h1>MIKU MINI ARCADE</h1>
+      <div class="sub">Pilih mini game selingan &mdash; cepat, ringan, &amp; bebas browser</div>
+    </div>
+
+    <div class="cards">
+      <button class="game-card" data-game="rhythm" style="--accent:#ff6ec7;--glow:rgba(255,62,157,0.24);--icon-bg:rgba(255,62,157,0.16);">
+        <div class="game-icon">&#127929;</div>
+        <div class="game-body">
+          <div class="game-top">
+            <span class="game-title">NEON RHYTHM 4K</span>
+            <span class="game-tag">D F J K</span>
+          </div>
+          <div class="game-desc">4-lane Piano Tiles / Osu!Mania dengan 3 lagu synth Vocaloid, akurasi &amp; combo.</div>
+          <div class="game-stat" id="statRhythm">Best: 0</div>
+        </div>
+        <div class="play-arrow">&#9654;</div>
+      </button>
+
+      <button class="game-card" data-game="typing" style="--accent:#4ade80;--glow:rgba(74,222,128,0.22);--icon-bg:rgba(74,222,128,0.15);">
+        <div class="game-icon">&#9000;&#65039;</div>
+        <div class="game-body">
+          <div class="game-top">
+            <span class="game-title">DEV TYPING RUSH</span>
+            <span class="game-tag">WPM TRAINER</span>
+          </div>
+          <div class="game-desc">Ketik cepat kata &amp; command coding sebelum jatuh ke Firewall + EMP Clear!</div>
+          <div class="game-stat" id="statTyping">Best: 0 &bull; Peak: 0 WPM</div>
+        </div>
+        <div class="play-arrow">&#9654;</div>
+      </button>
+
+      <button class="game-card" data-game="beat-dash" style="--accent:#7ef9ff;--glow:rgba(57,197,187,0.24);--icon-bg:rgba(57,197,187,0.16);">
+        <div class="game-icon">&#9835;</div>
+        <div class="game-body">
+          <div class="game-top">
+            <span class="game-title">MIKU BEAT DASH</span>
+            <span class="game-tag">ARCADE</span>
+          </div>
+          <div class="game-desc">Tangkap not &amp; Golden Leek untuk Fever Mode, hancurkan Glitch dengan Dash!</div>
+          <div class="game-stat" id="statBeatDash">Best: 0</div>
+        </div>
+        <div class="play-arrow">&#9654;</div>
+      </button>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span>Shortcut: <kbd>Ctrl+Alt+G</kbd></span>
+    <span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> Quick Launch</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  if (window.miniFrame) {
+    document.body.classList.add('is-mini-frame');
+    const pinBtn = document.getElementById('miniPinBtn');
+    const minBtn = document.getElementById('miniMinBtn');
+    const closeBtn = document.getElementById('miniCloseBtn');
+    pinBtn.addEventListener('click', async () => {
+      const pinned = await window.miniFrame.togglePin();
+      pinBtn.classList.toggle('pinned', pinned);
+    });
+    minBtn.addEventListener('click', () => window.miniFrame.minimize());
+    closeBtn.addEventListener('click', () => window.miniFrame.close());
+  }
+
+  // Load saved records from shared localStorage
+  const bestRhythm = Number(localStorage.getItem('miku_rhythm_4k_best') || 0);
+  const bestTyping = Number(localStorage.getItem('miku_typing_rush_best') || 0);
+  const peakWpm = Number(localStorage.getItem('miku_typing_rush_wpm') || 0);
+  const bestBeat = Number(localStorage.getItem('miku_beat_dash_best_v1') || 0);
+
+  document.getElementById('statRhythm').textContent = `Best: ${bestRhythm.toLocaleString()}`;
+  document.getElementById('statTyping').textContent = `Best: ${bestTyping.toLocaleString()} \u2022 Peak: ${peakWpm} WPM`;
+  document.getElementById('statBeatDash').textContent = `Best: ${bestBeat.toLocaleString()}`;
+
+  function launch(gameId) {
+    if (window.miniFrame && window.miniFrame.openGame) {
+      window.miniFrame.openGame(gameId);
+      return;
+    }
+    const map = {
+      rhythm: 'rhythm-tap.html',
+      typing: 'typing-rush.html',
+      'beat-dash': '../miku-beat-dash.html'
+    };
+    if (map[gameId]) window.location.href = map[gameId];
+  }
+
+  document.querySelectorAll('.game-card').forEach((card) => {
+    card.addEventListener('click', () => launch(card.dataset.game));
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === '1') launch('rhythm');
+    else if (e.key === '2') launch('typing');
+    else if (e.key === '3') launch('beat-dash');
+  });
+})();
+</script>
+</body>
+</html>
