@@ -2128,6 +2128,29 @@ function restartApp() {
   app.quit();
 }
 
+function openMiniGameWindow() {
+  const gameDir = path.join(APP_REPO_ROOT, 'mini-game');
+  if (!fs.existsSync(gameDir)) {
+    dialog.showErrorBox('MIKU BEAT DASH', `Folder mini-game tidak ditemukan:\n${gameDir}`);
+    return;
+  }
+  try {
+    const env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
+    const child = spawn(process.execPath, [gameDir], {
+      cwd: APP_REPO_ROOT,
+      env,
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false,
+    });
+    child.unref();
+  } catch (err) {
+    console.error('[MiniGame] Failed to launch:', err);
+    dialog.showErrorBox('MIKU BEAT DASH', `Gagal membuka mini game:\n${err.message}`);
+  }
+}
+
 function buildMenuTemplate() {
   const mascotVisible = mascotWin && !mascotWin.isDestroyed() && mascotWin.isVisible();
   const pendingChanges = lastChangesSummary && lastChangesSummary.isRepo ? lastChangesSummary.totalCount : 0;
@@ -2162,6 +2185,10 @@ function buildMenuTemplate() {
     {
       label: '🎙️ Notulen Meeting: Rekam & Rangkum (Ctrl+Shift+L)',
       click: () => openNotulenWindow(),
+    },
+    {
+      label: '🎮 Mini Game: Miku Beat Dash (Ctrl+Alt+G)',
+      click: () => openMiniGameWindow(),
     },
     {
       label: 'Quick Snip & OCR Offline (Ctrl+Shift+O)',
@@ -3320,6 +3347,9 @@ app.whenReady().then(() => {
     });
     globalShortcut.register('CommandOrControl+Shift+L', () => {
       toggleNotulenWindow();
+    });
+    globalShortcut.register('CommandOrControl+Alt+G', () => {
+      openMiniGameWindow();
     });
     globalShortcut.register('CommandOrControl+Shift+B', () => {
       togglePrivacyMode();
