@@ -76,14 +76,14 @@ test('MikuVoiceEngine synthesizes chunks, caches repeated text, and handles HTTP
   const failEngine = new MikuVoiceEngine({
     fetchImpl: async () => { throw new Error('offline'); },
   });
-  const r3 = await failEngine.synthesize({ text: 'Pengingat rapat', preset: 'cute' });
+  const r3 = await failEngine.synthesize({ text: 'Pengingat rapat', preset: 'cheerful' });
   assert.equal(r3.ok, false);
   assert.equal(r3.spokenText, 'Pengingat rapat');
-  assert.equal(r3.preset.id, 'cute');
+  assert.equal(r3.preset.id, 'cheerful');
 });
 
 test('VOICE_PRESETS configure feminine vocal shaping and smooth conversational tempo', () => {
-  for (const id of ['miku', 'cute', 'soft', 'natural', 'jp_vibe']) {
+  for (const id of ['miku', 'natural', 'cheerful']) {
     const p = VOICE_PRESETS[id];
     assert.ok(p, `Missing preset ${id}`);
     assert.ok(p.pitchShift > 1.0 && p.pitchShift <= 1.42, `Unexpected pitchShift for ${id}`);
@@ -94,7 +94,7 @@ test('VOICE_PRESETS configure feminine vocal shaping and smooth conversational t
     assert.ok(p.airGainDb > 0, `Expected feminine breathy air shelf for ${id}`);
     assert.ok(p.lowPassFreq >= 10000 && p.lowPassFreq <= 12500, `Expected open silky low-pass for ${id}`);
   }
-  assert.equal(getVoicePreset('soft').id, 'soft');
+  assert.equal(getVoicePreset('soft').id, 'natural');
 });
 
 test('WSOLA timeStretchPcm stretches duration smoothly while preserving F0 pitch and click-free edges', () => {

@@ -95,6 +95,19 @@ function encodeWav16BitMono(samples, sampleRate = 44100) {
   const fadeIn = Math.min(Math.round(sr * 0.008), Math.floor(len * 0.2));
   const fadeOut = Math.min(Math.round(sr * 0.02), Math.floor(len * 0.3));
 
+  // Soft-knee active RMS loudness normalization (clear full volume, peak strictly <= 0.80, zero clipping)
+  let sumSq = 0;
+  let activeCount = 0;
+  for (let i = 0; i < len; i++) {
+    const av = Math.abs(slice[i]);
+    if (av > 0.006) {
+      sumSq += slice[i] * slice[i];
+      activeCount++;
+    }
+  }
+  const activeRms = activeCount > 64 ? Math.sqrt(sumSq / activeCount) : 0;
+  const normGain = activeRms > 0.01 ? Math.min(4.2, Math.max(0.6, 0.142 / activeRms)) : 1.0;
+
   const dataSize = len * 2;
   const buf = Buffer.alloc(44 + dataSize);
   buf.write('RIFF', 0);
@@ -112,7 +125,11 @@ function encodeWav16BitMono(samples, sampleRate = 44100) {
   buf.writeUInt32LE(dataSize, 40);
 
   for (let i = 0; i < len; i++) {
-    let v = slice[i];
+    let v = slice[i] * normGain;
+    const av = Math.abs(v);
+    if (av > 0.64) {
+      v = Math.sign(v) * (0.64 + 0.16 * Math.tanh((av - 0.64) / 0.24));
+    }
     if (i < fadeIn) {
       v *= 0.5 * (1 - Math.cos((Math.PI * i) / fadeIn));
     } else if (i >= len - fadeOut) {
@@ -193,21 +210,29 @@ class SupertonicTtsEngine {
     }
   }
 
-  _loadRawStyle(name) {
-    if (this.styleRawCache.has(name)) return this.styleRawCache.get(name);
-    const file = path.join(this.modelDir, 'voice_styles', `${name}.json`);
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+  _loadRawStyleFromFile(filePath, cacheKey = filePath) {
+    if (this.styleRawCache.has(cacheKey)) return this.styleRawCache.get(cacheKey);
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    if (!parsed || !parsed.style_ttl || !parsed.style_dp) {
+      throw new Error(`Format voice style JSON tidak valid: ${filePath}`);
+    }
     const raw = {
       ttlDims: parsed.style_ttl.dims,
       dpDims: parsed.style_dp.dims,
       ttl: Float32Array.from(parsed.style_ttl.data.flat(Infinity)),
       dp: Float32Array.from(parsed.style_dp.data.flat(Infinity)),
     };
-    this.styleRawCache.set(name, raw);
+    this.styleRawCache.set(cacheKey, raw);
     return raw;
   }
 
+  _loadRawStyle(name) {
+    const file = path.join(this.modelDir, 'voice_styles', `${name}.json`);
+    return this._loadRawStyleFromFile(file, name);
+  }
+
   _hasStyleFile(name) {
+    if (!name || /[\\/]/.test(name)) return false;
     return fs.existsSync(path.join(this.modelDir, 'voice_styles', `${name}.json`));
   }
 
@@ -224,20 +249,23 @@ class SupertonicTtsEngine {
   }
 
   _getStyleTensors(styleSpec = 'F2') {
-    const key = String(styleSpec || 'F2');
+    const key = String(styleSpec || 'F2').trim();
     if (this.styleTensorCache.has(key)) return this.styleTensorCache.get(key);
 
     let raw;
-    if (key === 'soft_cute' && this._hasStyleFile('F1') && this._hasStyleFile('F2') && this._hasStyleFile('F4') && this._hasStyleFile('M2')) {
-      // Subtracts stern F4 & deep M2 while keeping F2 youthfulness + F1 calmness
+    if (/\.json$/i.test(key) && fs.existsSync(key)) {
+      raw = this._loadRawStyleFromFile(key, key);
+    } else if (this._hasStyleFile(key)) {
+      raw = this._loadRawStyle(key);
+    } else if ((key === 'mao_silky_cute' || key === 'soft_cute') && this._hasStyleFile('F1') && this._hasStyleFile('F2') && this._hasStyleFile('F4') && this._hasStyleFile('M2')) {
+      // Fallback when custom silky JSON is not installed yet
       raw = this._blendLinear([['F2', 1.2], ['F1', 0.55], ['F4', -0.45], ['M2', -0.3]]);
-    } else if (key === 'tender_kawaii' && this._hasStyleFile('F2') && this._hasStyleFile('F5') && this._hasStyleFile('F4') && this._hasStyleFile('M3')) {
-      // Blends kind/gentle F5 with youthful F2 and removes sternness
+    } else if ((key === 'mao_silky_tender' || key === 'tender_kawaii') && this._hasStyleFile('F2') && this._hasStyleFile('F5') && this._hasStyleFile('F4') && this._hasStyleFile('M3')) {
       raw = this._blendLinear([['F2', 1.25], ['F5', 0.45], ['M3', -0.45], ['F4', -0.25]]);
     } else if (key === 'F2_F1_soft' && this._hasStyleFile('F1') && this._hasStyleFile('F2')) {
       raw = this._blendLinear([['F2', 0.65], ['F1', 0.35]]);
     } else {
-      const safeName = ['F1', 'F2', 'F3', 'F4', 'F5'].includes(key) && this._hasStyleFile(key) ? key : 'F2';
+      const safeName = this._hasStyleFile('F2') ? 'F2' : 'F1';
       raw = this._loadRawStyle(safeName);
     }
 

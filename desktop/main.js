@@ -3108,6 +3108,7 @@ function setupIPC() {
     const prevNotifyBubble = config.notifyBubble;
     const prevVoiceEnabled = config.voiceEnabled;
     const prevVoicePreset = config.voicePreset;
+    const prevVoiceCustomStylePath = config.voiceCustomStylePath;
     const prevVoiceVolume = config.voiceVolume;
     const prevLaunchAtLogin = config.launchAtLogin;
     config = { ...config, ...partial };
@@ -3152,8 +3153,13 @@ function setupIPC() {
       partial.notifyBubble !== prevNotifyBubble ||
       partial.voiceEnabled !== prevVoiceEnabled ||
       partial.voicePreset !== prevVoicePreset ||
+      partial.voiceCustomStylePath !== prevVoiceCustomStylePath ||
       partial.voiceVolume !== prevVoiceVolume
     ) {
+      if (partial.voiceCustomStylePath !== undefined && partial.voiceCustomStylePath !== prevVoiceCustomStylePath) {
+        voiceEngine.setCustomStylePath(config.voiceCustomStylePath || '');
+        scheduleChatPrewarm(1200);
+      }
       broadcastAvatarConfig();
       refreshTrayMenu();
     }
@@ -3212,6 +3218,16 @@ function setupIPC() {
       title: 'Pilih file model Live2D Cubism 4 (.model3.json)',
       properties: ['openFile'],
       filters: [{ name: 'Live2D Model', extensions: ['json'] }, { name: 'All Files', extensions: ['*'] }],
+    });
+    if (result.canceled || !result.filePaths.length) return null;
+    return result.filePaths[0];
+  });
+
+  ipcMain.handle('settings:browse-voice-style', async () => {
+    const result = await dialog.showOpenDialog(settingsWin || mascotWin, {
+      title: 'Pilih file Custom Voice Style Supertonic 3 (.json)',
+      properties: ['openFile'],
+      filters: [{ name: 'Supertonic Voice Style JSON', extensions: ['json'] }, { name: 'All Files', extensions: ['*'] }],
     });
     if (result.canceled || !result.filePaths.length) return null;
     return result.filePaths[0];
@@ -3312,6 +3328,9 @@ function setupIPC() {
     if (privacyMode) return;
     const preset = (payload && payload.preset) || (config && config.voicePreset) || 'miku';
     const volume = payload && payload.volume !== undefined ? Number(payload.volume) : (config ? config.voiceVolume : 0.85);
+    if (payload && payload.customStylePath !== undefined) {
+      voiceEngine.setCustomStylePath(payload.customStylePath || '');
+    }
     const { assistantName } = getActiveThemeInfo();
     const sampleText = preset === 'jp_vibe'
       ? `Halo! Aku ${assistantName}, teman desktop kamu. Kalau hari ini sibuk, pelan-pelan aja ya, semua jadwal dan tugasmu siap aku temani dengan senang hati!`
@@ -3615,6 +3634,7 @@ app.whenReady().then(() => {
   voiceEngine.setCacheDir(path.join(app.getPath('userData'), 'cache', 'voice-v5'));
   voiceEngine.setPocketModelDir(path.join(app.getPath('userData'), 'models', 'pocket-tts-id'));
   voiceEngine.setModelDir(path.join(app.getPath('userData'), 'models', 'supertonic-3'));
+  voiceEngine.setCustomStylePath(config.voiceCustomStylePath || '');
   if (config.voiceEnabled !== false && (voiceEngine.isPocketReady() || voiceEngine.isNeuralReady())) {
     voiceEngine.preload().then((ok) => {
       if (ok) scheduleChatPrewarm(2000);

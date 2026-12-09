@@ -5,7 +5,7 @@ const { SupertonicTtsEngine, encodeWav16BitMono } = require('./supertonic-tts');
 const { PocketTtsIndonesianEngine } = require('./pocket-tts');
 const { PraatKawaiiWorker } = require('./praat-worker');
 
-const DISK_CACHE_VERSION = 'v6_praat_natural';
+const DISK_CACHE_VERSION = 'v8_distinct_voices';
 const MAX_DISK_CACHE_FILES = 80;
 
 const VOICE_PRESETS = {
@@ -14,13 +14,13 @@ const VOICE_PRESETS = {
     label: 'Mao Lembut & Lucu (Anime Studio)',
     lang: 'id',
     preferredEngine: 'supertonic',
-    // Supertonic 3 style-arithmetic (44.1 kHz studio, zero sternness) + Praat PSOLA kawaii!
-    neuralStyle: 'soft_cute',
-    neuralSteps: 7,
-    neuralSpeed: 0.98,
+    // Supertonic 3 VoiceLab Silky-Cute custom JSON (44.1 kHz studio, 100% native, zero Praat weirdness!)
+    neuralStyle: 'mao_silky_cute',
+    neuralSteps: 8,
+    neuralSpeed: 0.96,
     neuralPitch: 1.0,
     neuralAirDb: 0.4,
-    praat: { formant: 1.11, pitchMedian: 280, pitchRange: 1.12, duration: 1.03, lowPassHz: 9200 },
+    praat: null,
     // Pocket TTS secondary fallback
     pocketVoice: 'luna_kawaii',
     pocketTemperature: 0.22,
@@ -49,92 +49,54 @@ const VOICE_PRESETS = {
     fallbackPitch: 1.56,
     fallbackRate: 1.05,
   },
-  cute: {
-    id: 'cute',
-    label: 'Chibi / Super Imut & Ceria (Anime Chibi)',
+  cheerful: {
+    id: 'cheerful',
+    label: 'Mao Jernih & Manis (Sweet Clear F3)',
     lang: 'id',
     preferredEngine: 'supertonic',
-    neuralStyle: 'soft_cute',
-    neuralSteps: 7,
-    neuralSpeed: 1.0,
+    neuralStyle: 'mao_f3_sweet',
+    neuralSteps: 8,
+    neuralSpeed: 0.96,
     neuralPitch: 1.0,
-    neuralAirDb: 0.6,
-    praat: { formant: 1.14, pitchMedian: 295, pitchRange: 1.16, duration: 1.01, lowPassHz: 9400 },
+    neuralAirDb: 0.4,
+    praat: null,
     pocketVoice: 'luna_kawaii',
-    pocketTemperature: 0.24,
+    pocketTemperature: 0.22,
     pocketEosThreshold: -2.0,
-    pocketPitch: 1.13,
+    pocketPitch: 1.07,
     pocketUseWsola: false,
-    pitchShift: 1.38,
-    tempo: 1.13,
-    playbackRate: 1.38,
-    highPassFreq: 235,
-    lowShelfFreq: 470,
-    lowShelfGainDb: -6.8,
-    sweetFreq: 3050,
-    sweetGainDb: 3.5,
-    deEssFreq: 5800,
-    deEssGainDb: -3.0,
-    airFreq: 7600,
-    airGainDb: 3.0,
-    lowPassFreq: 11800,
-    sheenMix: 0.07,
-    makeupGain: 1.28,
-    chunkPauseMs: 80,
-    highShelfGainDb: 3.0,
-    highShelfFreq: 7600,
-    fallbackPitch: 1.7,
-    fallbackRate: 1.09,
-  },
-  soft: {
-    id: 'soft',
-    label: 'Super Lembut & Manis (Luna Anime Soft)',
-    lang: 'id',
-    preferredEngine: 'pocket',
-    // Pocket TTS Luna (ultra-soft breathy Indonesian) + Praat PSOLA kawaii!
-    pocketVoice: 'luna',
-    pocketTemperature: 0.2,
-    pocketEosThreshold: -2.0,
-    pocketPitch: 1.0,
-    pocketUseWsola: false,
-    praat: { formant: 1.11, pitchMedian: 272, pitchRange: 1.11, duration: 1.02, lowPassHz: 8200 },
-    neuralStyle: 'tender_kawaii',
-    neuralSteps: 7,
-    neuralSpeed: 0.95,
-    neuralPitch: 1.0,
-    neuralAirDb: 0.3,
-    pitchShift: 1.24,
-    tempo: 1.04,
-    playbackRate: 1.24,
-    highPassFreq: 195,
-    lowShelfFreq: 410,
-    lowShelfGainDb: -5.0,
-    sweetFreq: 2650,
-    sweetGainDb: 2.5,
-    deEssFreq: 5200,
-    deEssGainDb: -2.8,
-    airFreq: 6800,
-    airGainDb: 2.2,
-    lowPassFreq: 10500,
-    sheenMix: 0.075,
-    makeupGain: 1.2,
-    chunkPauseMs: 95,
-    highShelfGainDb: 2.2,
-    highShelfFreq: 6800,
-    fallbackPitch: 1.44,
-    fallbackRate: 1.0,
+    pitchShift: 1.3,
+    tempo: 1.1,
+    playbackRate: 1.3,
+    highPassFreq: 215,
+    lowShelfFreq: 440,
+    lowShelfGainDb: -5.5,
+    sweetFreq: 2850,
+    sweetGainDb: 3.0,
+    deEssFreq: 5500,
+    deEssGainDb: -2.6,
+    airFreq: 7200,
+    airGainDb: 2.6,
+    lowPassFreq: 11500,
+    sheenMix: 0.065,
+    makeupGain: 1.24,
+    chunkPauseMs: 85,
+    highShelfGainDb: 2.6,
+    highShelfFreq: 7200,
+    fallbackPitch: 1.56,
+    fallbackRate: 1.05,
   },
   natural: {
     id: 'natural',
-    label: 'Lembut & Hangat (Tender Anime)',
+    label: 'Mao Hangat & Tenang (Cozy Tender F5)',
     lang: 'id',
     preferredEngine: 'supertonic',
-    neuralStyle: 'tender_kawaii',
-    neuralSteps: 7,
-    neuralSpeed: 0.98,
+    neuralStyle: 'mao_f5_tender',
+    neuralSteps: 8,
+    neuralSpeed: 0.92,
     neuralPitch: 1.0,
     neuralAirDb: 0.4,
-    praat: { formant: 1.08, pitchMedian: 262, pitchRange: 1.08, duration: 1.02, lowPassHz: 9200 },
+    praat: null,
     pocketVoice: 'moka_kawaii',
     pocketTemperature: 0.22,
     pocketEosThreshold: -2.0,
@@ -161,39 +123,6 @@ const VOICE_PRESETS = {
     fallbackPitch: 1.25,
     fallbackRate: 1.04,
   },
-  jp_vibe: {
-    id: 'jp_vibe',
-    label: 'Aksen Jepang (Anime Kawaii JP)',
-    lang: 'ja',
-    preferredEngine: 'supertonic',
-    pocketVoice: null,
-    neuralStyle: 'soft_cute',
-    neuralSteps: 7,
-    neuralSpeed: 0.98,
-    neuralPitch: 1.0,
-    neuralAirDb: 0.6,
-    praat: { formant: 1.11, pitchMedian: 282, pitchRange: 1.12, duration: 1.02, lowPassHz: 9400 },
-    pitchShift: 1.27,
-    tempo: 1.08,
-    playbackRate: 1.27,
-    highPassFreq: 210,
-    lowShelfFreq: 430,
-    lowShelfGainDb: -5.4,
-    sweetFreq: 2900,
-    sweetGainDb: 3.0,
-    deEssFreq: 5600,
-    deEssGainDb: -2.6,
-    airFreq: 7400,
-    airGainDb: 2.6,
-    lowPassFreq: 11500,
-    sheenMix: 0.065,
-    makeupGain: 1.22,
-    chunkPauseMs: 85,
-    highShelfGainDb: 2.6,
-    highShelfFreq: 7400,
-    fallbackPitch: 1.58,
-    fallbackRate: 1.05,
-  },
 };
 
 const MAX_CHUNK_LEN = 180;
@@ -201,6 +130,7 @@ const MAX_TEXT_LEN = 420;
 const MAX_CACHE_ITEMS = 40;
 
 function getVoicePreset(presetId) {
+  if (presetId === 'soft') return VOICE_PRESETS.natural;
   return VOICE_PRESETS[presetId] || VOICE_PRESETS.miku;
 }
 
@@ -303,6 +233,7 @@ class MikuVoiceEngine {
     this.fetch = fetchImpl || globalThis.fetch;
     this.cache = new Map();
     this.cacheDir = cacheDir || '';
+    this.customStylePath = '';
 
     if (pocket) {
       this.pocket = pocket;
@@ -334,6 +265,31 @@ class MikuVoiceEngine {
     if (this.cacheDir) {
       try { fs.mkdirSync(this.cacheDir, { recursive: true }); } catch (_) {}
     }
+  }
+
+  setCustomStylePath(filePath) {
+    const clean = String(filePath || '').trim();
+    if (clean !== this.customStylePath) {
+      this.customStylePath = clean;
+      this.cache.clear();
+    }
+  }
+
+  _getActiveCustomStylePath() {
+    if (this.customStylePath && /\.json$/i.test(this.customStylePath) && fs.existsSync(this.customStylePath)) {
+      return this.customStylePath;
+    }
+    return '';
+  }
+
+  _getStyleCacheTag(presetCfg) {
+    const custom = this._getActiveCustomStylePath();
+    if (custom) {
+      const h = crypto.createHash('sha1').update(custom).digest('hex').slice(0, 8);
+      return `custom_${h}`;
+    }
+    const praatTag = (presetCfg && presetCfg.praat && this.isPraatReady()) ? 'praat' : 'native';
+    return `${presetCfg.neuralStyle || 'def'}_${praatTag}`;
   }
 
   setModelDir(modelDir) {
@@ -465,18 +421,21 @@ class MikuVoiceEngine {
   }
 
   async _synthSupertonicSentenceBase64(sentenceText, presetCfg) {
-    const praatTag = this.isPraatReady() ? 'praat' : 'raw';
-    const cacheKey = `st3::${presetCfg.id}::${praatTag}::${sentenceText}`;
+    const customStyle = this._getActiveCustomStylePath();
+    const styleTag = this._getStyleCacheTag(presetCfg);
+    const cacheKey = `st3::${presetCfg.id}::${styleTag}::${sentenceText}`;
     const cached = this._cacheGet(cacheKey);
     if (cached) return cached;
 
-    let wavBuf = await this.supertonic.synthesizeWavBuffer(sentenceText, {
+    const wavBuf = await this.supertonic.synthesizeWavBuffer(sentenceText, {
       lang: presetCfg.lang || 'id',
-      style: presetCfg.neuralStyle || 'soft_cute',
-      steps: presetCfg.neuralSteps || 7,
-      speed: presetCfg.neuralSpeed || 0.98,
+      style: customStyle || presetCfg.neuralStyle || 'mao_silky_cute',
+      steps: presetCfg.neuralSteps || 8,
+      speed: presetCfg.neuralSpeed || 0.96,
     });
-    const res = await this._applyPraatIfReady(wavBuf, presetCfg);
+    const res = customStyle
+      ? { wavBuf, praatApplied: false }
+      : await this._applyPraatIfReady(wavBuf, presetCfg);
     const out = { audioBase64: res.wavBuf.toString('base64'), praatApplied: res.praatApplied };
     this._cacheSet(cacheKey, out);
     return out;
@@ -521,9 +480,9 @@ class MikuVoiceEngine {
     const presetCfg = getVoicePreset(preset);
     const clean = sanitizeSpokenText(text);
     if (!clean || (!this.isNeuralReady() && !this.isPocketReady())) return false;
-    const engineTag = presetCfg.preferredEngine === 'pocket' && this.isPocketReady() ? 'pocket' : 'supertonic';
-    const praatTag = this.isPraatReady() ? 'praat' : 'raw';
-    const cacheKey = `stream::${engineTag}::${presetCfg.id}::${praatTag}::${clean}`;
+    const engineTag = (!this._getActiveCustomStylePath() && presetCfg.preferredEngine === 'pocket' && this.isPocketReady()) ? 'pocket' : 'supertonic';
+    const styleTag = this._getStyleCacheTag(presetCfg);
+    const cacheKey = `stream::${engineTag}::${presetCfg.id}::${styleTag}::${clean}`;
     if (this._cacheGet(cacheKey) || this._diskCacheGet(cacheKey)) return true;
     try {
       const res = await this.synthesizeStream({ text: clean, preset: presetCfg.id }, () => {}, signal);
@@ -545,14 +504,15 @@ class MikuVoiceEngine {
       return { ok: false, error: 'Teks kosong.', preset: presetCfg, spokenText: '' };
     }
 
-    const wantPocket = presetCfg.preferredEngine === 'pocket' && Boolean(presetCfg.pocketVoice) && this.isPocketReady();
+    const hasCustomStyle = Boolean(this._getActiveCustomStylePath());
+    const wantPocket = !hasCustomStyle && presetCfg.preferredEngine === 'pocket' && Boolean(presetCfg.pocketVoice) && this.isPocketReady();
     const wantSupertonic = !wantPocket && this.isNeuralReady();
     const fallbackPocket = !wantPocket && !wantSupertonic && Boolean(presetCfg.pocketVoice) && this.isPocketReady();
-    const praatTag = this.isPraatReady() ? 'praat' : 'raw';
+    const styleTag = this._getStyleCacheTag(presetCfg);
 
     // Check unified RAM + disk cache first for instant ~10ms playback
     const plannedEngine = (wantPocket || fallbackPocket) ? 'pocket' : (wantSupertonic ? 'supertonic' : 'google');
-    const streamCacheKey = `stream::${plannedEngine}::${presetCfg.id}::${praatTag}::${clean}`;
+    const streamCacheKey = `stream::${plannedEngine}::${presetCfg.id}::${styleTag}::${clean}`;
     if (plannedEngine !== 'google') {
       let cached = this._cacheGet(streamCacheKey);
       if (!cached) {

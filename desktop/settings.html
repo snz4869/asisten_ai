@@ -266,13 +266,16 @@
         </label>
         <div class="row">
           <select id="sel-voice-preset" title="Karakter suara TTS Mao / Miku">
-            <option value="miku">Mao Lembut &amp; Lucu (Anime Studio — Default)</option>
-            <option value="cute">Chibi / Super Imut &amp; Ceria (Anime Chibi)</option>
-            <option value="soft">Super Lembut &amp; Manis (Luna Anime Soft)</option>
-            <option value="natural">Lembut &amp; Hangat (Tender Anime)</option>
-            <option value="jp_vibe">Aksen Jepang (Anime Kawaii JP)</option>
+            <option value="miku">Mao Lembut &amp; Lucu (Silky Cute — Default)</option>
+            <option value="natural">Mao Hangat &amp; Tenang (Cozy Tender F5)</option>
+            <option value="cheerful">Mao Jernih &amp; Manis (Sweet Clear F3)</option>
           </select>
           <button type="button" class="btn" id="btn-test-voice">🎤 Tes Suara</button>
+        </div>
+        <div class="row">
+          <input type="text" id="inp-voice-style" placeholder="Custom Voice Style Supertonic 3 (.json) — opsional" />
+          <button type="button" class="btn" id="btn-browse-voice-style">Pilih .json...</button>
+          <button type="button" class="btn" id="btn-reset-voice-style">Reset</button>
         </div>
         <div class="row">
           <span class="hint" style="white-space:nowrap;">Volume:</span>
@@ -323,6 +326,7 @@
     const chkNotifySound = document.getElementById('chk-notify-sound');
     const chkVoiceEnabled = document.getElementById('chk-voice-enabled');
     const selVoicePreset = document.getElementById('sel-voice-preset');
+    const inpVoiceStyle = document.getElementById('inp-voice-style');
     const rngVoiceVol = document.getElementById('rng-voice-vol');
     const lblVoiceVol = document.getElementById('lbl-voice-vol');
     const chkNotifyBubble = document.getElementById('chk-notify-bubble');
@@ -347,6 +351,7 @@
       chkNotifySound.checked = cfg.notifySound !== false;
       chkVoiceEnabled.checked = cfg.voiceEnabled !== false;
       selVoicePreset.value = cfg.voicePreset || 'miku';
+      inpVoiceStyle.value = cfg.voiceCustomStylePath || '';
       const volPct = Math.round((Number.isFinite(Number(cfg.voiceVolume)) ? Number(cfg.voiceVolume) : 0.85) * 100);
       rngVoiceVol.value = String(Math.max(0, Math.min(100, volPct)));
       lblVoiceVol.textContent = `${rngVoiceVol.value}%`;
@@ -411,9 +416,19 @@
       lblVoiceVol.textContent = `${rngVoiceVol.value}%`;
     });
 
+    document.getElementById('btn-browse-voice-style').addEventListener('click', async () => {
+      const file = await window.mikuAPI.browseVoiceStyle();
+      if (file) inpVoiceStyle.value = file;
+    });
+
+    document.getElementById('btn-reset-voice-style').addEventListener('click', () => {
+      inpVoiceStyle.value = '';
+    });
+
     document.getElementById('btn-test-voice').addEventListener('click', () => {
       window.mikuAPI.testMascotVoice({
         preset: selVoicePreset.value,
+        customStylePath: inpVoiceStyle.value.trim(),
         volume: Number(rngVoiceVol.value) / 100,
       });
     });
@@ -435,6 +450,7 @@
         notifySound: chkNotifySound.checked,
         voiceEnabled: chkVoiceEnabled.checked,
         voicePreset: selVoicePreset.value,
+        voiceCustomStylePath: inpVoiceStyle.value.trim(),
         voiceVolume: Number(rngVoiceVol.value) / 100,
         notifyBubble: chkNotifyBubble.checked,
         companionGreetings: chkCompanionGreetings.checked,
