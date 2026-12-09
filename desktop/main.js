@@ -146,16 +146,23 @@ function scheduleChatPrewarm(delayMs = 1800) {
     chatPrewarmAbort = new AbortController();
     const ctrl = chatPrewarmAbort;
     chatPrewarmText = nextText;
-    chatPrewarmPromise = voiceEngine.prewarm(
-      { text: nextText, preset: (config && config.voicePreset) || 'miku' },
-      ctrl.signal
-    ).catch(() => {}).finally(() => {
-      if (chatPrewarmAbort === ctrl) {
-        chatPrewarmAbort = null;
-        chatPrewarmText = '';
-        chatPrewarmPromise = null;
-      }
-    });
+    const preset = (config && config.voicePreset) || 'miku';
+    chatPrewarmPromise = voiceEngine.prewarm({ text: nextText, preset }, ctrl.signal)
+      .then(() => {
+        if (ctrl.signal.aborted || !companion || privacyMode || activeVoiceStreamAbort) return;
+        const nextPat = typeof companion.peekNextHeadpatLine === 'function' ? companion.peekNextHeadpatLine() : '';
+        if (!nextPat) return;
+        chatPrewarmText = nextPat;
+        return voiceEngine.prewarm({ text: nextPat, preset }, ctrl.signal);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (chatPrewarmAbort === ctrl) {
+          chatPrewarmAbort = null;
+          chatPrewarmText = '';
+          chatPrewarmPromise = null;
+        }
+      });
   }, delayMs);
 }
 let snipWin = null;
@@ -1917,6 +1924,18 @@ function startCompanionManager() {
   companion = new CompanionManager({
     userDataDir: app.getPath('userData'),
     getActiveCwd: () => getMiniCmdCwd(),
+    getLiveContext: () => {
+      let nextCalendarEvent = null;
+      if (calendarManager && typeof calendarManager.getSnapshot === 'function') {
+        try {
+          const snap = calendarManager.getSnapshot();
+          if (snap && snap.connected && snap.nextEvent) {
+            nextCalendarEvent = snap.nextEvent;
+          }
+        } catch (_) {}
+      }
+      return { nextCalendarEvent };
+    },
     onHubChange: () => {
       pushHubState();
       refreshTrayMenu();
@@ -1926,12 +1945,11 @@ function startCompanionManager() {
     },
     onPomodoroComplete: ({ finishedPhase, nextPhase, snapshot }) => {
       const { assistantName } = getActiveThemeInfo();
-      const wasFocus = finishedPhase === 'focus';
-      const text = wasFocus
-        ? (nextPhase === 'long_break'
-          ? '🍅 Sesi fokus selesai! Saatnya istirahat panjang~'
-          : '🍅 Sesi fokus selesai! Istirahat sebentar & minum air yuk~')
-        : '☕ Istirahat selesai! Siap lanjut sesi fokus berikutnya?';
+      const text = companion && typeof companion.composePomodoroDone === 'function'
+        ? companion.composePomodoroDone({ finishedPhase, nextPhase })
+        : (finishedPhase === 'focus'
+          ? 'Sesi fokus selesai! Yuk istirahat sebentar dan minum air dulu ya.'
+          : 'Istirahat selesai! Siap lanjut sesi fokus berikutnya?');
       emitMascotEvent({ type: 'pomodoro-done', text });
       showDesktopNotification({
         title: `${assistantName} — Pomodoro`,
@@ -3209,6 +3227,15 @@ function setupIPC() {
     demoTimers.push(setTimeout(() => setMascotState('asking', 'Ada pertanyaan!'), 1400));
     demoTimers.push(setTimeout(() => setMascotState('speaking', 'Respon baru!'), 2800));
     demoTimers.push(setTimeout(() => setMascotState('idle', ''), 4800));
+  });
+
+  ipcMain.handle('companion:headpat-line', () => {
+    if (!companion || typeof companion.triggerHeadpatLine !== 'function') {
+      return { text: 'Ehehe, makasih ya sudah elus kepala aku! Jadi makin semangat nih nemenin kamu.' };
+    }
+    const res = companion.triggerHeadpatLine();
+    scheduleChatPrewarm(2200);
+    return res;
   });
 
   ipcMain.handle('voice:synthesize', async (_, payload) => {

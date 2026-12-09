@@ -1758,18 +1758,34 @@
     let lastHitCheckMs = 0;
 
     // Headpat gesture detector (gentle horizontal rub over upper head area)
-    const HEADPAT_QUIPS = [
-      'Ehehe, makasih ya sudah elus kepala aku! Rasanya nyaman banget, jadi makin semangat nemenin kamu kerja hari ini. ✨',
-      'Hehe, geli tau! Tapi aku suka banget sih. Kalau lagi capek atau pusing sama kerjaan, elus kepala aku lagi aja ya, aku selalu di sini buat kamu. ♪',
-      'Wah, lembut banget elusannya! Makasih ya sudah baik sama aku, semoga semua target kamu hari ini berjalan mulus dan menyenangkan. ♥',
-      'Ehehe, malu nih tapi senang banget! Yuk kita tetap semangat bareng-bareng, pelan-pelan aja yang penting kamu nyaman ya. ✦',
+    const HEADPAT_FALLBACK_OPENERS = [
+      'Ehehe, makasih ya sudah elus kepala aku!',
+      'Hehe, geli tau! Tapi nyaman banget rasanya.',
+      'Wah, lembut banget elusannya!',
+      'Uwah, rasanya hangat banget dielus begini!',
+    ];
+    const HEADPAT_FALLBACK_CLOSERS = [
+      'Jadi makin semangat nih nemenin kamu hari ini.',
+      'Kalau lagi capek, elus kepala aku lagi aja ya.',
+      'Semoga semua target kamu hari ini berjalan mulus ya.',
     ];
     let patLastX = 0;
     let patDir = 0;
     let patFlips = 0;
     let patWindowStart = 0;
     let lastHeadpatMs = 0;
-    let lastHeadpatIdx = -1;
+
+    async function resolveDynamicHeadpatLine() {
+      try {
+        if (window.mikuAPI && typeof window.mikuAPI.getHeadpatLine === 'function') {
+          const res = await window.mikuAPI.getHeadpatLine();
+          if (res && res.text) return res.text;
+        }
+      } catch (_) {}
+      const o = HEADPAT_FALLBACK_OPENERS[Math.floor(Math.random() * HEADPAT_FALLBACK_OPENERS.length)];
+      const c = HEADPAT_FALLBACK_CLOSERS[Math.floor(Math.random() * HEADPAT_FALLBACK_CLOSERS.length)];
+      return `${o} ${c}`;
+    }
 
     function trackHeadpat(clientX, clientY, overChar) {
       if (!overChar || pointerDown || currentState === 'thinking') {
@@ -1805,26 +1821,22 @@
           patDir = 0;
           patWindowStart = 0;
           playChime('pat');
-          let qIdx = Math.floor(Math.random() * HEADPAT_QUIPS.length);
-          if (HEADPAT_QUIPS.length > 1 && qIdx === lastHeadpatIdx) {
-            qIdx = (qIdx + 1) % HEADPAT_QUIPS.length;
-          }
-          lastHeadpatIdx = qIdx;
-          const quip = HEADPAT_QUIPS[qIdx];
-          const showPatUi = (line) => {
-            triggerSpecialReaction({ expr: 'exp_02', fallbackIdx: 1, motionIdx: 5, durationMs: 6200 });
-            spawnParticles(['♥', '✦', '♪', '✨'], 6);
-            if (notifyBubbleEnabled) {
-              showMascotToast(formatSubtitleLine(line) || quip, { kind: 'greeting', durationMs: 6000, action: 'none' });
-            }
-          };
-          speakMiku(quip, {
-            onAudioStart: showPatUi,
-            onSubtitle: (line) => {
-              if (notifyBubbleEnabled && line) {
-                showMascotToast(formatSubtitleLine(line), { kind: 'greeting', durationMs: 5500, action: 'none' });
+          resolveDynamicHeadpatLine().then((quip) => {
+            const showPatUi = (line) => {
+              triggerSpecialReaction({ expr: 'exp_02', fallbackIdx: 1, motionIdx: 5, durationMs: 6200 });
+              spawnParticles(['♥', '✦', '♪', '✨'], 6);
+              if (notifyBubbleEnabled) {
+                showMascotToast(formatSubtitleLine(line) || quip, { kind: 'greeting', durationMs: 6000, action: 'none' });
               }
-            },
+            };
+            speakMiku(quip, {
+              onAudioStart: showPatUi,
+              onSubtitle: (line) => {
+                if (notifyBubbleEnabled && line) {
+                  showMascotToast(formatSubtitleLine(line), { kind: 'greeting', durationMs: 5500, action: 'none' });
+                }
+              },
+            });
           });
         }
       }

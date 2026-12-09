@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   closeSettings: () => ipcRenderer.send('settings:close'),
 
   // Companion Hub (Pomodoro, Quick Notes & Reminders)
+  getHeadpatLine: () => ipcRenderer.invoke('companion:headpat-line'),
   openHub: (tab) => ipcRenderer.send('hub:open', tab || ''),
   toggleHub: (tab) => ipcRenderer.send('hub:toggle', tab || ''),
   closeHub: () => ipcRenderer.send('hub:close'),
