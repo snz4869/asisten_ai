@@ -277,6 +277,19 @@
       border-color: rgba(74, 222, 128, 0.92);
       color: #DCFCE7;
     }
+    .mascot-toast.kind-calendar {
+      border-color: rgba(0, 232, 255, 0.95);
+      background: rgba(12, 26, 52, 0.96);
+      color: #E0F7FF;
+      white-space: normal;
+      min-width: 170px;
+      padding: 7px 10px;
+    }
+    .mascot-toast.kind-greeting {
+      white-space: pre-line;
+      max-width: 96%;
+      padding: 6px 10px;
+    }
     .mascot-toast.kind-reminder {
       border-color: rgba(255, 107, 142, 0.98);
       background: rgba(42, 14, 34, 0.96);
@@ -523,7 +536,7 @@
       } catch (_) {}
     }
 
-    function showMascotToast(text, { kind = 'info', durationMs = 4600, action = 'open-cmd', reminderId = null } = {}) {
+    function showMascotToast(text, { kind = 'info', durationMs = 4600, action = 'open-cmd', reminderId = null, meetLink = '' } = {}) {
       if (!text) return;
       // Don't let casual info/greeting toasts overwrite a sticky ringing alarm
       if (activeReminderId && kind !== 'reminder' && mascotToast.classList.contains('visible')) {
@@ -558,6 +571,32 @@
 
         actions.appendChild(snoozeBtn);
         actions.appendChild(okBtn);
+        mascotToast.appendChild(msg);
+        mascotToast.appendChild(actions);
+      } else if (kind === 'calendar') {
+        const msg = document.createElement('div');
+        msg.className = 'toast-msg';
+        msg.textContent = text;
+        const actions = document.createElement('div');
+        actions.className = 'toast-actions';
+
+        if (meetLink) {
+          const joinBtn = document.createElement('button');
+          joinBtn.type = 'button';
+          joinBtn.className = 'toast-btn ok';
+          joinBtn.dataset.calAction = 'join';
+          joinBtn.dataset.calUrl = meetLink;
+          joinBtn.textContent = '🎥 Join';
+          actions.appendChild(joinBtn);
+        }
+
+        const notulenBtn = document.createElement('button');
+        notulenBtn.type = 'button';
+        notulenBtn.className = 'toast-btn';
+        notulenBtn.dataset.calAction = 'notulen';
+        notulenBtn.textContent = '🎙️ Notulen';
+        actions.appendChild(notulenBtn);
+
         mascotToast.appendChild(msg);
         mascotToast.appendChild(actions);
       } else {
@@ -641,6 +680,18 @@
     });
     mascotToast.addEventListener('click', (e) => {
       e.stopPropagation();
+      const calBtn = e.target && e.target.closest ? e.target.closest('[data-cal-action]') : null;
+      if (calBtn) {
+        const calAct = calBtn.dataset.calAction;
+        mascotToast.classList.remove('visible');
+        toastAction = null;
+        if (calAct === 'join' && calBtn.dataset.calUrl) {
+          window.mikuAPI.calOpenUrl(calBtn.dataset.calUrl).catch(() => {});
+        } else if (calAct === 'notulen') {
+          window.mikuAPI.openNotulen();
+        }
+        return;
+      }
       const remBtn = e.target && e.target.closest ? e.target.closest('[data-rem-action]') : null;
       if (remBtn) {
         const actionType = remBtn.dataset.remAction;
@@ -1006,12 +1057,28 @@
         }
       } else if (evt.type === 'reminder-clear') {
         clearStickyReminder(evt.reminderId || '');
+      } else if (evt.type === 'calendar-alert') {
+        if (evt.sound !== false) playChime('alarm');
+        triggerSpecialReaction({ expr: 'exp_07', fallbackIdx: 6, motionIdx: 1, durationMs: 4200 });
+        spawnParticles(['📅', '✨', '⏰'], 5);
+        if (evt.text) {
+          showMascotToast(evt.text, {
+            kind: 'calendar',
+            durationMs: 14000,
+            action: 'open-hub:calendar',
+            meetLink: evt.meetLink || '',
+          });
+        }
       } else if (evt.type === 'greeting') {
         if (evt.sound !== false) playChime('pat');
         triggerSpecialReaction({ expr: 'exp_03', fallbackIdx: 2, motionIdx: 3, durationMs: 3200 });
         spawnParticles(['✨', '♪', '✦'], 4);
         if (notifyBubbleEnabled && evt.text) {
-          showMascotToast(evt.text, { kind: 'info', durationMs: 6000, action: 'none' });
+          showMascotToast(evt.text, {
+            kind: evt.text.includes('\n') ? 'greeting' : 'info',
+            durationMs: evt.text.includes('\n') ? 8000 : 6000,
+            action: evt.text.includes('\n') ? 'open-hub:calendar' : 'none',
+          });
         }
       } else if (evt.type === 'idle-nudge') {
         triggerSpecialReaction({ expr: 'exp_02', fallbackIdx: 1, motionIdx: 5, durationMs: 2800 });

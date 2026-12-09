@@ -115,26 +115,28 @@
     /* Tabs */
     .tabs {
       display: flex;
-      gap: 6px;
-      padding: 10px 14px 8px;
+      gap: 5px;
+      padding: 10px 12px 8px;
       border-bottom: 1px solid var(--border);
       flex-shrink: 0;
     }
     .tab-btn {
       flex: 1;
       height: 32px;
+      padding: 0 5px;
       border-radius: 8px;
       border: 1px solid var(--border);
       background: var(--bg-input);
       color: var(--text-dim);
       font: inherit;
-      font-size: 12px;
+      font-size: 11.2px;
       font-weight: 700;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 6px;
+      gap: 4px;
+      white-space: nowrap;
       transition: all 0.15s;
     }
     .tab-btn:hover {
@@ -227,17 +229,18 @@
       background: rgba(255, 80, 120, 0.2);
     }
 
-    input[type="text"], input[type="number"], input[type="time"], textarea {
+    input[type="text"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], select, textarea {
       background: var(--bg-input);
       border: 1px solid var(--border);
       border-radius: 8px;
       color: var(--text-main);
+      color-scheme: dark;
       font: inherit;
       font-size: 12.5px;
       outline: none;
       transition: border-color 0.14s;
     }
-    input:focus, textarea:focus {
+    input:focus, select:focus, textarea:focus {
       border-color: var(--accent);
     }
 
@@ -734,6 +737,179 @@
       color: var(--accent);
       min-height: 15px;
     }
+
+    /* ---- GOOGLE CALENDAR ---- */
+    .cal-top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .cal-status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+      color: var(--text-dim);
+      max-width: 245px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .cal-status-pill.connected {
+      border-color: rgba(74, 222, 128, 0.55);
+      background: rgba(74, 222, 128, 0.14);
+      color: var(--success);
+    }
+    .cal-actions-row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .cal-mode-tabs {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .cal-mode-btn {
+      flex: 1;
+      height: 29px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+      color: var(--text-dim);
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .cal-mode-btn.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .cal-setup-box { display: flex; flex-direction: column; gap: 8px; }
+    .cal-setup-box.hidden, .hidden { display: none !important; }
+    .cal-guide {
+      font-size: 11px;
+      color: var(--text-dim);
+      line-height: 1.45;
+      background: rgba(0, 0, 0, 0.18);
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .cal-guide strong { color: var(--text-main); }
+    .cal-input-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .cal-input-row input, .cal-input-row select {
+      flex: 1;
+      height: 32px;
+      padding: 0 9px;
+      font-size: 12px;
+    }
+    .cal-form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 7px;
+    }
+    .cal-form-grid .full { grid-column: 1 / -1; }
+    .cal-msg {
+      font-size: 11px;
+      min-height: 15px;
+      color: var(--accent);
+    }
+    .cal-msg.err { color: var(--danger); }
+    .cal-day-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .cal-day-group:last-child { margin-bottom: 0; }
+    .cal-day-hdr {
+      font-size: 10.5px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      color: var(--accent);
+      padding-left: 2px;
+    }
+    .cal-event-card {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 10px;
+      border-radius: 9px;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      transition: border-color 0.14s;
+    }
+    .cal-event-card:hover { border-color: var(--border-strong); }
+    .cal-event-card.ongoing {
+      border-color: var(--success);
+      background: rgba(74, 222, 128, 0.1);
+    }
+    .cal-event-card.soon {
+      border-color: var(--warn);
+      background: rgba(251, 191, 36, 0.08);
+    }
+    .cal-ev-main { min-width: 0; flex: 1; }
+    .cal-ev-time {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .cal-ev-pill {
+      font-size: 9.5px;
+      font-weight: 800;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .cal-ev-pill.live { background: rgba(74, 222, 128, 0.24); color: var(--success); }
+    .cal-ev-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      margin-top: 2px;
+      word-break: break-word;
+    }
+    .cal-ev-loc {
+      font-size: 11px;
+      color: var(--text-dim);
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .cal-ev-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .cal-empty {
+      text-align: center;
+      padding: 18px 10px;
+      font-size: 12px;
+      color: var(--text-dim);
+      line-height: 1.5;
+    }
   </style>
 </head>
 <body data-theme="mao">
@@ -749,7 +925,7 @@
 
     <div class="tabs">
       <button class="tab-btn active" data-tab="pomodoro" type="button">
-        <span>🍅 Pomodoro</span>
+        <span>🍅 Pomo</span>
         <span id="badge-pomo" class="tab-badge hidden"></span>
       </button>
       <button class="tab-btn" data-tab="notes" type="button">
@@ -759,6 +935,10 @@
       <button class="tab-btn" data-tab="reminders" type="button">
         <span>⏰ Alarm</span>
         <span id="badge-rem" class="tab-badge hidden"></span>
+      </button>
+      <button class="tab-btn" data-tab="calendar" type="button">
+        <span>📅 Kalender</span>
+        <span id="badge-cal" class="tab-badge hidden"></span>
       </button>
       <button class="tab-btn" data-tab="workflow" type="button">
         <span>⚡ Tools</span>
@@ -902,7 +1082,155 @@
         </div>
       </section>
 
-      <!-- TAB 4: WORKFLOW, OCR & PRIVACY -->
+      <!-- TAB 4: GOOGLE CALENDAR -->
+      <section id="pane-calendar" class="pane">
+        <div class="cal-top-bar">
+          <span id="cal-status-pill" class="cal-status-pill">⚪ Belum terhubung</span>
+          <div class="cal-actions-row">
+            <button id="btn-cal-sync" class="btn btn-sm" type="button" title="Sinkronisasi jadwal sekarang">↻ Sync</button>
+            <button id="btn-cal-new" class="btn btn-sm btn-primary" type="button">+ Acara</button>
+            <button id="btn-cal-setup-toggle" class="btn btn-sm" type="button">⚙ Koneksi</button>
+          </div>
+        </div>
+
+        <!-- Connection Setup Drawer (auto-shown when disconnected) -->
+        <div id="cal-setup-card" class="card">
+          <div class="note-header">
+            <span class="section-label">Hubungkan Google Calendar</span>
+            <span id="cal-last-sync" class="save-hint"></span>
+          </div>
+
+          <div class="cal-mode-tabs">
+            <button id="btn-cal-mode-ical" class="cal-mode-btn active" type="button">⚡ Instan (iCal URL)</button>
+            <button id="btn-cal-mode-oauth" class="cal-mode-btn" type="button">🔐 Penuh (OAuth 2.0)</button>
+          </div>
+
+          <!-- Mode A: iCal Secret URL -->
+          <div id="cal-setup-ical" class="cal-setup-box">
+            <div class="cal-guide">
+              <strong>Paling cepat (10 detik, read-only):</strong><br />
+              1. Buka <strong>calendar.google.com</strong> → ⚙ Setelan → pilih kalender kamu.<br />
+              2. Gulir ke <strong>Integrasikan kalender</strong> → salin <strong>Alamat rahasia dalam format iCal</strong>.<br />
+              3. Tempel URL `.ics` di bawah lalu klik <strong>Hubungkan</strong>.
+            </div>
+            <div class="cal-input-row">
+              <input id="inp-cal-ical" type="text" placeholder="https://calendar.google.com/calendar/ical/.../basic.ics" />
+              <button id="btn-cal-save-ical" class="btn btn-primary" type="button">Hubungkan</button>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+              <button id="btn-cal-open-gcal-settings" class="btn btn-sm" type="button">↗ Buka Setelan Google Calendar</button>
+              <button id="btn-cal-disconnect-ical" class="btn btn-sm hidden" type="button">Putuskan iCal</button>
+            </div>
+          </div>
+
+          <!-- Mode B: Google OAuth 2.0 -->
+          <div id="cal-setup-oauth" class="cal-setup-box hidden">
+            <div class="cal-guide">
+              <strong>Mode Penuh (Baca + Tambah + Hapus Acara + Google Meet):</strong><br />
+              1. Di <strong>Google Cloud Console</strong>, aktifkan <strong>Google Calendar API</strong>.<br />
+              2. Buat credential <strong>OAuth Client ID</strong> tipe <strong>Desktop app</strong>.<br />
+              3. Klik <strong>Import JSON</strong> (atau tempel Client ID &amp; Secret) lalu <strong>Login dengan Google</strong>.
+            </div>
+            <div class="cal-input-row">
+              <input id="inp-cal-client-id" type="text" placeholder="OAuth Client ID (xxx.apps.googleusercontent.com)" />
+              <button id="btn-cal-import-json" class="btn btn-sm" type="button">📂 Import JSON</button>
+            </div>
+            <div class="cal-input-row">
+              <input id="inp-cal-client-secret" type="password" placeholder="Client Secret (opsional / otomatis dari JSON)" />
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+              <div style="display:flex;gap:6px;">
+                <button id="btn-cal-login-oauth" class="btn btn-primary btn-sm" type="button">🔐 Login dengan Google</button>
+                <button id="btn-cal-cancel-oauth" class="btn btn-sm hidden" type="button">Batal</button>
+                <button id="btn-cal-disconnect-oauth" class="btn btn-sm hidden" type="button">Logout Google</button>
+              </div>
+              <button id="btn-cal-open-console" class="btn btn-sm" type="button">↗ Google Cloud Console</button>
+            </div>
+          </div>
+
+          <div class="cal-input-row" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
+            <label for="sel-cal-remind" style="font-size:11.5px;color:var(--text-dim);white-space:nowrap;">⏰ Ingatkan Miku:</label>
+            <select id="sel-cal-remind">
+              <option value="0">Mati</option>
+              <option value="5">5 menit sebelum acara</option>
+              <option value="10" selected>10 menit sebelum acara</option>
+              <option value="15">15 menit sebelum acara</option>
+              <option value="30">30 menit sebelum acara</option>
+            </select>
+            <select id="sel-cal-sync-min" title="Interval sinkronisasi otomatis" style="max-width:115px;">
+              <option value="2">Sync 2m</option>
+              <option value="5" selected>Sync 5m</option>
+              <option value="15">Sync 15m</option>
+              <option value="30">Sync 30m</option>
+            </select>
+          </div>
+          <div id="cal-msg" class="cal-msg"></div>
+        </div>
+
+        <!-- Inline Create Event Form (OAuth only) -->
+        <div id="cal-create-card" class="card hidden">
+          <div class="note-header">
+            <span class="section-label">Tambah Acara Google Calendar</span>
+            <button id="btn-cal-create-close" class="btn btn-sm" type="button">✕ Tutup</button>
+          </div>
+          <div class="cal-form-grid">
+            <div class="mini-field full">
+              <label for="inp-ev-title">Judul Acara</label>
+              <input id="inp-ev-title" type="text" placeholder="Contoh: Daily Standup / Review Sprint" style="text-align:left;" />
+            </div>
+            <div class="mini-field">
+              <label for="inp-ev-date">Tanggal</label>
+              <input id="inp-ev-date" type="date" style="text-align:left;" />
+            </div>
+            <div class="mini-field">
+              <label for="inp-ev-loc">Lokasi / Link (opsional)</label>
+              <input id="inp-ev-loc" type="text" placeholder="Ruang Meeting / Zoom" style="text-align:left;" />
+            </div>
+            <div class="mini-field" id="ev-start-wrap">
+              <label for="inp-ev-start">Mulai</label>
+              <input id="inp-ev-start" type="time" value="09:00" />
+            </div>
+            <div class="mini-field" id="ev-end-wrap">
+              <label for="inp-ev-end">Selesai</label>
+              <input id="inp-ev-end" type="time" value="10:00" />
+            </div>
+            <div class="full" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:2px;">
+              <div style="display:flex;gap:12px;align-items:center;">
+                <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-dim);cursor:pointer;">
+                  <input id="chk-ev-allday" type="checkbox" />
+                  <span>Seharian</span>
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-dim);cursor:pointer;">
+                  <input id="chk-ev-meet" type="checkbox" />
+                  <span>🎥 Google Meet</span>
+                </label>
+              </div>
+              <button id="btn-cal-create-save" class="btn btn-primary btn-sm" type="button">✓ Simpan Acara</button>
+            </div>
+          </div>
+          <div id="cal-create-msg" class="cal-msg" style="margin-top:6px;"></div>
+        </div>
+
+        <!-- Upcoming Schedule List -->
+        <div class="card">
+          <div class="note-header">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span class="section-label">Jadwal</span>
+              <select id="sel-cal-range" style="height:24px;padding:0 6px;font-size:11px;border-radius:6px;" title="Rentang jadwal yang ditampilkan">
+                <option value="14">14 Hari</option>
+                <option value="30">30 Hari</option>
+                <option value="60" selected>60 Hari</option>
+                <option value="90">90 Hari</option>
+                <option value="365">1 Tahun</option>
+              </select>
+            </div>
+            <span id="cal-count-hint" class="save-hint"></span>
+          </div>
+          <div id="cal-event-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 5: WORKFLOW, OCR & PRIVACY -->
       <section id="pane-workflow" class="pane">
         <div class="card">
           <div class="note-header">
@@ -975,7 +1303,44 @@
     const badgePomo = document.getElementById('badge-pomo');
     const badgeNotes = document.getElementById('badge-notes');
     const badgeRem = document.getElementById('badge-rem');
+    const badgeCal = document.getElementById('badge-cal');
     const badgeWf = document.getElementById('badge-wf');
+
+    // Calendar DOM refs
+    const calStatusPill = document.getElementById('cal-status-pill');
+    const calLastSync = document.getElementById('cal-last-sync');
+    const calSetupCard = document.getElementById('cal-setup-card');
+    const btnCalModeIcal = document.getElementById('btn-cal-mode-ical');
+    const btnCalModeOauth = document.getElementById('btn-cal-mode-oauth');
+    const calSetupIcal = document.getElementById('cal-setup-ical');
+    const calSetupOauth = document.getElementById('cal-setup-oauth');
+    const inpCalIcal = document.getElementById('inp-cal-ical');
+    const btnCalDisconnectIcal = document.getElementById('btn-cal-disconnect-ical');
+    const inpCalClientId = document.getElementById('inp-cal-client-id');
+    const inpCalClientSecret = document.getElementById('inp-cal-client-secret');
+    const btnCalLoginOauth = document.getElementById('btn-cal-login-oauth');
+    const btnCalCancelOauth = document.getElementById('btn-cal-cancel-oauth');
+    const btnCalDisconnectOauth = document.getElementById('btn-cal-disconnect-oauth');
+    const selCalRemind = document.getElementById('sel-cal-remind');
+    const selCalSyncMin = document.getElementById('sel-cal-sync-min');
+    const selCalRange = document.getElementById('sel-cal-range');
+    const calMsg = document.getElementById('cal-msg');
+    const calCreateCard = document.getElementById('cal-create-card');
+    const inpEvTitle = document.getElementById('inp-ev-title');
+    const inpEvDate = document.getElementById('inp-ev-date');
+    const inpEvLoc = document.getElementById('inp-ev-loc');
+    const inpEvStart = document.getElementById('inp-ev-start');
+    const inpEvEnd = document.getElementById('inp-ev-end');
+    const evStartWrap = document.getElementById('ev-start-wrap');
+    const evEndWrap = document.getElementById('ev-end-wrap');
+    const chkEvAllday = document.getElementById('chk-ev-allday');
+    const chkEvMeet = document.getElementById('chk-ev-meet');
+    const calCreateMsg = document.getElementById('cal-create-msg');
+    const calEventList = document.getElementById('cal-event-list');
+    const calCountHint = document.getElementById('cal-count-hint');
+    let calSetupExpanded = null; // null = auto (open if disconnected, collapsed if connected)
+    let calSetupMode = 'ical';
+    let calPendingDeleteId = '';
 
     const ocrPreview = document.getElementById('ocr-preview');
     const ocrMeta = document.getElementById('ocr-meta');
@@ -1041,7 +1406,7 @@
     }
 
     function selectTab(tab) {
-      if (!['pomodoro', 'notes', 'reminders', 'workflow'].includes(tab)) return;
+      if (!['pomodoro', 'notes', 'reminders', 'calendar', 'workflow'].includes(tab)) return;
       activeTab = tab;
       document.querySelectorAll('.tab-btn').forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.tab === tab);
@@ -1354,6 +1719,250 @@
       }
     }
 
+    function setCalMsg(text, isErr = false) {
+      calMsg.textContent = text || '';
+      calMsg.classList.toggle('err', Boolean(isErr));
+    }
+
+    function setCalSetupMode(mode) {
+      calSetupMode = mode === 'oauth' ? 'oauth' : 'ical';
+      btnCalModeIcal.classList.toggle('active', calSetupMode === 'ical');
+      btnCalModeOauth.classList.toggle('active', calSetupMode === 'oauth');
+      calSetupIcal.classList.toggle('hidden', calSetupMode !== 'ical');
+      calSetupOauth.classList.toggle('hidden', calSetupMode !== 'oauth');
+    }
+
+    function getDayGroupLabel(ms) {
+      const d = new Date(ms);
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const target = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+      const diffDays = Math.round((target - today) / 86400000);
+      const dateStr = d.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'short' });
+      if (diffDays === 0) return `Hari Ini — ${dateStr}`;
+      if (diffDays === 1) return `Besok — ${dateStr}`;
+      return dateStr;
+    }
+
+    function renderCalendar(cal) {
+      if (!cal) return;
+      const connected = Boolean(cal.connected);
+
+      // Tab badge
+      if (connected && cal.todayCount > 0) {
+        badgeCal.textContent = String(cal.todayCount);
+        badgeCal.classList.remove('hidden', 'alert');
+      } else {
+        badgeCal.classList.add('hidden');
+      }
+
+      // Top status pill
+      calStatusPill.classList.toggle('connected', connected);
+      if (cal.mode === 'oauth') {
+        calStatusPill.textContent = `🟢 Google OAuth${cal.oauthEmail ? ` • ${cal.oauthEmail}` : ''}`;
+        calStatusPill.title = cal.oauthEmail || 'Terhubung via Google OAuth 2.0 (Baca & Tulis)';
+      } else if (cal.mode === 'ical') {
+        calStatusPill.textContent = '🟢 iCal Link (Read-Only)';
+        calStatusPill.title = cal.icalUrlMasked || 'Terhubung via URL iCal';
+      } else {
+        calStatusPill.textContent = '⚪ Belum terhubung';
+        calStatusPill.title = 'Hubungkan Google Calendar via iCal URL atau OAuth 2.0';
+      }
+
+      // Sync & last sync hint
+      const syncBtn = document.getElementById('btn-cal-sync');
+      syncBtn.disabled = !connected || Boolean(cal.syncing);
+      syncBtn.textContent = cal.syncing ? '↻ Sync...' : '↻ Sync';
+      calLastSync.textContent = cal.lastSyncAt
+        ? `Sync: ${fmtClock(cal.lastSyncAt)}`
+        : (connected ? 'Belum disinkronkan' : '');
+
+      // Auto show/collapse setup drawer
+      const showSetup = calSetupExpanded === null ? !connected : calSetupExpanded;
+      calSetupCard.classList.toggle('hidden', !showSetup);
+
+      // Fill settings inputs when not focused
+      if (document.activeElement !== inpCalClientId && cal.oauthClientId && !inpCalClientId.value) {
+        inpCalClientId.value = cal.oauthClientId;
+      }
+      if (cal.icalConfigured && !inpCalIcal.placeholder.includes('Tersimpan')) {
+        inpCalIcal.placeholder = `Tersimpan: ${cal.icalUrlMasked} (tempel baru untuk ganti)`;
+      }
+      btnCalDisconnectIcal.classList.toggle('hidden', !cal.icalConfigured);
+      btnCalDisconnectOauth.classList.toggle('hidden', cal.mode !== 'oauth');
+      btnCalLoginOauth.disabled = Boolean(cal.oauthPending);
+      btnCalLoginOauth.textContent = cal.oauthPending ? '⏳ Menunggu browser...' : '🔐 Login dengan Google';
+      btnCalCancelOauth.classList.toggle('hidden', !cal.oauthPending);
+
+      if (document.activeElement !== selCalRemind) {
+        selCalRemind.value = String(cal.remindBeforeMin ?? 10);
+      }
+      if (document.activeElement !== selCalSyncMin) {
+        selCalSyncMin.value = String(cal.autoSyncMin ?? 5);
+      }
+      if (document.activeElement !== selCalRange) {
+        const rd = String(cal.rangeDays ?? 60);
+        if ([...selCalRange.options].some((o) => o.value === rd)) {
+          selCalRange.value = rd;
+        }
+      }
+
+      if (cal.lastError) {
+        setCalMsg(cal.lastError, true);
+      }
+
+      // Render events grouped by day
+      const events = Array.isArray(cal.events) ? cal.events : [];
+      calCountHint.textContent = connected
+        ? (events.length > 0 ? `${events.length} acara` : 'Kosong')
+        : '';
+      calEventList.textContent = '';
+
+      if (!connected) {
+        const empty = document.createElement('div');
+        empty.className = 'cal-empty';
+        empty.textContent = 'Hubungkan Google Calendar di atas (URL iCal instan atau Google OAuth 2.0) agar Miku bisa menampilkan jadwal & mengingatkan sebelum meeting.';
+        calEventList.appendChild(empty);
+        return;
+      }
+
+      if (events.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'cal-empty';
+        const rangeLabel = cal.rangeDays === 365 ? '1 tahun' : `${cal.rangeDays || 60} hari`;
+        empty.textContent = `Tidak ada jadwal dalam ${rangeLabel} ke depan. Santai dulu atau klik "+ Acara" ✨`;
+        calEventList.appendChild(empty);
+        return;
+      }
+
+      const nowMs = Date.now();
+      const groups = new Map();
+      for (const ev of events) {
+        const d = new Date(ev.startMs);
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        if (!groups.has(key)) groups.set(key, { label: getDayGroupLabel(ev.startMs), items: [] });
+        groups.get(key).items.push(ev);
+      }
+
+      for (const group of groups.values()) {
+        const grpEl = document.createElement('div');
+        grpEl.className = 'cal-day-group';
+
+        const hdr = document.createElement('div');
+        hdr.className = 'cal-day-hdr';
+        hdr.textContent = group.label;
+        grpEl.appendChild(hdr);
+
+        for (const ev of group.items) {
+          const isOngoing = !ev.allDay && ev.startMs <= nowMs && ev.endMs > nowMs;
+          const isSoon = !ev.allDay && ev.startMs > nowMs && ev.startMs - nowMs <= 30 * 60000;
+
+          const card = document.createElement('div');
+          card.className = `cal-event-card${isOngoing ? ' ongoing' : (isSoon ? ' soon' : '')}`;
+
+          const main = document.createElement('div');
+          main.className = 'cal-ev-main';
+
+          const timeRow = document.createElement('div');
+          timeRow.className = 'cal-ev-time';
+          const timeText = document.createElement('span');
+          timeText.textContent = ev.allDay ? 'Seharian' : `${fmtClock(ev.startMs)} – ${fmtClock(ev.endMs)}`;
+          timeRow.appendChild(timeText);
+
+          if (isOngoing) {
+            const pill = document.createElement('span');
+            pill.className = 'cal-ev-pill live';
+            pill.textContent = '● Berlangsung';
+            timeRow.appendChild(pill);
+          } else if (!ev.allDay && ev.startMs > nowMs && ev.startMs - nowMs <= 12 * 3600000) {
+            const pill = document.createElement('span');
+            pill.className = 'cal-ev-pill';
+            pill.textContent = fmtCountdown(ev.startMs);
+            timeRow.appendChild(pill);
+          }
+
+          const titleEl = document.createElement('div');
+          titleEl.className = 'cal-ev-title';
+          titleEl.textContent = ev.title;
+
+          main.appendChild(timeRow);
+          main.appendChild(titleEl);
+
+          if (ev.location) {
+            const locEl = document.createElement('div');
+            locEl.className = 'cal-ev-loc';
+            locEl.textContent = `📍 ${ev.location}`;
+            locEl.title = ev.location;
+            main.appendChild(locEl);
+          }
+
+          const acts = document.createElement('div');
+          acts.className = 'cal-ev-actions';
+
+          if (ev.meetLink) {
+            const joinBtn = document.createElement('button');
+            joinBtn.type = 'button';
+            joinBtn.className = 'btn btn-sm btn-primary';
+            joinBtn.textContent = '🎥 Join';
+            joinBtn.title = `Buka meeting: ${ev.meetLink}`;
+            joinBtn.addEventListener('click', () => window.mikuAPI.calOpenUrl(ev.meetLink));
+            acts.appendChild(joinBtn);
+          }
+
+          const notulenBtn = document.createElement('button');
+          notulenBtn.type = 'button';
+          notulenBtn.className = 'btn btn-sm';
+          notulenBtn.textContent = '🎙️';
+          notulenBtn.title = 'Buka Meeting Notulen Miku';
+          notulenBtn.addEventListener('click', () => window.mikuAPI.openNotulen());
+          acts.appendChild(notulenBtn);
+
+          if (ev.htmlLink) {
+            const extBtn = document.createElement('button');
+            extBtn.type = 'button';
+            extBtn.className = 'btn btn-sm';
+            extBtn.textContent = '↗';
+            extBtn.title = 'Buka di Google Calendar';
+            extBtn.addEventListener('click', () => window.mikuAPI.calOpenUrl(ev.htmlLink));
+            acts.appendChild(extBtn);
+          }
+
+          if (cal.canWrite && ev.source === 'oauth') {
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'icon-del';
+            const armed = calPendingDeleteId === ev.id;
+            delBtn.textContent = armed ? 'Hapus?' : '✕';
+            delBtn.title = armed ? 'Klik lagi untuk konfirmasi hapus dari Google Calendar' : 'Hapus acara dari Google Calendar';
+            delBtn.addEventListener('click', async () => {
+              if (calPendingDeleteId !== ev.id) {
+                calPendingDeleteId = ev.id;
+                renderCalendar(hubState && hubState.calendar);
+                setTimeout(() => {
+                  if (calPendingDeleteId === ev.id) {
+                    calPendingDeleteId = '';
+                    renderCalendar(hubState && hubState.calendar);
+                  }
+                }, 4000);
+                return;
+              }
+              calPendingDeleteId = '';
+              setCalMsg('Menghapus acara...');
+              const res = await window.mikuAPI.calDeleteEvent(ev.id);
+              setCalMsg(res && res.ok ? '✓ Acara dihapus dari Google Calendar.' : ((res && res.error) || 'Gagal menghapus acara.'), !(res && res.ok));
+            });
+            acts.appendChild(delBtn);
+          }
+
+          card.appendChild(main);
+          card.appendChild(acts);
+          grpEl.appendChild(card);
+        }
+
+        calEventList.appendChild(grpEl);
+      }
+    }
+
     function applyHubState(state) {
       if (!state) return;
       hubState = state;
@@ -1363,6 +1972,7 @@
       renderPomodoro(state.pomodoro);
       renderNotes(state);
       renderReminders(state.reminders);
+      renderCalendar(state.calendar);
       renderWorkflow(state);
     }
 
@@ -1506,6 +2116,183 @@
       window.mikuAPI.hubClearDoneReminders();
     });
 
+    // Google Calendar bindings
+    btnCalModeIcal.addEventListener('click', () => setCalSetupMode('ical'));
+    btnCalModeOauth.addEventListener('click', () => setCalSetupMode('oauth'));
+
+    document.getElementById('btn-cal-setup-toggle').addEventListener('click', () => {
+      const currentlyHidden = calSetupCard.classList.contains('hidden');
+      calSetupExpanded = currentlyHidden;
+      calSetupCard.classList.toggle('hidden', !currentlyHidden);
+    });
+
+    document.getElementById('btn-cal-sync').addEventListener('click', async () => {
+      setCalMsg('Menyinkronkan Google Calendar...');
+      const res = await window.mikuAPI.calSync();
+      setCalMsg(
+        res && res.ok ? `✓ Sinkronisasi selesai (${res.count || 0} acara)` : ((res && res.error) || 'Gagal sinkronisasi.'),
+        !(res && res.ok)
+      );
+    });
+
+    document.getElementById('btn-cal-open-gcal-settings').addEventListener('click', () => {
+      window.mikuAPI.calOpenUrl('https://calendar.google.com/calendar/u/0/r/settings');
+    });
+    document.getElementById('btn-cal-open-console').addEventListener('click', () => {
+      window.mikuAPI.calOpenUrl('https://console.cloud.google.com/apis/credentials');
+    });
+
+    document.getElementById('btn-cal-save-ical').addEventListener('click', async () => {
+      const url = inpCalIcal.value.trim();
+      setCalMsg('Menghubungkan & memuat jadwal iCal...');
+      const res = await window.mikuAPI.calSaveIcal({
+        icalUrl: url,
+        remindBeforeMin: Number(selCalRemind.value),
+      });
+      if (res && res.ok) {
+        inpCalIcal.value = '';
+        calSetupExpanded = false;
+        setCalMsg(`✓ Google Calendar terhubung (${res.count || 0} acara dimuat)!`);
+      } else {
+        setCalMsg((res && res.error) || 'Gagal menghubungkan URL iCal.', true);
+      }
+    });
+
+    btnCalDisconnectIcal.addEventListener('click', async () => {
+      await window.mikuAPI.calDisconnectIcal();
+      inpCalIcal.placeholder = 'https://calendar.google.com/calendar/ical/.../basic.ics';
+      setCalMsg('Koneksi iCal diputuskan.');
+    });
+
+    document.getElementById('btn-cal-import-json').addEventListener('click', async () => {
+      const res = await window.mikuAPI.calImportOAuthJson();
+      if (res && res.canceled) return;
+      if (res && res.ok) {
+        inpCalClientId.value = res.clientId || '';
+        inpCalClientSecret.value = res.clientSecret || '';
+        const warn = res.clientType === 'web'
+          ? ' (Catatan: disarankan tipe Desktop app agar redirect 127.0.0.1 otomatis diizinkan)'
+          : '';
+        setCalMsg(`✓ File JSON dimuat! Klik "Login dengan Google".${warn}`);
+      } else {
+        setCalMsg((res && res.error) || 'Gagal membaca file JSON.', true);
+      }
+    });
+
+    btnCalLoginOauth.addEventListener('click', async () => {
+      setCalMsg('Membuka browser untuk login Google Calendar...');
+      const res = await window.mikuAPI.calStartOAuth({
+        clientId: inpCalClientId.value.trim(),
+        clientSecret: inpCalClientSecret.value.trim(),
+      });
+      if (res && res.ok) {
+        calSetupExpanded = false;
+        setCalMsg(`✓ Terhubung sebagai ${res.email || 'Akun Google'}!`);
+      } else {
+        setCalMsg((res && res.error) || 'Login Google gagal atau dibatalkan.', true);
+      }
+    });
+
+    btnCalCancelOauth.addEventListener('click', async () => {
+      await window.mikuAPI.calCancelOAuth();
+      setCalMsg('Login Google dibatalkan.');
+    });
+
+    btnCalDisconnectOauth.addEventListener('click', async () => {
+      await window.mikuAPI.calDisconnectOAuth();
+      setCalMsg('Akun Google Calendar telah logout.');
+    });
+
+    selCalRemind.addEventListener('change', async () => {
+      await window.mikuAPI.calUpdateSettings({ remindBeforeMin: Number(selCalRemind.value) });
+      setCalMsg('✓ Pengaturan pengingat kalender tersimpan.');
+    });
+    selCalSyncMin.addEventListener('change', async () => {
+      await window.mikuAPI.calUpdateSettings({ autoSyncMin: Number(selCalSyncMin.value) });
+      setCalMsg('✓ Interval sinkronisasi diperbarui.');
+    });
+    selCalRange.addEventListener('change', async () => {
+      setCalMsg('Memuat jadwal...');
+      const res = await window.mikuAPI.calUpdateSettings({ rangeDays: Number(selCalRange.value) });
+      if (res && res.snapshot && hubState) {
+        hubState.calendar = res.snapshot;
+        renderCalendar(res.snapshot);
+      }
+      setCalMsg(
+        res && res.ok ? `✓ Jadwal diperbarui (${res.count ?? (res.snapshot && res.snapshot.events ? res.snapshot.events.length : 0)} acara)` : ((res && res.error) || ''),
+        !(res && res.ok)
+      );
+    });
+
+    // Create Event form
+    document.getElementById('btn-cal-new').addEventListener('click', () => {
+      const cal = hubState && hubState.calendar;
+      if (!cal || !cal.canWrite) {
+        window.mikuAPI.calOpenUrl('https://calendar.google.com/calendar/u/0/r/eventedit');
+        return;
+      }
+      const isHidden = calCreateCard.classList.contains('hidden');
+      calCreateCard.classList.toggle('hidden', !isHidden);
+      if (isHidden) {
+        const now = new Date();
+        const yyyy = now.getFullYear();
+        const mm = String(now.getMonth() + 1).padStart(2, '0');
+        const dd = String(now.getDate()).padStart(2, '0');
+        if (!inpEvDate.value) inpEvDate.value = `${yyyy}-${mm}-${dd}`;
+        const nextH = (now.getHours() + 1) % 24;
+        const endH = (nextH + 1) % 24;
+        inpEvStart.value = `${String(nextH).padStart(2, '0')}:00`;
+        inpEvEnd.value = `${String(endH).padStart(2, '0')}:00`;
+        calCreateMsg.textContent = '';
+        inpEvTitle.focus();
+      }
+    });
+    document.getElementById('btn-cal-create-close').addEventListener('click', () => {
+      calCreateCard.classList.add('hidden');
+    });
+    chkEvAllday.addEventListener('change', () => {
+      const dis = chkEvAllday.checked;
+      evStartWrap.classList.toggle('hidden', dis);
+      evEndWrap.classList.toggle('hidden', dis);
+    });
+    const btnCalCreateSave = document.getElementById('btn-cal-create-save');
+    btnCalCreateSave.addEventListener('click', async () => {
+      if (btnCalCreateSave.disabled) return;
+      btnCalCreateSave.disabled = true;
+      calCreateMsg.classList.remove('err');
+      calCreateMsg.textContent = 'Menyimpan ke Google Calendar...';
+      try {
+        const res = await window.mikuAPI.calCreateEvent({
+          title: inpEvTitle.value.trim(),
+          date: inpEvDate.value,
+          startTime: inpEvStart.value,
+          endTime: inpEvEnd.value,
+          allDay: chkEvAllday.checked,
+          location: inpEvLoc.value.trim(),
+          addGoogleMeet: chkEvMeet.checked,
+        });
+        if (res && res.ok) {
+          inpEvTitle.value = '';
+          inpEvLoc.value = '';
+          chkEvAllday.checked = false;
+          evStartWrap.classList.remove('hidden');
+          evEndWrap.classList.remove('hidden');
+          chkEvMeet.checked = false;
+          calCreateCard.classList.add('hidden');
+          if (res.snapshot && hubState) {
+            hubState.calendar = res.snapshot;
+            renderCalendar(res.snapshot);
+          }
+          setCalMsg(res.note ? `✓ Acara ditambahkan! ${res.note}` : '✓ Acara baru berhasil ditambahkan ke Google Calendar!');
+        } else {
+          calCreateMsg.classList.add('err');
+          calCreateMsg.textContent = (res && res.error) || 'Gagal menyimpan acara.';
+        }
+      } finally {
+        btnCalCreateSave.disabled = false;
+      }
+    });
+
     // Workflow & OCR bindings
     document.getElementById('btn-snip-ocr').addEventListener('click', () => {
       window.mikuAPI.startSnip('ocr');
@@ -1554,10 +2341,17 @@
       if (e.key === 'Enter') submitSavePreset();
     });
 
-    // Refresh countdown text every second while Reminders tab is open
+    // Refresh countdown text while Reminders or Calendar tab is open
+    let calTickCounter = 0;
     setInterval(() => {
       if (activeTab === 'reminders' && hubState && hubState.reminders) {
         renderReminders(hubState.reminders);
+      } else if (activeTab === 'calendar' && hubState && hubState.calendar) {
+        calTickCounter += 1;
+        if (calTickCounter >= 15) {
+          calTickCounter = 0;
+          renderCalendar(hubState.calendar);
+        }
       }
     }, 1000);
 

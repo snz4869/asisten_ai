@@ -75,6 +75,19 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   hubDeleteReminder: (id) => ipcRenderer.invoke('hub:reminder-delete', id),
   hubClearDoneReminders: () => ipcRenderer.invoke('hub:reminder-clear-done'),
 
+  // Google Calendar (Hybrid iCal URL + OAuth 2.0)
+  calSaveIcal: (payload) => ipcRenderer.invoke('calendar:save-ical', payload || {}),
+  calDisconnectIcal: () => ipcRenderer.invoke('calendar:disconnect-ical'),
+  calImportOAuthJson: () => ipcRenderer.invoke('calendar:import-oauth-json'),
+  calStartOAuth: (payload) => ipcRenderer.invoke('calendar:start-oauth', payload || {}),
+  calCancelOAuth: () => ipcRenderer.invoke('calendar:cancel-oauth'),
+  calDisconnectOAuth: () => ipcRenderer.invoke('calendar:disconnect-oauth'),
+  calUpdateSettings: (payload) => ipcRenderer.invoke('calendar:update-settings', payload || {}),
+  calSync: () => ipcRenderer.invoke('calendar:sync'),
+  calCreateEvent: (payload) => ipcRenderer.invoke('calendar:create-event', payload || {}),
+  calDeleteEvent: (id) => ipcRenderer.invoke('calendar:delete-event', id),
+  calOpenUrl: (url) => ipcRenderer.invoke('calendar:open-url', url),
+
   // Quick Snip + OCR Offline & Windows Workflow / Privacy
   startSnip: (defaultMode) => ipcRenderer.send('snip:start', defaultMode || 'ocr'),
   submitSnipSelection: (payload) => ipcRenderer.send('snip:submit', payload),

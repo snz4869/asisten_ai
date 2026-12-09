@@ -17,6 +17,7 @@ const {
   Notification,
   session,
   desktopCapturer,
+  safeStorage,
 } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
@@ -39,6 +40,11 @@ const { CompanionManager } = require('./companion-manager');
 const { captureScreenRegion, cropAndOcr } = require('./snip-ocr');
 const { captureDesktopWindows, applyWindowPreset } = require('./windows-workflow');
 const { MeetingNotulenManager } = require('./meeting-notulen');
+const {
+  GoogleCalendarManager,
+  parseOAuthClientJson,
+  isValidHttpUrl,
+} = require('./google-calendar');
 const {
   getGitChanges,
   getFileDiff,
@@ -113,6 +119,7 @@ let changesWin = null;
 let hubWin = null;
 let notulenWin = null;
 let notulenManager = null;
+let calendarManager = null;
 let snipWin = null;
 let tray = null;
 let watcher = null;
@@ -1359,6 +1366,7 @@ function getEnrichedHubState() {
       privacyMode: Boolean(privacyMode),
       keepAwake: isKeepAwakeActive(),
     },
+    calendar: calendarManager ? calendarManager.getSnapshot() : null,
   };
 }
 
@@ -1409,10 +1417,10 @@ function openHubWindow({ tab = '' } = {}) {
   }
 
   hubWin = new BrowserWindow({
-    width: 470,
-    height: 610,
-    minWidth: 400,
-    minHeight: 480,
+    width: 520,
+    height: 630,
+    minWidth: 440,
+    minHeight: 490,
     resizable: true,
     frame: false,
     backgroundColor: '#131632',
@@ -1902,7 +1910,12 @@ function startCompanionManager() {
       if (kind === 'idle-nudge') {
         emitMascotEvent({ type: 'idle-nudge', text, sound: false });
       } else {
-        emitMascotEvent({ type: 'greeting', text });
+        let finalText = text;
+        if (kind === 'greeting' && calendarManager) {
+          const calSummary = calendarManager.getGreetingSummary();
+          if (calSummary) finalText = `${text}\n${calSummary}`;
+        }
+        emitMascotEvent({ type: 'greeting', text: finalText });
       }
     },
   });
@@ -1922,6 +1935,42 @@ function startCompanionManager() {
       // ignore
     }
   }, 5000);
+}
+
+function startCalendarManager() {
+  if (calendarManager) calendarManager.stop();
+  calendarManager = new GoogleCalendarManager({
+    userDataDir: app.getPath('userData'),
+    safeStorage,
+    openExternal: (url) => {
+      if (isValidHttpUrl(url)) shell.openExternal(url).catch(() => {});
+    },
+    onChange: () => {
+      pushHubState();
+      refreshTrayMenu();
+    },
+    onEventAlert: (ev, minutesLeft) => {
+      const { assistantName } = getActiveThemeInfo();
+      const clock = `${String(new Date(ev.startMs).getHours()).padStart(2, '0')}:${String(new Date(ev.startMs).getMinutes()).padStart(2, '0')}`;
+      const whenTxt = minutesLeft <= 0 ? 'dimulai sekarang' : `dalam ${minutesLeft} menit (${clock})`;
+      const text = `📅 ${ev.title} — ${whenTxt}`;
+      if (!privacyMode && mascotWin && !mascotWin.isDestroyed() && mascotWin.isVisible()) {
+        try { mascotWin.moveTop(); } catch (_) {}
+      }
+      emitMascotEvent({
+        type: 'calendar-alert',
+        text,
+        meetLink: ev.meetLink || '',
+        eventId: ev.id,
+      });
+      showDesktopNotification({
+        title: `${assistantName} — Google Calendar`,
+        body: text,
+        onClickTab: 'calendar',
+      });
+    },
+  });
+  calendarManager.start();
 }
 
 function startAgyWatcher() {
@@ -2157,11 +2206,17 @@ function buildMenuTemplate() {
   const pendingChanges = lastChangesSummary && lastChangesSummary.isRepo ? lastChangesSummary.totalCount : 0;
   const pomoSnap = companion ? companion.getPomodoroSnapshot() : null;
   const hubSnap = companion ? companion.getHubSnapshot(getMiniCmdCwd()) : null;
+  const calSnap = calendarManager ? calendarManager.getSnapshot() : null;
   const savedPresets = (hubSnap && Array.isArray(hubSnap.windowPresets)) ? hubSnap.windowPresets : [];
   const { assistantName } = getActiveThemeInfo();
   const pomoMenuLabel = pomoSnap && pomoSnap.status !== 'idle'
     ? `Pomodoro (${pomoSnap.status === 'paused' ? 'Jeda ' : ''}${String(Math.floor(pomoSnap.remainingSec / 60)).padStart(2, '0')}:${String(pomoSnap.remainingSec % 60).padStart(2, '0')})`
     : 'Pomodoro';
+  const calMenuLabel = calSnap && calSnap.connected
+    ? (calSnap.todayCount > 0
+      ? `📅 Google Calendar — ${calSnap.todayCount} jadwal hari ini (Ctrl+Shift+K)`
+      : '📅 Google Calendar — Terhubung (Ctrl+Shift+K)')
+    : '📅 Google Calendar (Ctrl+Shift+K)';
 
   return [
     {
@@ -2182,6 +2237,10 @@ function buildMenuTemplate() {
     {
       label: 'Companion Hub: Pomodoro, Note & Tools (Ctrl+Shift+H)',
       click: () => openHubWindow(),
+    },
+    {
+      label: calMenuLabel,
+      click: () => openHubWindow({ tab: 'calendar' }),
     },
     {
       label: '🎙️ Notulen Meeting: Rekam & Rangkum (Ctrl+Shift+L)',
@@ -3143,6 +3202,59 @@ function setupIPC() {
     companion ? companion.clearDoneReminders() : { ok: false }
   ));
 
+  // Google Calendar IPC (Hybrid iCal URL + OAuth 2.0)
+  ipcMain.handle('calendar:save-ical', (_, payload) => (
+    calendarManager ? calendarManager.saveIcalUrl(payload || {}) : { ok: false, error: 'Calendar belum siap.' }
+  ));
+  ipcMain.handle('calendar:disconnect-ical', () => (
+    calendarManager ? calendarManager.disconnectIcal() : { ok: false }
+  ));
+  ipcMain.handle('calendar:import-oauth-json', async () => {
+    const parentWin = (hubWin && !hubWin.isDestroyed()) ? hubWin : null;
+    const res = await dialog.showOpenDialog(parentWin, {
+      title: 'Pilih File client_secret_*.json dari Google Cloud Console',
+      properties: ['openFile'],
+      filters: [{ name: 'Google OAuth JSON', extensions: ['json'] }],
+    });
+    if (res.canceled || !res.filePaths || !res.filePaths[0]) {
+      return { ok: false, canceled: true };
+    }
+    try {
+      const raw = fs.readFileSync(res.filePaths[0], 'utf8');
+      const parsed = parseOAuthClientJson(raw);
+      return { ok: true, ...parsed };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Gagal membaca file OAuth JSON.' };
+    }
+  });
+  ipcMain.handle('calendar:start-oauth', (_, payload) => (
+    calendarManager ? calendarManager.startOAuth(payload || {}) : { ok: false, error: 'Calendar belum siap.' }
+  ));
+  ipcMain.handle('calendar:cancel-oauth', () => {
+    if (calendarManager) calendarManager.cancelOAuth();
+    return { ok: true };
+  });
+  ipcMain.handle('calendar:disconnect-oauth', () => (
+    calendarManager ? calendarManager.disconnectOAuth() : { ok: false }
+  ));
+  ipcMain.handle('calendar:update-settings', (_, payload) => (
+    calendarManager ? calendarManager.updateSettings(payload || {}) : { ok: false }
+  ));
+  ipcMain.handle('calendar:sync', () => (
+    calendarManager ? calendarManager.syncEvents() : { ok: false, error: 'Calendar belum siap.' }
+  ));
+  ipcMain.handle('calendar:create-event', (_, payload) => (
+    calendarManager ? calendarManager.createEvent(payload || {}) : { ok: false, error: 'Calendar belum siap.' }
+  ));
+  ipcMain.handle('calendar:delete-event', (_, eventId) => (
+    calendarManager ? calendarManager.deleteEvent(eventId) : { ok: false, error: 'Calendar belum siap.' }
+  ));
+  ipcMain.handle('calendar:open-url', (_, url) => {
+    if (!isValidHttpUrl(url)) return { ok: false, error: 'URL tidak valid.' };
+    shell.openExternal(String(url).trim()).catch(() => {});
+    return { ok: true };
+  });
+
   // Quick Snip + OCR Offline & Workflow IPC
   ipcMain.on('snip:start', (_, defaultMode) => {
     startQuickSnip(defaultMode || 'ocr');
@@ -3311,6 +3423,7 @@ app.whenReady().then(() => {
   createTray(trayIcon);
   startAgyWatcher();
   startCompanionManager();
+  startCalendarManager();
   startCursorTracking();
   recordKnownGoodAppCommit({ forceIfEmpty: true });
 
@@ -3360,6 +3473,9 @@ app.whenReady().then(() => {
     });
     globalShortcut.register('CommandOrControl+Shift+N', () => {
       toggleHubWindow('notes');
+    });
+    globalShortcut.register('CommandOrControl+Shift+K', () => {
+      toggleHubWindow('calendar');
     });
     globalShortcut.register('CommandOrControl+Shift+O', () => {
       startQuickSnip('ocr');
@@ -3437,6 +3553,7 @@ app.on('will-quit', () => {
     try { notulenManager.stopRecording(); } catch (_) {}
     try { notulenManager.cancelProcessing(); } catch (_) {}
   }
+  if (calendarManager) calendarManager.stop();
   if (companion) companion.stop();
   if (watcher) watcher.stop();
   if (miniCmd) miniCmd.dispose();
