@@ -1,0 +1,47 @@
+{
+	"Type": "Live2D Expression",
+	"FadeInTime": 0.45,
+	"FadeOutTime": 0.45,
+	"Parameters": [
+		{
+			"Id": "ParamCheek",
+			"Value": 0.85,
+			"Blend": "Add"
+		},
+		{
+			"Id": "ParamEyeLForm",
+			"Value": 0.75,
+			"Blend": "Add"
+		},
+		{
+			"Id": "ParamEyeRForm",
+			"Value": 0.75,
+			"Blend": "Add"
+		},
+		{
+			"Id": "ParamBrowLAngle",
+			"Value": -0.45,
+			"Blend": "Add"
+		},
+		{
+			"Id": "ParamBrowRAngle",
+			"Value": -0.45,
+			"Blend": "Add"
+		},
+		{
+			"Id": "ParamMouthUp",
+			"Value": -0.8,
+			"Blend": "Add"
+		},
+		{
+			"Id": "ParamMouthAngry",
+			"Value": 1,
+			"Blend": "Add"
+		},
+		{
+			"Id": "ParamMouthAngryLine",
+			"Value": 1,
+			"Blend": "Add"
+		}
+	]
+}

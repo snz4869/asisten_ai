@@ -40,6 +40,22 @@
 			{
 				"Name": "exp_08",
 				"File": "expressions/exp_08.exp3.json"
+			},
+			{
+				"Name": "exp_shy",
+				"File": "expressions/exp_shy.exp3.json"
+			},
+			{
+				"Name": "exp_pout",
+				"File": "expressions/exp_pout.exp3.json"
+			},
+			{
+				"Name": "exp_sleepy",
+				"File": "expressions/exp_sleepy.exp3.json"
+			},
+			{
+				"Name": "exp_sparkle",
+				"File": "expressions/exp_sparkle.exp3.json"
 			}
 		],
 		"Motions": {
@@ -69,6 +85,26 @@
 				},
 				{
 					"File": "motions/special_03.motion3.json"
+				}
+			],
+			"Wave": [
+				{
+					"File": "motions/custom_wave.motion3.json"
+				}
+			],
+			"Nod": [
+				{
+					"File": "motions/custom_nod.motion3.json"
+				}
+			],
+			"Dance": [
+				{
+					"File": "motions/custom_dance.motion3.json"
+				}
+			],
+			"Sleepy": [
+				{
+					"File": "motions/custom_sleepy.motion3.json"
 				}
 			]
 		}

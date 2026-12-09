@@ -496,6 +496,10 @@
     let voiceFallbackSpeaking = false;
     let voiceMouthSmoothed = 0;
     let voiceRunId = 0;
+    let ambientMood = 'normal'; // 'normal' | 'sleepy'
+    let sleepyBlend = 0;
+    let sleepyPhase = 0;
+    let lastSleepyZzzMs = 0;
 
     function playChime(kind) {
       if (!notifySoundEnabled) return;
@@ -1169,7 +1173,7 @@
       const groups = Object.keys(motions);
       const ordered = [
         ...groups.filter((g) => /tap|body|react/i.test(g)),
-        ...groups.filter((g) => !/idle/i.test(g) && !/tap|body|react/i.test(g)),
+        ...groups.filter((g) => !/^(idle|wave|nod|dance|sleepy)$/i.test(g) && !/tap|body|react/i.test(g)),
       ];
       const entries = [];
       for (const group of ordered) {
@@ -1181,7 +1185,7 @@
       return entries;
     }
 
-    function triggerSpecialReaction({ expr = 'exp_03', fallbackIdx = 2, motionIdx = 3, durationMs = 3000 } = {}) {
+    function triggerSpecialReaction({ expr = 'exp_03', fallbackIdx = 2, motionIdx = 3, motionGroup = '', durationMs = 3000 } = {}) {
       if (activeMode !== 'live2d' || !live2dModel) return;
       try {
         const defs = (live2dModel.internalModel && live2dModel.internalModel.settings) || {};
@@ -1194,7 +1198,9 @@
         } else if (exprs.length > 0) {
           live2dModel.expression(fallbackIdx % exprs.length);
         }
-        if (reactMotions.length > 0) {
+        if (motionGroup && defs.motions && Array.isArray(defs.motions[motionGroup]) && defs.motions[motionGroup].length > 0) {
+          live2dModel.motion(motionGroup, motionIdx % defs.motions[motionGroup].length, PIXI.live2d.MotionPriority.FORCE);
+        } else if (reactMotions.length > 0) {
           const picked = reactMotions[motionIdx % reactMotions.length];
           live2dModel.motion(picked.group, picked.index, PIXI.live2d.MotionPriority.FORCE);
         }
@@ -1339,6 +1345,28 @@
           if (voiceMouthSmoothed <= 0.005) voiceMouthSmoothed = 0;
           try { core.setParameterValueById('ParamA', voiceMouthSmoothed); } catch (_) {}
           try { core.setParameterValueById('ParamMouthOpenY', voiceMouthSmoothed); } catch (_) {}
+        }
+
+        // Contextual ambient sleepy animation (late night >= 22:00 or AFK >= 3 min while idle)
+        const wantSleepy = ambientMood === 'sleepy' && currentState === 'idle' && !voicePlaying && !voiceFallbackSpeaking;
+        const targetBlend = wantSleepy ? 1 : 0;
+        sleepyBlend += (targetBlend - sleepyBlend) * Math.min(1, delta * 0.045);
+        if (sleepyBlend > 0.01) {
+          sleepyPhase += delta * 0.022;
+          const nodWave = Math.sin(sleepyPhase);
+          const eyeDrop = 0.28 + 0.16 * (0.5 + 0.5 * Math.cos(sleepyPhase * 0.85));
+          const eyeOpen = 1 - sleepyBlend * (1 - eyeDrop);
+          try { core.setParameterValueById('ParamEyeLOpen', eyeOpen); } catch (_) {}
+          try { core.setParameterValueById('ParamEyeROpen', eyeOpen); } catch (_) {}
+          try { core.setParameterValueById('ParamAngleY', -11 * sleepyBlend + nodWave * 4.5 * sleepyBlend); } catch (_) {}
+          try { core.setParameterValueById('ParamAngleZ', Math.sin(sleepyPhase * 0.6) * 7.5 * sleepyBlend); } catch (_) {}
+          try { core.setParameterValueById('ParamBreath', 0.5 + 0.5 * Math.sin(sleepyPhase * 1.1)); } catch (_) {}
+
+          const nowMs = Date.now();
+          if (wantSleepy && sleepyBlend > 0.75 && nowMs - lastSleepyZzzMs > 7500) {
+            lastSleepyZzzMs = nowMs;
+            spawnParticles(['💤', '🌙'], 2);
+          }
         }
       });
 
@@ -1591,9 +1619,15 @@
         }
         return;
       }
+      if (evt.type === 'ambient-mood') {
+        ambientMood = evt.mood === 'sleepy' ? 'sleepy' : 'normal';
+        return;
+      }
       if (evt.type === 'done') {
         if (evt.sound !== false) playChime('done');
         const showDoneUi = () => {
+          triggerSpecialReaction({ expr: 'exp_04', fallbackIdx: 3, motionIdx: 5, durationMs: 5500 });
+          spawnParticles(['🐇', '✨', '✦', '♪'], 6);
           if (notifyBubbleEnabled && evt.text) {
             showMascotToast(evt.text, { kind: 'info', durationMs: 5200, action: 'open-cmd' });
           }
@@ -1606,6 +1640,7 @@
       } else if (evt.type === 'ask') {
         if (evt.sound !== false) playChime('ask');
         const showAskUi = () => {
+          triggerSpecialReaction({ expr: 'exp_07', fallbackIdx: 6, motionIdx: 1, durationMs: 4200 });
           if (notifyBubbleEnabled && evt.text) {
             showMascotToast(evt.text, { kind: 'ask', durationMs: 7000, action: 'open-cmd' });
           }
@@ -1615,17 +1650,20 @@
         } else {
           showAskUi();
         }
-      } else if (evt.type === 'token-warn') {
+      } else if (evt.type === 'token-warn' || evt.type === 'error') {
         if (evt.sound !== false) playChime('warn');
-        triggerSpecialReaction({ expr: 'exp_08', fallbackIdx: 7, motionIdx: 2, durationMs: 3600 });
+        // Funny failed-magic explosion + ink splash + cute pout (special_02 = index 4)
+        triggerSpecialReaction({ expr: 'exp_08', fallbackIdx: 7, motionIdx: 4, durationMs: 5600 });
+        spawnParticles(['💢', '💥', '⚡'], 5);
         if (notifyBubbleEnabled && evt.text) {
-          showMascotToast(evt.text, { kind: 'warn', durationMs: 7500, action: 'send-compact' });
+          showMascotToast(evt.text, { kind: 'warn', durationMs: 7500, action: evt.type === 'token-warn' ? 'send-compact' : 'open-cmd' });
         }
       } else if (evt.type === 'celebrate') {
         if (evt.sound !== false) playChime('celebrate');
         const showCelebrateUi = () => {
-          triggerSpecialReaction({ expr: 'exp_03', fallbackIdx: 2, motionIdx: 4, durationMs: 4200 });
-          spawnParticles(['✦', '✨', '★', '♪'], 6);
+          // Magic Rabbit + Sparkling eyes celebration (special_03 = index 5)
+          triggerSpecialReaction({ expr: 'exp_04', fallbackIdx: 3, motionIdx: 5, durationMs: 6500 });
+          spawnParticles(['🐇', '✦', '✨', '★', '♪'], 7);
           if (notifyBubbleEnabled && evt.text) {
             showMascotToast(evt.text, { kind: 'celebrate', durationMs: 5000, action: 'open-cmd' });
           }
@@ -1638,8 +1676,9 @@
       } else if (evt.type === 'pomodoro-done') {
         if (evt.sound !== false) playChime('celebrate');
         const showPomoUi = () => {
-          triggerSpecialReaction({ expr: 'exp_03', fallbackIdx: 2, motionIdx: 4, durationMs: 4500 });
-          spawnParticles(['🍅', '✨', '♪', '✦'], 6);
+          // Healing Heart Magic + Warm happy smile (special_01 = index 3)
+          triggerSpecialReaction({ expr: 'exp_02', fallbackIdx: 1, motionIdx: 3, durationMs: 6500 });
+          spawnParticles(['💚', '♥', '🍅', '✨'], 7);
           if (notifyBubbleEnabled && evt.text) {
             showMascotToast(evt.text, { kind: 'celebrate', durationMs: 8500, action: 'open-hub:pomodoro' });
           }
@@ -1692,9 +1731,17 @@
       } else if (evt.type === 'greeting') {
         if (evt.sound !== false) playChime('pat');
         const greetAct = evt.text && evt.text.includes('\n') ? 'open-hub:calendar' : 'none';
+        const hour = new Date().getHours();
+        const isNight = hour >= 22 || hour < 5;
         const showGreetUi = (line) => {
-          triggerSpecialReaction({ expr: 'exp_03', fallbackIdx: 2, motionIdx: 3, durationMs: 6500 });
-          spawnParticles(['✨', '♪', '✦'], 5);
+          triggerSpecialReaction({
+            expr: isNight ? 'exp_shy' : 'exp_sparkle',
+            fallbackIdx: isNight ? 5 : 2,
+            motionGroup: isNight ? 'Sleepy' : 'Wave',
+            motionIdx: 0,
+            durationMs: 4200,
+          });
+          spawnParticles(isNight ? ['🌙', '✨', '💤'] : ['✨', '♪', '✦'], 5);
           if (notifyBubbleEnabled && (line || evt.text)) {
             showMascotToast(formatSubtitleLine(line) || evt.text, {
               kind: 'greeting',

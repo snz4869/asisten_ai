@@ -1919,6 +1919,22 @@ async function handleSnipSubmit(sel) {
   }
 }
 
+let lastAmbientMood = '';
+
+function syncAmbientMood(idleSec = 0) {
+  if (!mascotWin || mascotWin.isDestroyed() || privacyMode) return;
+  const hour = new Date().getHours();
+  const isLateNight = hour >= 22 || hour < 5;
+  const isPomoRunning = Boolean(companion && companion.pomo && companion.pomo.status === 'running');
+  const nextMood = (currentState === 'idle' && !isPomoRunning && (isLateNight || idleSec >= 180))
+    ? 'sleepy'
+    : 'normal';
+  if (nextMood !== lastAmbientMood) {
+    lastAmbientMood = nextMood;
+    emitMascotEvent({ type: 'ambient-mood', mood: nextMood, sound: false });
+  }
+}
+
 function startCompanionManager() {
   if (companion) companion.stop();
   companion = new CompanionManager({
@@ -1989,6 +2005,7 @@ function startCompanionManager() {
     try {
       const idleSec = powerMonitor.getSystemIdleTime();
       const isBusy = currentState === 'thinking' || currentState === 'asking';
+      syncAmbientMood(idleSec);
       companion.checkIdleCompanion(idleSec, {
         enabled: config.companionGreetings !== false,
         isBusy,
