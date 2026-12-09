@@ -259,6 +259,28 @@
         <span>Notifikasi suara (chime) saat AGY selesai / butuh konfirmasi</span>
       </label>
 
+      <div class="field">
+        <label class="check-row">
+          <input type="checkbox" id="chk-voice-enabled" />
+          <span>Suara Miku (TTS Anime + Lip-Sync Live2D real-time)</span>
+        </label>
+        <div class="row">
+          <select id="sel-voice-preset" title="Karakter suara TTS Miku">
+            <option value="miku">Anime / Miku Vibe (Ceria — Default)</option>
+            <option value="cute">Chibi / Super Ceria (Pitch Tinggi)</option>
+            <option value="natural">Natural Indonesia</option>
+            <option value="jp_vibe">Aksen Jepang (Anime JP)</option>
+          </select>
+          <button type="button" class="btn" id="btn-test-voice">🎤 Tes Suara</button>
+        </div>
+        <div class="row">
+          <span class="hint" style="white-space:nowrap;">Volume:</span>
+          <input type="range" id="rng-voice-vol" min="0" max="100" step="5" value="85" style="flex:1;accent-color:var(--cyan);" />
+          <span class="hint" id="lbl-voice-vol" style="min-width:34px;text-align:right;">85%</span>
+        </div>
+        <div class="hint">Membacakan sapaan, pengingat Google Calendar, alarm &amp; Pomodoro dengan lip-sync mulut Live2D. Otomatis senyap saat Privacy Mode aktif.</div>
+      </div>
+
       <label class="check-row">
         <input type="checkbox" id="chk-notify-bubble" />
         <span>Tampilkan balon status singkat di atas mascot</span>
@@ -298,6 +320,10 @@
     const chkOnTop = document.getElementById('chk-ontop');
     const chkAutoResume = document.getElementById('chk-auto-resume');
     const chkNotifySound = document.getElementById('chk-notify-sound');
+    const chkVoiceEnabled = document.getElementById('chk-voice-enabled');
+    const selVoicePreset = document.getElementById('sel-voice-preset');
+    const rngVoiceVol = document.getElementById('rng-voice-vol');
+    const lblVoiceVol = document.getElementById('lbl-voice-vol');
     const chkNotifyBubble = document.getElementById('chk-notify-bubble');
     const chkCompanionGreetings = document.getElementById('chk-companion-greetings');
     const chkLaunchLogin = document.getElementById('chk-launch-login');
@@ -318,6 +344,11 @@
       chkOnTop.checked = Boolean(cfg.alwaysOnTop);
       chkAutoResume.checked = cfg.miniCmdAutoResume !== false;
       chkNotifySound.checked = cfg.notifySound !== false;
+      chkVoiceEnabled.checked = cfg.voiceEnabled !== false;
+      selVoicePreset.value = cfg.voicePreset || 'miku';
+      const volPct = Math.round((Number.isFinite(Number(cfg.voiceVolume)) ? Number(cfg.voiceVolume) : 0.85) * 100);
+      rngVoiceVol.value = String(Math.max(0, Math.min(100, volPct)));
+      lblVoiceVol.textContent = `${rngVoiceVol.value}%`;
       chkNotifyBubble.checked = cfg.notifyBubble !== false;
       chkCompanionGreetings.checked = cfg.companionGreetings !== false;
       chkLaunchLogin.checked = Boolean(cfg.launchAtLogin);
@@ -375,6 +406,17 @@
       window.mikuAPI.triggerDemoMascot();
     });
 
+    rngVoiceVol.addEventListener('input', () => {
+      lblVoiceVol.textContent = `${rngVoiceVol.value}%`;
+    });
+
+    document.getElementById('btn-test-voice').addEventListener('click', () => {
+      window.mikuAPI.testMascotVoice({
+        preset: selVoicePreset.value,
+        volume: Number(rngVoiceVol.value) / 100,
+      });
+    });
+
     document.getElementById('btn-save').addEventListener('click', async () => {
       await window.mikuAPI.saveSettings({
         agyBrainDir: inpBrain.value.trim(),
@@ -390,6 +432,9 @@
         alwaysOnTop: chkOnTop.checked,
         miniCmdAutoResume: chkAutoResume.checked,
         notifySound: chkNotifySound.checked,
+        voiceEnabled: chkVoiceEnabled.checked,
+        voicePreset: selVoicePreset.value,
+        voiceVolume: Number(rngVoiceVol.value) / 100,
         notifyBubble: chkNotifyBubble.checked,
         companionGreetings: chkCompanionGreetings.checked,
         launchAtLogin: chkLaunchLogin.checked,

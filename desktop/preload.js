@@ -55,6 +55,8 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   detectAgyPath: () => ipcRenderer.invoke('settings:detect-agy'),
   browseLive2dModel: () => ipcRenderer.invoke('settings:browse-live2d'),
   triggerDemoMascot: () => ipcRenderer.send('settings:demo-mascot'),
+  testMascotVoice: (payload) => ipcRenderer.send('settings:test-voice', payload || {}),
+  synthesizeVoice: (payload) => ipcRenderer.invoke('voice:synthesize', payload || {}),
   closeSettings: () => ipcRenderer.send('settings:close'),
 
   // Companion Hub (Pomodoro, Quick Notes & Reminders)

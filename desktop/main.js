@@ -45,6 +45,7 @@ const {
   parseOAuthClientJson,
   isValidHttpUrl,
 } = require('./google-calendar');
+const { MikuVoiceEngine, VOICE_PRESETS } = require('./miku-voice');
 const {
   getGitChanges,
   getFileDiff,
@@ -120,6 +121,7 @@ let hubWin = null;
 let notulenWin = null;
 let notulenManager = null;
 let calendarManager = null;
+const voiceEngine = new MikuVoiceEngine();
 let snipWin = null;
 let tray = null;
 let watcher = null;
@@ -309,6 +311,9 @@ function getAvatarConfigPayload() {
     eyeTracking: config.eyeTracking !== false,
     notifySound: config.notifySound !== false,
     notifyBubble: config.notifyBubble !== false,
+    voiceEnabled: config.voiceEnabled !== false,
+    voicePreset: VOICE_PRESETS[config.voicePreset] ? config.voicePreset : 'miku',
+    voiceVolume: Number.isFinite(Number(config.voiceVolume)) ? Math.max(0, Math.min(1, Number(config.voiceVolume))) : 0.85,
     theme,
     assistantName,
     sprites: getSpriteUrls(),
@@ -1575,7 +1580,10 @@ function setPrivacyMode(enabled) {
       settingsVisible: Boolean(settingsWin && !settingsWin.isDestroyed() && settingsWin.isVisible()),
     };
     if (snipWin && !snipWin.isDestroyed()) snipWin.close();
-    if (mascotWin && !mascotWin.isDestroyed()) mascotWin.hide();
+    if (mascotWin && !mascotWin.isDestroyed()) {
+      mascotWin.webContents.send('miku:event', { type: 'voice-stop' });
+      mascotWin.hide();
+    }
     if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
     if (miniCmd && miniCmd.hasSession) miniCmd.hide();
     if (hubWin && !hubWin.isDestroyed()) hubWin.hide();
@@ -2345,6 +2353,20 @@ function buildMenuTemplate() {
         if (companion) companion.triggerContextualGreeting({ force: true });
       },
     },
+    {
+      label: `🔊 Suara ${assistantName} (TTS + Lip-Sync)`,
+      type: 'checkbox',
+      checked: config.voiceEnabled !== false,
+      click: (item) => {
+        config.voiceEnabled = Boolean(item.checked);
+        saveConfig(app.getPath('userData'), config);
+        broadcastAvatarConfig();
+        if (!config.voiceEnabled && mascotWin && !mascotWin.isDestroyed()) {
+          mascotWin.webContents.send('miku:event', { type: 'voice-stop' });
+        }
+        refreshTrayMenu();
+      },
+    },
     ...(terminalMode
       ? [
           {
@@ -3021,6 +3043,9 @@ function setupIPC() {
     const prevEyeTracking = config.eyeTracking;
     const prevNotifySound = config.notifySound;
     const prevNotifyBubble = config.notifyBubble;
+    const prevVoiceEnabled = config.voiceEnabled;
+    const prevVoicePreset = config.voicePreset;
+    const prevVoiceVolume = config.voiceVolume;
     const prevLaunchAtLogin = config.launchAtLogin;
     config = { ...config, ...partial };
     saveConfig(app.getPath('userData'), config);
@@ -3061,7 +3086,10 @@ function setupIPC() {
       partial.live2dModelPath !== prevLive2dPath ||
       partial.eyeTracking !== prevEyeTracking ||
       partial.notifySound !== prevNotifySound ||
-      partial.notifyBubble !== prevNotifyBubble
+      partial.notifyBubble !== prevNotifyBubble ||
+      partial.voiceEnabled !== prevVoiceEnabled ||
+      partial.voicePreset !== prevVoicePreset ||
+      partial.voiceVolume !== prevVoiceVolume
     ) {
       broadcastAvatarConfig();
       refreshTrayMenu();
@@ -3136,6 +3164,30 @@ function setupIPC() {
     demoTimers.push(setTimeout(() => setMascotState('asking', 'Ada pertanyaan!'), 1400));
     demoTimers.push(setTimeout(() => setMascotState('speaking', 'Respon baru!'), 2800));
     demoTimers.push(setTimeout(() => setMascotState('idle', ''), 4800));
+  });
+
+  ipcMain.handle('voice:synthesize', async (_, payload) => {
+    if (privacyMode) return { ok: false, muted: true };
+    const { text = '', preset } = payload || {};
+    const activePreset = preset || (config && config.voicePreset) || 'miku';
+    return voiceEngine.synthesize({ text, preset: activePreset });
+  });
+
+  ipcMain.on('settings:test-voice', (_, payload) => {
+    if (privacyMode) return;
+    const preset = (payload && payload.preset) || (config && config.voicePreset) || 'miku';
+    const volume = payload && payload.volume !== undefined ? Number(payload.volume) : (config ? config.voiceVolume : 0.85);
+    const { assistantName } = getActiveThemeInfo();
+    const sampleText = preset === 'jp_vibe'
+      ? `Halo! ${assistantName} siap menemani hari dan jadwalmu!`
+      : `Halo! Aku ${assistantName}, asisten desktop kamu. Semua jadwal dan tugasmu siap aku bantu hari ini!`;
+    emitMascotEvent({
+      type: 'voice-test',
+      text: sampleText,
+      preset,
+      volume,
+      sound: false,
+    });
   });
 
   ipcMain.on('settings:close', () => {
