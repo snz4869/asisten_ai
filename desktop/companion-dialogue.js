@@ -206,6 +206,54 @@ const HEADPAT_CLOSERS = [
   'Rasanya senang banget punya teman sebaik kamu!',
 ];
 
+const ACTION_LINES = {
+  wave: [
+    'Hai, halo! Aku di sini kok, siap nemenin kamu kapan aja!',
+    'Yuhu, halo! Senang banget lihat kamu semangat hari ini!',
+    'Hai hai! Lagi butuh teman ngobrol atau bantuan kerja nih?',
+  ],
+  nod: [
+    'Siap! Aku setuju banget, yuk kita kerjakan pelan-pelan ya!',
+    'Oke, beres! Tenang aja, aku selalu dukung kamu dari sini kok.',
+    'Hehe, siap laksanakan! Semangat terus ya kamu!',
+  ],
+  dance: [
+    'La la la~ Yuk goyang sebentar biar nggak tegang depan layar!',
+    'Hehe, waktunya jeda ceria dulu! Semoga goyanganku bikin mood kamu naik ya!',
+    'Ayo santai sebentar, tarik napas, dan senyum dulu biar makin segar!',
+  ],
+  sleepy: [
+    'Huaaah… aku jadi agak ngantuk nih. Kamu juga jangan lupa istirahat ya.',
+    'Mmm… mataku mulai berat nih. Kalau kamu sudah capek, rehat sebentar yuk.',
+    'Huaam… suasananya nyaman banget bikin ngantuk. Jangan terlalu memaksakan diri ya.',
+  ],
+  'magic-rabbit': [
+    'Abrakadabra! Lihat deh, kelinci sihirku muncul buat nyemangatin kamu hari ini!',
+    'Taraa! Kelinci kecil ini kubawakan khusus biar fokus dan keberuntunganmu makin kuat!',
+    'Simsalabim! Kelinci sihirku datang menyapa kamu, lucu banget kan?',
+  ],
+  'magic-heart': [
+    'Sihir hati penyembuh meluncur! Semoga rasa capek dan pusingmu langsung hilang ya!',
+    'Aku kirim cahaya penyemangat buat kamu! Tarik napas pelan, kamu sudah hebat banget hari ini.',
+    'Sihir heal aktif! Biar tenagamu pulih lagi dan harimu terasa lebih ringan ya!',
+  ],
+  'magic-fail': [
+    'Waduh! Sihirku malah meledak kecil dan kena tinta… jangan ketawain aku dong!',
+    'Eh, ups! Kayaknya mantraku tadi agak kepleset deh… hehe, nanti aku coba lebih rapi ya!',
+    'Aduh, kok malah keluar asap sama tinta begini sih! Malu banget deh jadinya!',
+  ],
+  shy: [
+    'Eh, jangan colek pipiku mendadak gitu dong… jadi malu dan merah nih pipiku!',
+    'Uwah! Tiba-tiba nyentuh pipi, aku jadi salah tingkah tau… hehe.',
+    'H-hei! Aku malu loh kalau digodain terus begini… tapi senang juga sih.',
+  ],
+  pout: [
+    'Hmph! Kamu jahil banget sih hari ini, aku pura-pura ngambek dulu deh!',
+    'Huu, nyebelin deh tapi nggak bisa marah lama-lama sama kamu… hmph!',
+    'Cemberut dulu ah! Nanti kalau mau baikan, elus kepala aku ya!',
+  ],
+};
+
 class DynamicDialogueEngine {
   constructor() {
     this.recentOpeners = [];
@@ -495,6 +543,17 @@ class DynamicDialogueEngine {
       return `Sesi fokus selesai! ${statPart} Yuk istirahat sebentar sambil minum air biar matamu segar lagi.`;
     }
     return 'Waktu istirahatnya sudah selesai nih! Yuk tarik napas sebentar, lalu kita lanjut sesi fokus berikutnya pelan-pelan ya.';
+  }
+
+  composeActionLine(actionId = 'wave', ctx = {}) {
+    const pool = ACTION_LINES[actionId] || ACTION_LINES.wave;
+    let line = this._pickFresh(pool, this.recentOpeners);
+    const projName = humanizeProjectName(ctx.projectName);
+    if (projName && (actionId === 'magic-rabbit' || actionId === 'magic-heart' || actionId === 'nod') && Math.random() < 0.45) {
+      line = `${line} Semangat lanjutin ${projName} ya!`;
+    }
+    this._remember(this.recentFullLines, line, 6);
+    return { actionId, text: line };
   }
 }
 

@@ -591,6 +591,10 @@ class CompanionManager {
     return { text };
   }
 
+  composeActionLine(actionId = 'wave') {
+    return this.dialogue.composeActionLine(actionId, this._buildDialogueContext());
+  }
+
   composePomodoroDone({ finishedPhase = 'focus', nextPhase = 'short_break' } = {}) {
     this._rolloverDailyStatsIfNeeded();
     return this.dialogue.composePomodoroDone({

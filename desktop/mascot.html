@@ -1173,7 +1173,7 @@
       const groups = Object.keys(motions);
       const ordered = [
         ...groups.filter((g) => /tap|body|react/i.test(g)),
-        ...groups.filter((g) => !/^(idle|wave|nod|dance|sleepy)$/i.test(g) && !/tap|body|react/i.test(g)),
+        ...groups.filter((g) => !/^(idle|wave|nod|dance|sleepy|magicheart|magicfail|magicrabbit)$/i.test(g) && !/tap|body|react/i.test(g)),
       ];
       const entries = [];
       for (const group of ordered) {
@@ -1210,6 +1210,52 @@
           }
         }, durationMs);
       } catch (_) {}
+    }
+
+    const MAO_ACTION_RECIPES = {
+      wave: { expr: 'exp_sparkle', fallbackIdx: 3, motionGroup: 'Wave', motionIdx: 0, durationMs: 3600, chime: 'pat', particles: ['👋', '✨', '♪', '✦'] },
+      nod: { expr: 'exp_02', fallbackIdx: 1, motionGroup: 'Nod', motionIdx: 0, durationMs: 3000, chime: 'pat', particles: ['✨', '♪', '✦'] },
+      dance: { expr: 'exp_sparkle', fallbackIdx: 3, motionGroup: 'Dance', motionIdx: 0, durationMs: 4600, chime: 'celebrate', particles: ['♪', '♫', '✨', '♥'] },
+      sleepy: { expr: 'exp_sleepy', fallbackIdx: 5, motionGroup: 'Sleepy', motionIdx: 0, durationMs: 4400, chime: '', particles: ['💤', '🌙', '✨'] },
+      'magic-rabbit': { expr: 'exp_sparkle', fallbackIdx: 3, motionGroup: 'MagicRabbit', motionIdx: 0, durationMs: 9200, chime: 'celebrate', particles: ['🐇', '✨', '★', '✦'] },
+      'magic-heart': { expr: 'exp_02', fallbackIdx: 1, motionGroup: 'MagicHeart', motionIdx: 0, durationMs: 7800, chime: 'celebrate', particles: ['💚', '♥', '✨', '♪'] },
+      'magic-fail': { expr: 'exp_pout', fallbackIdx: 7, motionGroup: 'MagicFail', motionIdx: 0, durationMs: 9200, chime: 'warn', particles: ['💥', '💢', '💨', '✨'] },
+      shy: { expr: 'exp_shy', fallbackIdx: 5, motionGroup: 'Nod', motionIdx: 0, durationMs: 4000, chime: 'pat', particles: ['😳', '♥', '✨'] },
+      pout: { expr: 'exp_pout', fallbackIdx: 7, motionGroup: '', motionIdx: 1, durationMs: 4200, chime: 'warn', particles: ['💢', '😤', '✦'] },
+    };
+
+    function performMaoAction(actionId, spokenText = '') {
+      const recipe = MAO_ACTION_RECIPES[actionId] || MAO_ACTION_RECIPES.wave;
+      if (recipe.chime) playChime(recipe.chime);
+      const showActionUi = (line) => {
+        triggerSpecialReaction({
+          expr: recipe.expr,
+          fallbackIdx: recipe.fallbackIdx,
+          motionGroup: recipe.motionGroup,
+          motionIdx: recipe.motionIdx,
+          durationMs: recipe.durationMs,
+        });
+        spawnParticles(recipe.particles, 6);
+        if (notifyBubbleEnabled && (line || spokenText)) {
+          showMascotToast(formatSubtitleLine(line) || spokenText, {
+            kind: actionId === 'magic-fail' || actionId === 'pout' ? 'warn' : 'greeting',
+            durationMs: Math.max(4500, Math.min(7500, recipe.durationMs)),
+            action: 'none',
+          });
+        }
+      };
+      if (spokenText) {
+        speakMiku(spokenText, {
+          onAudioStart: showActionUi,
+          onSubtitle: (line) => {
+            if (notifyBubbleEnabled && line) {
+              showMascotToast(formatSubtitleLine(line), { kind: 'greeting', durationMs: 5500, action: 'none' });
+            }
+          },
+        });
+      } else {
+        showActionUi('');
+      }
     }
 
     mascotToast.addEventListener('mousedown', (e) => {
@@ -1623,6 +1669,10 @@
         ambientMood = evt.mood === 'sleepy' ? 'sleepy' : 'normal';
         return;
       }
+      if (evt.type === 'mao-action') {
+        performMaoAction(evt.actionId || 'wave', evt.text || '');
+        return;
+      }
       if (evt.type === 'done') {
         if (evt.sound !== false) playChime('done');
         const showDoneUi = () => {
@@ -1920,9 +1970,45 @@
       }
     });
 
+    let pokeCheekToggle = false;
+    let bodyMagicIdx = 0;
+    const BODY_TOUCH_ACTIONS = ['magic-rabbit', 'magic-heart', 'dance', 'magic-fail'];
+    let lastTouchActionMs = 0;
+
+    function triggerDirectTouchAction(clientY) {
+      const now = Date.now();
+      if (now - lastTouchActionMs < 1800) return;
+      lastTouchActionMs = now;
+      const h = charWrap.clientHeight || 300;
+      const ratioY = clientY / h;
+      let actionId;
+      if (ratioY < 0.56) {
+        // Cheek / face zone -> alternate shy blush & cute pout!
+        pokeCheekToggle = !pokeCheekToggle;
+        actionId = pokeCheekToggle ? 'shy' : 'pout';
+      } else {
+        // Body / wand zone -> cycle magic & dance actions!
+        actionId = BODY_TOUCH_ACTIONS[bodyMagicIdx % BODY_TOUCH_ACTIONS.length];
+        bodyMagicIdx += 1;
+      }
+      if (window.mikuAPI && typeof window.mikuAPI.getMaoActionLine === 'function') {
+        window.mikuAPI.getMaoActionLine(actionId)
+          .then((res) => performMaoAction(actionId, (res && res.text) || ''))
+          .catch(() => performMaoAction(actionId, ''));
+      } else {
+        performMaoAction(actionId, '');
+      }
+    }
+
     charWrap.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
       if (!isOpaqueAtPoint(e.clientX, e.clientY)) return;
+      // Middle-click OR Alt+Click triggers direct touch actions (cheek poke / body magic) without opening Mini CMD
+      if (e.button === 1 || (e.button === 0 && e.altKey)) {
+        e.preventDefault();
+        triggerDirectTouchAction(e.clientY);
+        return;
+      }
+      if (e.button !== 0) return;
       pointerDown = true;
       moved = false;
       isDragging = false;

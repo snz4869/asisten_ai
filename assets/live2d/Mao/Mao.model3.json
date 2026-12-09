@@ -106,6 +106,21 @@
 				{
 					"File": "motions/custom_sleepy.motion3.json"
 				}
+			],
+			"MagicHeart": [
+				{
+					"File": "motions/special_01.motion3.json"
+				}
+			],
+			"MagicFail": [
+				{
+					"File": "motions/special_02.motion3.json"
+				}
+			],
+			"MagicRabbit": [
+				{
+					"File": "motions/special_03.motion3.json"
+				}
 			]
 		}
 	},

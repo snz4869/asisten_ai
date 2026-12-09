@@ -1935,6 +1935,18 @@ function syncAmbientMood(idleSec = 0) {
   }
 }
 
+function triggerMaoAction(actionId = 'wave') {
+  if (privacyMode || !mascotWin || mascotWin.isDestroyed()) return;
+  const line = companion && typeof companion.composeActionLine === 'function'
+    ? companion.composeActionLine(actionId).text
+    : '';
+  emitMascotEvent({
+    type: 'mao-action',
+    actionId,
+    text: line,
+  });
+}
+
 function startCompanionManager() {
   if (companion) companion.stop();
   companion = new CompanionManager({
@@ -2296,37 +2308,175 @@ function buildMenuTemplate() {
       ? `📅 Google Calendar — ${calSnap.todayCount} jadwal hari ini (Ctrl+Shift+K)`
       : '📅 Google Calendar — Terhubung (Ctrl+Shift+K)')
     : '📅 Google Calendar (Ctrl+Shift+K)';
+  const hubBadgeParts = [];
+  if (pomoSnap && pomoSnap.status !== 'idle') {
+    hubBadgeParts.push(
+      `🍅 ${pomoSnap.status === 'paused' ? 'Jeda ' : ''}${String(Math.floor(pomoSnap.remainingSec / 60)).padStart(2, '0')}:${String(pomoSnap.remainingSec % 60).padStart(2, '0')}`
+    );
+  }
+  if (calSnap && calSnap.connected && calSnap.todayCount > 0) {
+    hubBadgeParts.push(`📅 ${calSnap.todayCount}`);
+  }
+  const hubMenuLabel = hubBadgeParts.length > 0
+    ? `📋 Companion Hub (${hubBadgeParts.join(' · ')})`
+    : '📋 Companion Hub & Produktivitas';
 
   return [
+    // 1. Interaksi Mao
     {
-      label: privacyMode
-        ? '🙈 Keluar Privacy Mode (Ctrl+Shift+B)'
-        : '🙈 Privacy Mode / Boss Key (Ctrl+Shift+B)',
+      label: `💬 Ngobrol sama ${assistantName}`,
+      click: () => {
+        if (companion) {
+          companion.triggerCompanionChat();
+          scheduleChatPrewarm(1800);
+        }
+      },
+    },
+    {
+      label: `✨ Aksi & Ekspresi ${assistantName}`,
+      submenu: [
+        {
+          label: `☀️ Sapa ${assistantName} (Kontekstual)`,
+          click: () => {
+            if (companion) companion.triggerContextualGreeting({ force: true });
+          },
+        },
+        { type: 'separator' },
+        { label: '👋 Lambaian Tangan', click: () => triggerMaoAction('wave') },
+        { label: '😊 Angguk Ceria', click: () => triggerMaoAction('nod') },
+        { label: '♪ Goyang Santai', click: () => triggerMaoAction('dance') },
+        { type: 'separator' },
+        { label: '🐇 Sihir Kelinci', click: () => triggerMaoAction('magic-rabbit') },
+        { label: '💚 Sihir Hati Heal', click: () => triggerMaoAction('magic-heart') },
+        { label: '💥 Sihir Gagal Lucu', click: () => triggerMaoAction('magic-fail') },
+        { type: 'separator' },
+        { label: '😳 Malu / Merona', click: () => triggerMaoAction('shy') },
+        { label: '😤 Ngambek Lucu', click: () => triggerMaoAction('pout') },
+        { label: '💤 Menguap / Ngantuk', click: () => triggerMaoAction('sleepy') },
+      ],
+    },
+    {
+      label: `🔊 Suara ${assistantName} (TTS + Lip-Sync)`,
       type: 'checkbox',
-      checked: Boolean(privacyMode),
-      click: () => togglePrivacyMode(),
+      checked: config.voiceEnabled !== false,
+      click: (item) => {
+        config.voiceEnabled = Boolean(item.checked);
+        saveConfig(app.getPath('userData'), config);
+        broadcastAvatarConfig();
+        if (!config.voiceEnabled && mascotWin && !mascotWin.isDestroyed()) {
+          mascotWin.webContents.send('miku:event', { type: 'voice-stop' });
+        }
+        refreshTrayMenu();
+      },
     },
     { type: 'separator' },
+
+    // 2. Produktivitas & Coding
     {
       label: terminalMode
-        ? 'Sembunyikan Mini Terminal AGY (Ctrl+Shift+M)'
-        : 'Buka Mini Terminal AGY (Ctrl+Shift+M)',
+        ? '💻 Sembunyikan Mini Terminal AGY (Ctrl+Shift+M)'
+        : '💻 Buka Mini Terminal AGY (Ctrl+Shift+M)',
       click: () => toggleMiniCmd(),
     },
+    ...(terminalMode
+      ? [
+          {
+            label: terminalFullscreen ? '🗗 Keluar Fullscreen Mini CMD' : '🗖 Fullscreen Mini CMD',
+            click: () => toggleMiniCmdFullscreen(),
+          },
+        ]
+      : []),
     {
-      label: 'Companion Hub: Pomodoro, Note & Tools (Ctrl+Shift+H)',
-      click: () => openHubWindow(),
+      label: hubMenuLabel,
+      submenu: [
+        {
+          label: '📋 Buka Companion Hub (Ctrl+Shift+H)',
+          click: () => openHubWindow(),
+        },
+        {
+          label: calMenuLabel,
+          click: () => openHubWindow({ tab: 'calendar' }),
+        },
+        {
+          label: '📝 Quick Note & Todo (Ctrl+Shift+N)',
+          click: () => openHubWindow({ tab: 'notes' }),
+        },
+        {
+          label: '⏰ Pengingat & Alarm...',
+          click: () => openHubWindow({ tab: 'reminders' }),
+        },
+        { type: 'separator' },
+        {
+          label: `🍅 ${pomoMenuLabel}`,
+          submenu: [
+            {
+              label: pomoSnap && pomoSnap.status === 'running' ? '⏸ Jeda Pomodoro' : '▶ Mulai / Lanjutkan Pomodoro',
+              click: () => { if (companion) companion.togglePomodoro(); },
+            },
+            {
+              label: '☕ Mulai Istirahat (5m)',
+              click: () => { if (companion) companion.startPomodoro('short_break'); },
+            },
+            {
+              label: '↺ Reset Pomodoro',
+              click: () => { if (companion) companion.resetPomodoro(); },
+            },
+            { type: 'separator' },
+            {
+              label: 'Buka Tab Pomodoro...',
+              click: () => openHubWindow({ tab: 'pomodoro' }),
+            },
+          ],
+        },
+      ],
     },
     {
-      label: calMenuLabel,
-      click: () => openHubWindow({ tab: 'calendar' }),
+      label: pendingChanges > 0
+        ? `🔀 Perubahan Git — ${pendingChanges} file (Ctrl+Shift+G)`
+        : '🔀 Perubahan Git (Ctrl+Shift+G)',
+      click: () => toggleChangesWindow(),
     },
     {
-      label: '🎙️ Notulen Meeting: Rekam & Rangkum (Ctrl+Shift+L)',
+      label: '🎙️ Notulen Meeting (Ctrl+Shift+L)',
       click: () => openNotulenWindow(),
     },
+    { type: 'separator' },
+
+    // 3. Tools & Hiburan
     {
-      label: '🎮 Miku Mini Arcade (Ctrl+Alt+G)',
+      label: '🛠️ Tools & Workflow',
+      submenu: [
+        {
+          label: '🔍 Quick Snip & OCR Offline (Ctrl+Shift+O)',
+          click: () => startQuickSnip('ocr'),
+        },
+        {
+          label: '📷 Snip Gambar ke Clipboard',
+          click: () => startQuickSnip('image'),
+        },
+        { type: 'separator' },
+        {
+          label: '☕ Keep Awake (Cegah Windows Sleep)',
+          type: 'checkbox',
+          checked: isKeepAwakeActive(),
+          click: () => toggleKeepAwake(),
+        },
+        { type: 'separator' },
+        ...(savedPresets.length > 0
+          ? savedPresets.slice(0, 8).map((p) => ({
+              label: `▶ Pulihkan Layout: ${p.name}`,
+              click: () => restoreSavedWindowPreset(p.id),
+            }))
+          : [{ label: '(Belum ada Workspace Preset)', enabled: false }]),
+        { type: 'separator' },
+        {
+          label: 'Kelola Workspace Presets...',
+          click: () => openHubWindow({ tab: 'workflow' }),
+        },
+      ],
+    },
+    {
+      label: '🎮 Mini Arcade (Ctrl+Alt+G)',
       submenu: [
         {
           label: '🕹️ Buka Arcade Hub (Semua Game)',
@@ -2347,180 +2497,90 @@ function buildMenuTemplate() {
         },
       ],
     },
+    { type: 'separator' },
+
+    // 4. Tampilan & Pengaturan
     {
-      label: 'Quick Snip & OCR Offline (Ctrl+Shift+O)',
-      click: () => startQuickSnip('ocr'),
-    },
-    {
-      label: 'Workflow & Privacy',
+      label: '🎭 Tampilan Mascot',
       submenu: [
         {
-          label: '☕ Keep Awake (Cegah Windows Sleep)',
+          label: 'Mode Karakter',
+          submenu: [
+            {
+              label: 'Live2D VTuber (Bergerak Penuh)',
+              type: 'radio',
+              checked: (config.avatarMode || 'live2d') === 'live2d',
+              click: () => {
+                config.avatarMode = 'live2d';
+                saveConfig(app.getPath('userData'), config);
+                broadcastAvatarConfig();
+                refreshTrayMenu();
+              },
+            },
+            {
+              label: 'Anime Miku 2D (4 Ekspresi)',
+              type: 'radio',
+              checked: config.avatarMode === 'anime2d',
+              click: () => {
+                config.avatarMode = 'anime2d';
+                saveConfig(app.getPath('userData'), config);
+                broadcastAvatarConfig();
+                refreshTrayMenu();
+              },
+            },
+          ],
+        },
+        {
+          label: 'Ukuran Mascot',
+          submenu: [
+            { label: 'Kecil', type: 'radio', checked: config.mascotSize === 'small', click: () => applyMascotSize('small') },
+            { label: 'Normal', type: 'radio', checked: config.mascotSize === 'normal', click: () => applyMascotSize('normal') },
+            { label: 'Besar', type: 'radio', checked: config.mascotSize === 'large', click: () => applyMascotSize('large') },
+          ],
+        },
+        {
+          label: 'Selalu di Atas (Always on Top)',
           type: 'checkbox',
-          checked: isKeepAwakeActive(),
-          click: () => toggleKeepAwake(),
-        },
-        {
-          label: '🔍 Snip & OCR Teks (Ctrl+Shift+O)',
-          click: () => startQuickSnip('ocr'),
-        },
-        {
-          label: '📷 Snip Gambar ke Clipboard',
-          click: () => startQuickSnip('image'),
-        },
-        { type: 'separator' },
-        ...(savedPresets.length > 0
-          ? savedPresets.slice(0, 8).map((p) => ({
-              label: `▶ Pulihkan Layout: ${p.name}`,
-              click: () => restoreSavedWindowPreset(p.id),
-            }))
-          : [{ label: '(Belum ada Workspace Preset)', enabled: false }]),
-        { type: 'separator' },
-        {
-          label: 'Kelola Workspace Presets...',
-          click: () => openHubWindow({ tab: 'workflow' }),
-        },
-      ],
-    },
-    {
-      label: pomoMenuLabel,
-      submenu: [
-        {
-          label: pomoSnap && pomoSnap.status === 'running' ? '⏸ Jeda Pomodoro' : '▶ Mulai / Lanjutkan Pomodoro',
-          click: () => { if (companion) companion.togglePomodoro(); },
-        },
-        {
-          label: '☕ Mulai Istirahat (5m)',
-          click: () => { if (companion) companion.startPomodoro('short_break'); },
-        },
-        {
-          label: '↺ Reset Pomodoro',
-          click: () => { if (companion) companion.resetPomodoro(); },
+          checked: Boolean(config.alwaysOnTop),
+          click: (item) => applyAlwaysOnTop(item.checked),
         },
         { type: 'separator' },
         {
-          label: 'Buka Tab Pomodoro...',
-          click: () => openHubWindow({ tab: 'pomodoro' }),
-        },
-        {
-          label: 'Buka Quick Note (Ctrl+Shift+N)',
-          click: () => openHubWindow({ tab: 'notes' }),
-        },
-        {
-          label: 'Buka Pengingat & Alarm...',
-          click: () => openHubWindow({ tab: 'reminders' }),
-        },
-      ],
-    },
-    {
-      label: pendingChanges > 0
-        ? `Lihat Perubahan Git — ${pendingChanges} file (Ctrl+Shift+G)`
-        : 'Lihat Perubahan Git (Ctrl+Shift+G)',
-      click: () => toggleChangesWindow(),
-    },
-    {
-      label: `Sapa ${assistantName} ✨`,
-      click: () => {
-        if (companion) companion.triggerContextualGreeting({ force: true });
-      },
-    },
-    {
-      label: `Ngobrol sama ${assistantName} 💬`,
-      click: () => {
-        if (companion) {
-          companion.triggerCompanionChat();
-          scheduleChatPrewarm(1800);
-        }
-      },
-    },
-    {
-      label: `🔊 Suara ${assistantName} (TTS + Lip-Sync)`,
-      type: 'checkbox',
-      checked: config.voiceEnabled !== false,
-      click: (item) => {
-        config.voiceEnabled = Boolean(item.checked);
-        saveConfig(app.getPath('userData'), config);
-        broadcastAvatarConfig();
-        if (!config.voiceEnabled && mascotWin && !mascotWin.isDestroyed()) {
-          mascotWin.webContents.send('miku:event', { type: 'voice-stop' });
-        }
-        refreshTrayMenu();
-      },
-    },
-    ...(terminalMode
-      ? [
-          {
-            label: terminalFullscreen ? 'Keluar Fullscreen Mini CMD' : 'Fullscreen Mini CMD',
-            click: () => toggleMiniCmdFullscreen(),
+          label: mascotVisible ? 'Sembunyikan Mascot' : 'Tampilkan Mascot',
+          click: () => {
+            if (!mascotWin || mascotWin.isDestroyed()) return;
+            if (mascotWin.isVisible()) {
+              mascotWin.hide();
+              hideMiniCmd();
+            } else {
+              mascotWin.show();
+            }
+            refreshTrayMenu();
           },
-        ]
-      : []),
+        },
+        {
+          label: 'Reset Posisi Mascot',
+          click: () => resetMascotPosition(),
+        },
+      ],
+    },
     {
-      label: 'Pengaturan Companion & Path AGY...',
+      label: privacyMode
+        ? '🙈 Keluar Privacy Mode (Ctrl+Shift+B)'
+        : '🙈 Privacy Mode / Boss Key (Ctrl+Shift+B)',
+      type: 'checkbox',
+      checked: Boolean(privacyMode),
+      click: () => togglePrivacyMode(),
+    },
+    {
+      label: '⚙️ Pengaturan Companion & Path AGY...',
       click: () => openSettingsWindow(),
     },
     { type: 'separator' },
+
+    // 5. Sistem
     {
-      label: 'Mode Karakter',
-      submenu: [
-        {
-          label: 'Live2D VTuber (Bergerak Penuh)',
-          type: 'radio',
-          checked: (config.avatarMode || 'live2d') === 'live2d',
-          click: () => {
-            config.avatarMode = 'live2d';
-            saveConfig(app.getPath('userData'), config);
-            broadcastAvatarConfig();
-            refreshTrayMenu();
-          },
-        },
-        {
-          label: 'Anime Miku 2D (4 Ekspresi)',
-          type: 'radio',
-          checked: config.avatarMode === 'anime2d',
-          click: () => {
-            config.avatarMode = 'anime2d';
-            saveConfig(app.getPath('userData'), config);
-            broadcastAvatarConfig();
-            refreshTrayMenu();
-          },
-        },
-      ],
-    },
-    {
-      label: 'Selalu di Atas (Always on Top)',
-      type: 'checkbox',
-      checked: Boolean(config.alwaysOnTop),
-      click: (item) => applyAlwaysOnTop(item.checked),
-    },
-    {
-      label: 'Ukuran Mascot',
-      submenu: [
-        { label: 'Kecil', type: 'radio', checked: config.mascotSize === 'small', click: () => applyMascotSize('small') },
-        { label: 'Normal', type: 'radio', checked: config.mascotSize === 'normal', click: () => applyMascotSize('normal') },
-        { label: 'Besar', type: 'radio', checked: config.mascotSize === 'large', click: () => applyMascotSize('large') },
-      ],
-    },
-    {
-      label: mascotVisible ? 'Sembunyikan Mascot' : 'Tampilkan Mascot',
-      click: () => {
-        if (!mascotWin || mascotWin.isDestroyed()) return;
-        if (mascotWin.isVisible()) {
-          mascotWin.hide();
-          hideMiniCmd();
-        } else {
-          mascotWin.show();
-        }
-        refreshTrayMenu();
-      },
-    },
-    {
-      label: 'Reset Posisi Mascot',
-      click: () => resetMascotPosition(),
-    },
-    { type: 'separator' },
-    {
-      label: 'Recovery & Rollback',
+      label: '🛡️ Recovery & Rollback',
       submenu: [
         {
           label: 'Buka Panel Rollback & Checkpoint',
@@ -2547,11 +2607,11 @@ function buildMenuTemplate() {
       ],
     },
     {
-      label: 'Restart Miku Companion',
+      label: '🔄 Restart Miku Companion',
       click: () => restartApp(),
     },
     {
-      label: 'Keluar dari Miku Companion',
+      label: '❌ Keluar',
       click: () => {
         isQuitting = true;
         if (watcher) watcher.stop();
@@ -3269,6 +3329,14 @@ function setupIPC() {
     const res = companion.triggerHeadpatLine();
     scheduleChatPrewarm(2200);
     return res;
+  });
+
+  ipcMain.handle('companion:mao-action', (_, actionId) => {
+    const id = String(actionId || 'wave');
+    const text = companion && typeof companion.composeActionLine === 'function'
+      ? companion.composeActionLine(id).text
+      : '';
+    return { actionId: id, text };
   });
 
   ipcMain.handle('voice:synthesize', async (_, payload) => {
