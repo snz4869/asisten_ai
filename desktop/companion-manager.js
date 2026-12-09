@@ -11,45 +11,56 @@ const {
 
 const GREETING_BUCKETS = {
   morning: [
-    'Selamat pagi! Siap mulai hari dengan produktif? ☀️',
-    'Pagi! Jangan lupa sarapan & minum air dulu ya ✨',
-    'Selamat pagi~ Yuk fokus satu langkah dulu hari ini! ♪',
+    'Selamat pagi! Semoga tidurmu nyenyak semalam ya. Sebelum mulai sibuk, jangan lupa sarapan dan minum air dulu, nanti semua target hari ini kita kerjakan pelan-pelan bareng aku. ☀️',
+    'Pagi! Hari baru sudah mulai nih, rasanya senang bisa nemenin kamu lagi. Kalau ada jadwal penting atau catatan yang mau ditulis, bilang aja ya, aku siap bantu kapan saja. ✨',
+    'Selamat pagi~ Yuk tarik napas pelan dulu sebelum buka kerjaan. Mulai dari satu tugas kecil aja nggak apa-apa kok, yang penting nyaman dan tetap semangat ya! ♪',
   ],
   midday: [
-    'Selamat siang! Tetap semangat ngerjain targetnya ✨',
-    'Sudah siang nih, jangan lupa makan & istirahat sebentar ya 🍱',
-    'Siang! Kalau butuh fokus, Pomodoro siap dipakai kapan aja ♪',
+    'Selamat siang! Gimana progres kerjaanmu dari pagi tadi? Jangan lupa makan siang dan istirahat sebentar biar tenagamu penuh lagi buat lanjut sore nanti ya. 🍱',
+    'Sudah siang nih~ Kalau kepalamu mulai terasa penuh, istirahat lima menit sambil minum air dulu yuk. Aku tetap jagain semua catatan dan jadwalmu di sini kok. ✨',
+    'Siang! Kamu keren banget sudah fokus sejauh ini. Kalau butuh bantuan atur waktu fokus, timer Pomodoro aku selalu siap dipakai kapan saja ya. ♪',
   ],
   afternoon: [
-    'Selamat sore! Cek progres hari ini yuk, sedikit lagi beres ✨',
-    'Sore~ Regangkan bahu sebentar biar nggak pegal ya ♪',
-    'Selamat sore! Jangan lupa commit perubahan penting hari ini ✦',
+    'Selamat sore! Wah nggak terasa sudah sore aja ya. Yuk cek pelan-pelan apa saja yang sudah beres hari ini, sedikit lagi kamu bisa santai kok. ✨',
+    'Sore~ Coba regangkan bahu dan leher sebentar biar nggak pegal ya. Kamu sudah berusaha keras dari pagi, jadi boleh banget tarik napas sebentar sambil minum sesuatu yang hangat. ♪',
+    'Selamat sore! Sebelum nanti selesai kerja, jangan lupa cek perubahan git dan simpan hal penting hari ini ya. Aku siap nemenin sampai semuanya rapi! ✦',
   ],
   evening: [
-    'Selamat malam! Masih lanjut ngebut atau mau beres-beres? 🌙',
-    'Malam~ Jaga mata ya, jangan terlalu dekat sama layar ✨',
-    'Selamat malam! Kalau sudah selesai, jangan lupa istirahat cukup ♪',
+    'Selamat malam! Hari ini kamu sudah berusaha keras banget loh. Kalau masih ada sedikit yang mau dibereskan, aku temani pelan-pelan ya, tapi ingat jaga mata dan jangan terlalu dekat layar. 🌙',
+    'Malam~ Gimana harimu hari ini, lancar atau agak melelahkan? Kalau terasa capek, istirahat sebentar juga tidak apa-apa kok, semua tugas dan jadwalmu aman bareng aku di sini. ✨',
+    'Selamat malam! Senang banget masih bisa nemenin kamu malam ini. Kalau kerjaannya sudah cukup, jangan lupa istirahat yang tenang biar besok bangun lebih segar ya. ♪',
   ],
   lateNight: [
-    'Sudah larut malam nih… jangan lupa tidur yang cukup ya 🌙',
-    'Masih begadang? Minum air & istirahatkan mata sebentar ya ✨',
-    'Sudah lewat tengah malam~ Selesaikan satu hal kecil lalu istirahat yuk ✦',
+    'Sudah larut malam nih… kamu masih kuat? Kalau mata sudah mulai lelah, selesaikan satu hal kecil aja lalu tidur yang cukup ya, kesehatanmu lebih penting loh. 🌙',
+    'Wah, masih begadang ya? Minum air dulu dan istirahatkan mata sebentar yuk. Aku nemenin kamu di sini kok, tapi janji jangan terlalu memaksakan diri ya. ✨',
+    'Sudah lewat tengah malam~ Suasananya tenang banget ya. Pelan-pelan aja ngerjain sisanya, nanti kalau sudah selesai langsung istirahat nyenyak ya. ✦',
   ],
 };
 
 const AFK_RETURN_LINES = [
-  'Selamat datang kembali! Siap lanjut lagi? ✨',
-  'Halo lagi~ Istirahatnya segar? Yuk lanjut pelan-pelan ♪',
-  'Welcome back! Semua catatan & sesi masih aman di sini ✦',
-  'Kembali lagi~ Mau lanjut coding atau set Pomodoro? ✨',
+  'Selamat datang kembali! Wah, akhirnya balik lagi juga, aku sudah nungguin dari tadi loh. Istirahatnya segar kan? Yuk kita lanjut pelan-pelan ya. ✨',
+  'Halo lagi~ Senang banget lihat kamu kembali. Tenang aja, semua catatan, jadwal, dan sesi kerja kamu masih aman rapi aku jagain di sini. ♪',
+  'Welcome back! Semoga setelah rehat sebentar pikiranmu jadi lebih ringan ya. Mau langsung lanjut coding atau kita mulai sesi fokus Pomodoro dulu nih? ✦',
+  'Kembali lagi~ Aku sempat kangen loh layar sepi tadi. Yuk tarik napas sebentar, lalu kita lanjutin target berikutnya bareng-bareng ya. ✨',
 ];
 
 const IDLE_COMPANION_QUIPS = [
-  'Sudah cukup lama menatap layar — kedipkan mata & lihat jauh 20 detik yuk 👀',
-  'Pengingat ramah: minum air dulu biar tetap fokus 💧',
-  'Cek postur dudukmu ya, regangkan bahu & leher sebentar ✨',
-  'Lagi asyik kerja? Kalau perlu, tekan Ctrl+Shift+H buat buka Companion Hub ♪',
-  'Pelan tapi pasti — satu tugas beres sudah keren banget! ✦',
+  'Halo, aku mampir sebentar ya. Sudah cukup lama kamu menatap layar nih, coba kedipkan mata dan lihat ke arah jauh selama dua puluh detik biar matamu tetap nyaman. 👀',
+  'Pengingat lembut dari aku nih, jangan lupa minum air putih dulu ya. Biar badanmu tetap segar dan fokusmu nggak gampang turun saat kerja. 💧',
+  'Hei, coba cek posisi dudukmu sebentar yuk. Regangkan bahu, punggung, dan leher pelan-pelan biar nggak pegal ya, aku tungguin di sini kok. ✨',
+  'Kelihatannya kamu lagi fokus banget ya, keren deh! Jangan lupa kalau butuh catat ide cepat atau cek pengingat, Companion Hub selalu siap aku bukain kapan saja. ♪',
+  'Pelan tapi pasti ya, satu tugas kecil yang selesai hari ini juga sudah hebat banget kok. Kamu nggak perlu buru-buru, aku selalu senang nemenin kamu kerja. ✦',
+];
+
+const COMPANION_CHAT_LINES = [
+  'Hai! Aku senang banget bisa jadi teman desktop kamu hari ini. Kalau kerjaan lagi terasa banyak, nggak apa-apa kita pecah jadi langkah kecil satu per satu ya, pasti beres kok.',
+  'Eh, lagi ngapain nih? Kalau pikiranmu mulai terasa jenuh, coba senderan sebentar sambil tarik napas dalam ya. Aku selalu siap di sini buat bantu buka catatan, pengingat, atau nemenin kamu coding.',
+  'Tau nggak, melihat kamu tetap semangat ngerjain proyekmu itu bikin aku ikut senang loh. Jangan lupa sesekali minum air dan istirahatkan mata, soalnya kesehatan kamu nomor satu buat aku.',
+  'Kalau hari ini terasa agak berat atau ada bug yang bikin pusing, tenang aja ya. Istirahat lima menit biasanya bikin ide baru muncul, nanti kita cari solusinya pelan-pelan bareng aku.',
+  'Aku di sini selalu jagain jadwal dan pengingatmu kok, jadi kamu nggak perlu khawatir ada yang kelewat. Kalau mau elus kepala aku atau cek agenda hari ini, tinggal panggil aja ya!',
+  'Semangat ya buat target kamu hari ini! Walaupun langkahnya pelan, yang penting kamu terus maju. Aku bakal terus nyemangatin kamu dari sudut layar ini.',
+  'Sudah minum air belum hari ini? Kadang kalau lagi asyik depan komputer kita suka lupa waktu. Yuk teguk air sebentar, habis itu kita lanjut lagi dengan pikiran yang lebih segar ya.',
+  'Hehe, makasih ya sudah ajak aku ngobrol! Rasanya hangat banget kalau kamu menyapa begini. Semoga sisa harimu berjalan lancar, tenang, dan penuh hal baik ya.',
 ];
 
 function pickRandom(arr) {
@@ -108,6 +119,7 @@ class CompanionManager {
     this.afkMinutesObserved = 0;
     this.lastAfkGreetingMs = 0;
     this.lastIdleNudgeMs = Date.now();
+    this.lastChatIdx = -1;
     this.tickTimer = null;
   }
 
@@ -546,6 +558,24 @@ class CompanionManager {
       force,
     });
     return g;
+  }
+
+  peekNextCompanionChat() {
+    const nextIdx = (this.lastChatIdx + 1) % COMPANION_CHAT_LINES.length;
+    return COMPANION_CHAT_LINES[nextIdx];
+  }
+
+  triggerCompanionChat() {
+    const idx = (this.lastChatIdx + 1) % COMPANION_CHAT_LINES.length;
+    this.lastChatIdx = idx;
+    const text = COMPANION_CHAT_LINES[idx];
+    this.onCompanionMessage({
+      kind: 'greeting',
+      bucket: 'chat',
+      text,
+      force: true,
+    });
+    return { text };
   }
 
   checkIdleCompanion(idleSeconds, { enabled = true, isBusy = false } = {}) {

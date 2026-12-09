@@ -229,36 +229,41 @@
       40% { opacity: 1; transform: scale(1.15); }
     }
 
-    /* Compact clickable speech bubble toast above mascot */
+    /* Compact clickable anime subtitle bar at bottom of mascot (never blocks face!) */
     .mascot-toast {
       position: absolute;
-      top: 6px;
+      bottom: 8px;
       left: 50%;
-      transform: translateX(-50%) translateY(6px) scale(0.92);
-      max-width: calc(100% - 16px);
-      padding: 6px 11px;
-      border-radius: 12px;
-      background: rgba(20, 23, 52, 0.94);
-      border: 1.5px solid rgba(244, 188, 102, 0.85);
+      transform: translateX(-50%) translateY(6px) scale(0.94);
+      width: calc(100% - 14px);
+      max-width: calc(100% - 14px);
+      padding: 5px 9px;
+      border-radius: 10px;
+      background: rgba(16, 19, 44, 0.84);
+      backdrop-filter: blur(6px);
+      border: 1px solid rgba(244, 188, 102, 0.72);
       color: #FAF6F0;
-      font-size: 11px;
+      font-size: 10px;
       font-weight: 600;
-      line-height: 1.3;
+      line-height: 1.32;
       text-align: center;
-      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 12px rgba(244, 188, 102, 0.25);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.48), 0 0 10px rgba(244, 188, 102, 0.2);
       opacity: 0;
       pointer-events: none;
       cursor: pointer;
-      z-index: 25;
-      transition: opacity 0.22s ease, transform 0.22s ease;
-      white-space: nowrap;
+      z-index: 26;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
       overflow: hidden;
       text-overflow: ellipsis;
+      word-break: break-word;
     }
     body[data-theme="miku"] .mascot-toast {
-      background: rgba(10, 18, 36, 0.94);
-      border-color: rgba(0, 232, 255, 0.85);
-      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 12px rgba(0, 232, 255, 0.25);
+      background: rgba(10, 18, 36, 0.84);
+      border-color: rgba(0, 232, 255, 0.72);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.48), 0 0 10px rgba(0, 232, 255, 0.2);
     }
     .mascot-toast.visible {
       opacity: 1;
@@ -266,37 +271,36 @@
       pointer-events: auto;
     }
     .mascot-toast.kind-ask {
-      border-color: rgba(234, 106, 140, 0.92);
+      border-color: rgba(234, 106, 140, 0.9);
       color: #FFE4EC;
     }
     .mascot-toast.kind-warn {
-      border-color: rgba(251, 191, 36, 0.95);
+      border-color: rgba(251, 191, 36, 0.92);
       color: #FEF08A;
     }
     .mascot-toast.kind-celebrate {
-      border-color: rgba(74, 222, 128, 0.92);
+      border-color: rgba(74, 222, 128, 0.9);
       color: #DCFCE7;
     }
     .mascot-toast.kind-calendar {
+      display: block;
       border-color: rgba(0, 232, 255, 0.95);
-      background: rgba(12, 26, 52, 0.96);
+      background: rgba(12, 26, 52, 0.94);
       color: #E0F7FF;
       white-space: normal;
-      min-width: 170px;
-      padding: 7px 10px;
+      padding: 6px 9px;
     }
     .mascot-toast.kind-greeting {
-      white-space: pre-line;
-      max-width: 96%;
-      padding: 6px 10px;
+      white-space: normal;
+      padding: 5px 9px;
     }
     .mascot-toast.kind-reminder {
+      display: block;
       border-color: rgba(255, 107, 142, 0.98);
-      background: rgba(42, 14, 34, 0.96);
+      background: rgba(42, 14, 34, 0.94);
       color: #FFE4EC;
       white-space: normal;
-      min-width: 155px;
-      padding: 7px 10px;
+      padding: 6px 9px;
       animation: alarmGlow 1.5s ease-in-out infinite;
     }
     @keyframes alarmGlow {
@@ -450,6 +454,7 @@
   <script src="../node_modules/pixi.js/dist/browser/pixi.min.js"></script>
   <script>window.PIXI = PIXI;</script>
   <script src="../node_modules/pixi-live2d-display/dist/cubism4.min.js"></script>
+  <script src="./voice-dsp.js"></script>
 
   <script>
     const charWrap = document.getElementById('char-wrap');
@@ -482,7 +487,11 @@
     let audioCtx = null;
     let voiceAnalyser = null;
     let voiceTimeData = null;
+    let voiceStudioIr = null;
     let voiceActiveSource = null;
+    let voiceActiveNodes = [];
+    let voiceScheduledEntries = [];
+    let voiceStreamSession = null;
     let voicePlaying = false;
     let voiceFallbackSpeaking = false;
     let voiceMouthSmoothed = 0;
@@ -560,17 +569,50 @@
         voiceTimeData = new Uint8Array(voiceAnalyser.fftSize);
         voiceAnalyser.connect(audioCtx.destination);
       }
+      if (!voiceStudioIr && window.MikuVoiceDSP && typeof window.MikuVoiceDSP.createStudioImpulseResponse === 'function') {
+        try {
+          voiceStudioIr = window.MikuVoiceDSP.createStudioImpulseResponse(audioCtx, 0.13, 3.4);
+        } catch (_) {
+          voiceStudioIr = null;
+        }
+      }
       return audioCtx;
+    }
+
+    function cleanupVoiceNodes(nodes) {
+      if (!Array.isArray(nodes)) return;
+      for (const node of nodes) {
+        try { node.disconnect(); } catch (_) {}
+      }
     }
 
     function stopMikuVoice() {
       voiceRunId += 1;
       voicePlaying = false;
       voiceFallbackSpeaking = false;
+      if (voiceStreamSession) {
+        try {
+          if (window.mikuAPI && typeof window.mikuAPI.cancelVoiceStream === 'function') {
+            window.mikuAPI.cancelVoiceStream(voiceStreamSession.requestId);
+          }
+        } catch (_) {}
+        voiceStreamSession = null;
+      }
+      if (voiceScheduledEntries.length > 0) {
+        for (const entry of voiceScheduledEntries) {
+          try { entry.src.onended = null; entry.src.stop(); } catch (_) {}
+          cleanupVoiceNodes(entry.nodes);
+        }
+        voiceScheduledEntries = [];
+      }
       if (voiceActiveSource) {
         try { voiceActiveSource.stop(); } catch (_) {}
         try { voiceActiveSource.disconnect(); } catch (_) {}
         voiceActiveSource = null;
+      }
+      if (voiceActiveNodes.length > 0) {
+        cleanupVoiceNodes(voiceActiveNodes);
+        voiceActiveNodes = [];
       }
       try {
         if (window.speechSynthesis && window.speechSynthesis.speaking) {
@@ -587,51 +629,323 @@
       return bytes.buffer;
     }
 
-    function playBufferChunk(ctx, audioBuffer, presetCfg, volume, runId) {
-      return new Promise((resolve) => {
-        if (runId !== voiceRunId) return resolve(false);
-        const src = ctx.createBufferSource();
-        src.buffer = audioBuffer;
-        src.playbackRate.value = (presetCfg && presetCfg.playbackRate) || 1.18;
-
-        const eq = ctx.createBiquadFilter();
-        eq.type = 'highshelf';
-        eq.frequency.value = (presetCfg && presetCfg.highShelfFreq) || 3400;
-        eq.gain.value = (presetCfg && presetCfg.highShelfGainDb) ?? 3.5;
-
-        const gain = ctx.createGain();
-        gain.gain.value = Math.max(0, Math.min(1.5, Number(volume) || 0.85));
-
-        src.connect(eq);
-        eq.connect(gain);
-        gain.connect(voiceAnalyser);
-
-        voiceActiveSource = src;
-        voicePlaying = true;
-        src.onended = () => {
-          if (voiceActiveSource === src) voiceActiveSource = null;
-          try { src.disconnect(); eq.disconnect(); gain.disconnect(); } catch (_) {}
-          resolve(true);
-        };
-        try {
-          src.start(0);
-        } catch (_) {
-          if (voiceActiveSource === src) voiceActiveSource = null;
-          resolve(false);
-        }
-      });
+    function pcm16Base64ToAudioBuffer(ctx, b64, sampleRate = 24000) {
+      const ab = base64ToArrayBuffer(b64);
+      const view = new DataView(ab);
+      const sampleCount = Math.floor(ab.byteLength / 2);
+      const audioBuf = ctx.createBuffer(1, Math.max(1, sampleCount), sampleRate);
+      const ch = audioBuf.getChannelData(0);
+      for (let i = 0; i < sampleCount; i++) {
+        ch[i] = view.getInt16(i * 2, true) / 32768;
+      }
+      return audioBuf;
     }
 
-    function speakOfflineFallback(text, presetCfg, volume, runId) {
+    function prepareStretchedBuffer(ctx, audioBuffer, presetCfg, overridePitch = null, overrideTempo = null) {
+      const pitchShift = overridePitch || (presetCfg && (presetCfg.pitchShift || presetCfg.playbackRate)) || 1.24;
+      const targetTempo = overrideTempo || (presetCfg && presetCfg.tempo) || 1.08;
+      const stretchFactor = pitchShift / targetTempo;
+      const dsp = window.MikuVoiceDSP;
+      if (!dsp || typeof dsp.timeStretchPcm !== 'function') {
+        return audioBuffer;
+      }
+      try {
+        const sr = audioBuffer.sampleRate || ctx.sampleRate || 48000;
+        const chCount = Math.min(2, audioBuffer.numberOfChannels || 1);
+        const stretchedChannels = [];
+        let maxLen = 0;
+        for (let ch = 0; ch < chCount; ch++) {
+          const raw = audioBuffer.getChannelData(ch);
+          const processed = dsp.timeStretchPcm(raw, sr, stretchFactor);
+          stretchedChannels.push(processed);
+          if (processed.length > maxLen) maxLen = processed.length;
+        }
+        if (maxLen < 64) return audioBuffer;
+        const outBuf = ctx.createBuffer(chCount, maxLen, sr);
+        for (let ch = 0; ch < chCount; ch++) {
+          outBuf.getChannelData(ch).set(stretchedChannels[ch]);
+        }
+        return outBuf;
+      } catch (_) {
+        return audioBuffer;
+      }
+    }
+
+    function scheduleStreamAudioBuffer(ctx, audioBuffer, presetCfg, volume, runId, engine, session, sentenceText = '', praatApplied = false) {
+      if (runId !== voiceRunId || !session) return;
+
+      const src = ctx.createBufferSource();
+      let rate = 1.0;
+      const nodes = [src];
+
+      if (praatApplied) {
+        // Already studio-transformed by Praat PSOLA + formant warping + soft loudness limiter!
+        // Play pure 1.0x with gentle cozy sheen and brickwall safety limiter (0% robot, 0% clip).
+        src.buffer = audioBuffer;
+        src.playbackRate.value = 1.0;
+
+        const masterGain = ctx.createGain();
+        masterGain.gain.value = Math.max(0, Math.min(1.0, Number(volume) || 0.85));
+
+        const limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.value = -2.0;
+        limiter.knee.value = 6;
+        limiter.ratio.value = 12;
+        limiter.attack.value = 0.002;
+        limiter.release.value = 0.06;
+
+        const sheenMix = 0.045;
+        const dryGain = ctx.createGain();
+        dryGain.gain.value = 1 - sheenMix * 0.4;
+
+        src.connect(dryGain);
+        dryGain.connect(masterGain);
+        masterGain.connect(limiter);
+        nodes.push(dryGain, masterGain, limiter);
+
+        if (voiceStudioIr) {
+          const convolver = ctx.createConvolver();
+          convolver.buffer = voiceStudioIr;
+          const wetGain = ctx.createGain();
+          wetGain.gain.value = sheenMix;
+          src.connect(convolver);
+          convolver.connect(wetGain);
+          wetGain.connect(masterGain);
+          nodes.push(convolver, wetGain);
+        }
+
+        limiter.connect(voiceAnalyser);
+      } else if (engine === 'pocket') {
+        rate = (presetCfg && presetCfg.pocketPitch) || 1.07;
+        // Skip WSOLA for neural-kawaii Pocket TTS -> 100% pure organic voice with ZERO robotic/metallic buzz!
+        if (presetCfg && presetCfg.pocketUseWsola && presetCfg.pocketTempo) {
+          src.buffer = prepareStretchedBuffer(ctx, audioBuffer, presetCfg, rate, presetCfg.pocketTempo);
+        } else {
+          src.buffer = audioBuffer;
+        }
+        src.playbackRate.value = rate;
+
+        // Velvety soft & cute anime vocal polish (Luna/Moka): removes consonant sharpness, keeps voice tender & kawaii
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 135;
+        hp.Q.value = 0.7;
+
+        const lowShelf = ctx.createBiquadFilter();
+        lowShelf.type = 'lowshelf';
+        lowShelf.frequency.value = 340;
+        lowShelf.gain.value = (presetCfg && presetCfg.pocketLowShelfDb) ?? -2.0;
+
+        // Soften crisp consonant bite around 3.1 kHz so delivery feels velvety & gentle
+        const softCut = ctx.createBiquadFilter();
+        softCut.type = 'peaking';
+        softCut.frequency.value = 3100;
+        softCut.Q.value = 1.2;
+        softCut.gain.value = (presetCfg && presetCfg.pocketSoftCutDb) ?? -2.4;
+
+        // Gentle velvet top-end roll-off (eliminates any harshness)
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = (presetCfg && presetCfg.pocketLowPassFreq) || 7800;
+        lp.Q.value = 0.55;
+
+        const sheenMix = Math.max(0, Math.min(0.14, (presetCfg && presetCfg.pocketSheenMix) ?? 0.06));
+        const dryGain = ctx.createGain();
+        dryGain.gain.value = 1 - sheenMix * 0.45;
+
+        // Keep masterGain <= 1.0 + safety limiter so full 100% volume is loud yet 100% crackle-free
+        const masterGain = ctx.createGain();
+        masterGain.gain.value = Math.max(0, Math.min(1.0, Number(volume) || 0.85));
+
+        const limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.value = -2.5;
+        limiter.knee.value = 6;
+        limiter.ratio.value = 12;
+        limiter.attack.value = 0.002;
+        limiter.release.value = 0.06;
+
+        src.connect(hp);
+        hp.connect(lowShelf);
+        lowShelf.connect(softCut);
+        softCut.connect(lp);
+        lp.connect(dryGain);
+        dryGain.connect(masterGain);
+        masterGain.connect(limiter);
+        nodes.push(hp, lowShelf, softCut, lp, dryGain, masterGain, limiter);
+
+        if (voiceStudioIr && sheenMix > 0.005) {
+          const convolver = ctx.createConvolver();
+          convolver.buffer = voiceStudioIr;
+          const wetGain = ctx.createGain();
+          wetGain.gain.value = sheenMix;
+          lp.connect(convolver);
+          convolver.connect(wetGain);
+          wetGain.connect(masterGain);
+          nodes.push(convolver, wetGain);
+        }
+
+        limiter.connect(voiceAnalyser);
+      } else if (engine === 'supertonic') {
+        rate = (presetCfg && presetCfg.neuralPitch) || 1.04;
+        src.buffer = audioBuffer;
+        src.playbackRate.value = rate;
+
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 95;
+        hp.Q.value = 0.7;
+
+        const air = ctx.createBiquadFilter();
+        air.type = 'highshelf';
+        air.frequency.value = 7500;
+        air.gain.value = (presetCfg && presetCfg.neuralAirDb) ?? 1.4;
+
+        const masterGain = ctx.createGain();
+        masterGain.gain.value = Math.max(0, Math.min(1.6, Number(volume) || 0.85));
+
+        src.connect(hp);
+        hp.connect(air);
+        air.connect(masterGain);
+        masterGain.connect(voiceAnalyser);
+        nodes.push(hp, air, masterGain);
+      } else {
+        // Google Translate TTS fallback: full WSOLA + feminine studio vocal chain
+        rate = (presetCfg && (presetCfg.pitchShift || presetCfg.playbackRate)) || 1.3;
+        src.buffer = prepareStretchedBuffer(ctx, audioBuffer, presetCfg);
+        src.playbackRate.value = rate;
+
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = (presetCfg && presetCfg.highPassFreq) || 215;
+        hp.Q.value = 0.7;
+
+        const lowShelf = ctx.createBiquadFilter();
+        lowShelf.type = 'lowshelf';
+        lowShelf.frequency.value = (presetCfg && presetCfg.lowShelfFreq) || 440;
+        lowShelf.gain.value = (presetCfg && presetCfg.lowShelfGainDb) ?? -5.8;
+
+        const sweet = ctx.createBiquadFilter();
+        sweet.type = 'peaking';
+        sweet.frequency.value = (presetCfg && presetCfg.sweetFreq) || 2850;
+        sweet.Q.value = 0.95;
+        sweet.gain.value = (presetCfg && presetCfg.sweetGainDb) ?? 3.1;
+
+        const deEss = ctx.createBiquadFilter();
+        deEss.type = 'peaking';
+        deEss.frequency.value = (presetCfg && presetCfg.deEssFreq) || 5500;
+        deEss.Q.value = 2.4;
+        deEss.gain.value = (presetCfg && presetCfg.deEssGainDb) ?? -2.6;
+
+        const air = ctx.createBiquadFilter();
+        air.type = 'highshelf';
+        air.frequency.value = (presetCfg && presetCfg.airFreq) || 7200;
+        air.gain.value = (presetCfg && presetCfg.airGainDb) ?? 2.6;
+
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = (presetCfg && presetCfg.lowPassFreq) || 11500;
+        lp.Q.value = 0.5;
+
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -16;
+        comp.knee.value = 22;
+        comp.ratio.value = 2.0;
+        comp.attack.value = 0.01;
+        comp.release.value = 0.08;
+
+        const masterGain = ctx.createGain();
+        masterGain.gain.value = Math.max(0, Math.min(1.9, (Number(volume) || 0.85) * ((presetCfg && presetCfg.makeupGain) || 1.24)));
+
+        src.connect(hp);
+        hp.connect(lowShelf);
+        lowShelf.connect(sweet);
+        sweet.connect(deEss);
+        deEss.connect(air);
+        air.connect(lp);
+        lp.connect(comp);
+        comp.connect(masterGain);
+        masterGain.connect(voiceAnalyser);
+        nodes.push(hp, lowShelf, sweet, deEss, air, lp, comp, masterGain);
+      }
+
+      const now = ctx.currentTime;
+      const startAt = session.nextPlayTime > now + 0.005 ? session.nextPlayTime : now + 0.015;
+      const durSec = src.buffer.duration / rate;
+      // Gentle natural 160ms breath pause between distinct spoken sentences
+      const breathSec = engine === 'pocket' ? 0.16 : 0.08;
+      session.nextPlayTime = startAt + durSec + breathSec;
+
+      const entry = { src, nodes };
+      voiceScheduledEntries.push(entry);
+      voicePlaying = true;
+
+      const delayMs = Math.max(0, Math.round((startAt - now) * 1000));
+      if (!session.started) {
+        session.started = true;
+        if (typeof session.onAudioStart === 'function') {
+          if (delayMs <= 20) {
+            try { session.onAudioStart(sentenceText); } catch (_) {}
+          } else {
+            setTimeout(() => {
+              if (runId === voiceRunId) {
+                try { session.onAudioStart(sentenceText); } catch (_) {}
+              }
+            }, delayMs);
+          }
+        }
+      } else if (sentenceText && typeof session.onSubtitle === 'function') {
+        if (delayMs <= 20) {
+          try { session.onSubtitle(sentenceText); } catch (_) {}
+        } else {
+          setTimeout(() => {
+            if (runId === voiceRunId) {
+              try { session.onSubtitle(sentenceText); } catch (_) {}
+            }
+          }, delayMs);
+        }
+      }
+
+      src.onended = () => {
+        const idx = voiceScheduledEntries.indexOf(entry);
+        if (idx !== -1) voiceScheduledEntries.splice(idx, 1);
+        cleanupVoiceNodes(nodes);
+        if (runId === voiceRunId && voiceScheduledEntries.length === 0 && session.done) {
+          voicePlaying = false;
+        }
+      };
+
+      try {
+        src.start(startAt);
+      } catch (_) {
+        const idx = voiceScheduledEntries.indexOf(entry);
+        if (idx !== -1) voiceScheduledEntries.splice(idx, 1);
+        cleanupVoiceNodes(nodes);
+      }
+    }
+
+    function speakOfflineFallback(text, presetCfg, volume, runId, onAudioStart = null) {
       try {
         if (!window.speechSynthesis || !text || runId !== voiceRunId) return;
         window.speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(text);
-        u.lang = (presetCfg && presetCfg.lang === 'ja') ? 'ja-JP' : 'id-ID';
-        u.pitch = (presetCfg && presetCfg.fallbackPitch) || 1.5;
-        u.rate = (presetCfg && presetCfg.fallbackRate) || 1.12;
+        const langCode = (presetCfg && presetCfg.lang === 'ja') ? 'ja-JP' : 'id-ID';
+        u.lang = langCode;
+        const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+        if (voices.length > 0 && window.MikuVoiceDSP && typeof window.MikuVoiceDSP.pickBestFemaleVoice === 'function') {
+          const picked = window.MikuVoiceDSP.pickBestFemaleVoice(voices, presetCfg && presetCfg.lang);
+          if (picked) u.voice = picked;
+        }
+        u.pitch = (presetCfg && presetCfg.fallbackPitch) || 1.56;
+        u.rate = (presetCfg && presetCfg.fallbackRate) || 1.04;
         u.volume = Math.max(0, Math.min(1, Number(volume) || 0.85));
-        u.onstart = () => { if (runId === voiceRunId) voiceFallbackSpeaking = true; };
+        u.onstart = () => {
+          if (runId === voiceRunId) {
+            voiceFallbackSpeaking = true;
+            if (typeof onAudioStart === 'function') {
+              try { onAudioStart(); } catch (_) {}
+            }
+          }
+        };
         u.onend = () => { if (runId === voiceRunId) voiceFallbackSpeaking = false; };
         u.onerror = () => { if (runId === voiceRunId) voiceFallbackSpeaking = false; };
         window.speechSynthesis.speak(u);
@@ -640,46 +954,101 @@
       }
     }
 
-    async function speakMiku(text, { preset = null, volume = null, force = false } = {}) {
-      if (!text) return;
-      if (!force && !voiceEnabled) return;
+    if (window.mikuAPI && typeof window.mikuAPI.onVoiceStreamChunk === 'function') {
+      window.mikuAPI.onVoiceStreamChunk(async (chunk) => {
+        const session = voiceStreamSession;
+        if (!session || !chunk || chunk.requestId !== session.requestId || session.runId !== voiceRunId) return;
+        const ctx = ensureVoiceAudioCtx();
+        if (!ctx) return;
+
+        // Serialize chunk decoding/scheduling in strict arrival order
+        session.chain = session.chain.then(async () => {
+          if (session.runId !== voiceRunId || voiceStreamSession !== session) return;
+          try {
+            let audioBuf = null;
+            if (chunk.pcm16Base64) {
+              audioBuf = pcm16Base64ToAudioBuffer(ctx, chunk.pcm16Base64, chunk.sampleRate || 24000);
+            } else if (chunk.audioBase64) {
+              const ab = base64ToArrayBuffer(chunk.audioBase64);
+              audioBuf = await ctx.decodeAudioData(ab);
+            }
+            if (!audioBuf || session.runId !== voiceRunId) return;
+            scheduleStreamAudioBuffer(
+              ctx,
+              audioBuf,
+              chunk.preset,
+              session.volume,
+              session.runId,
+              chunk.engine || 'supertonic',
+              session,
+              chunk.sentenceText || '',
+              Boolean(chunk.praatApplied)
+            );
+          } catch (_) {}
+        });
+      });
+
+      window.mikuAPI.onVoiceStreamDone((res) => {
+        const session = voiceStreamSession;
+        if (!session || !res || res.requestId !== session.requestId || session.runId !== voiceRunId) return;
+        session.chain = session.chain.then(() => {
+          if (session.runId !== voiceRunId) return;
+          session.done = true;
+          if (!res.ok && !res.aborted && !res.muted && !session.started) {
+            if (res.spokenText) {
+              speakOfflineFallback(res.spokenText, res.preset, session.volume, session.runId, session.onAudioStart);
+              return;
+            }
+          }
+          if (!session.started && typeof session.onAudioStart === 'function' && !res.aborted) {
+            session.started = true;
+            try { session.onAudioStart(); } catch (_) {}
+          }
+          if (voiceScheduledEntries.length === 0) {
+            voicePlaying = false;
+          }
+        });
+      });
+    }
+
+    function formatSubtitleLine(str) {
+      const s = String(str || '').trim();
+      if (!s) return '';
+      return s.charAt(0).toUpperCase() + s.slice(1);
+    }
+
+    function speakMiku(text, { preset = null, volume = null, force = false, onAudioStart = null, onSubtitle = null } = {}) {
+      if (!text) {
+        if (typeof onAudioStart === 'function') try { onAudioStart(); } catch (_) {}
+        return;
+      }
+      const activeVol = volume !== null && volume !== undefined ? Number(volume) : voiceVolume;
+      if ((!force && !voiceEnabled) || activeVol <= 0.01) {
+        if (typeof onAudioStart === 'function') try { onAudioStart(); } catch (_) {}
+        return;
+      }
       stopMikuVoice();
       const myRun = voiceRunId;
       const activePreset = preset || voicePreset || 'miku';
-      const activeVol = volume !== null && volume !== undefined ? Number(volume) : voiceVolume;
-      if (activeVol <= 0.01) return;
-
-      try {
-        const res = await window.mikuAPI.synthesizeVoice({ text, preset: activePreset });
-        if (myRun !== voiceRunId) return;
-        if (!res || !res.ok || !Array.isArray(res.audioChunks) || res.audioChunks.length === 0) {
-          if (res && res.spokenText && !res.muted) {
-            speakOfflineFallback(res.spokenText, res.preset, activeVol, myRun);
-          }
-          return;
-        }
-        const ctx = ensureVoiceAudioCtx();
-        if (!ctx) {
-          speakOfflineFallback(res.spokenText, res.preset, activeVol, myRun);
-          return;
-        }
-
-        // Decode & play chunks sequentially with smooth lip-sync
-        for (const b64 of res.audioChunks) {
-          if (myRun !== voiceRunId) break;
-          const ab = base64ToArrayBuffer(b64);
-          const decoded = await ctx.decodeAudioData(ab);
-          if (myRun !== voiceRunId) break;
-          await playBufferChunk(ctx, decoded, res.preset, activeVol, myRun);
-        }
-        if (myRun === voiceRunId) {
-          voicePlaying = false;
-        }
-      } catch (_) {
-        if (myRun === voiceRunId) {
-          voicePlaying = false;
-        }
+      const requestId = `vs_${myRun}_${Date.now()}`;
+      const ctx = ensureVoiceAudioCtx();
+      if (!ctx) {
+        speakOfflineFallback(text, { lang: activePreset === 'jp_vibe' ? 'ja' : 'id' }, activeVol, myRun, onAudioStart);
+        return;
       }
+
+      voiceStreamSession = {
+        requestId,
+        runId: myRun,
+        volume: activeVol,
+        nextPlayTime: 0,
+        started: false,
+        done: false,
+        onAudioStart,
+        onSubtitle,
+        chain: Promise.resolve(),
+      };
+      window.mikuAPI.startVoiceStream({ requestId, text, preset: activePreset });
     }
 
     function showMascotToast(text, { kind = 'info', durationMs = 4600, action = 'open-cmd', reminderId = null, meetLink = '' } = {}) {
@@ -795,23 +1164,39 @@
       }
     }
 
+    function collectReactMotions(defs) {
+      const motions = (defs && defs.motions) || {};
+      const groups = Object.keys(motions);
+      const ordered = [
+        ...groups.filter((g) => /tap|body|react/i.test(g)),
+        ...groups.filter((g) => !/idle/i.test(g) && !/tap|body|react/i.test(g)),
+      ];
+      const entries = [];
+      for (const group of ordered) {
+        const list = Array.isArray(motions[group]) ? motions[group] : [];
+        for (let i = 0; i < list.length; i++) {
+          entries.push({ group, index: i });
+        }
+      }
+      return entries;
+    }
+
     function triggerSpecialReaction({ expr = 'exp_03', fallbackIdx = 2, motionIdx = 3, durationMs = 3000 } = {}) {
       if (activeMode !== 'live2d' || !live2dModel) return;
       try {
         const defs = (live2dModel.internalModel && live2dModel.internalModel.settings) || {};
         const exprs = Array.isArray(defs.expressions) ? defs.expressions : [];
         const exprNames = new Set(exprs.map((e) => e.Name || e.name));
-        const motionGroups = (defs.motions && Object.keys(defs.motions)) || [];
-        const tapGroup = motionGroups.find((g) => /tap|body|react/i.test(g)) || motionGroups.find((g) => !/idle/i.test(g));
-        const tapCount = (tapGroup && defs.motions && defs.motions[tapGroup] && defs.motions[tapGroup].length) || 0;
+        const reactMotions = collectReactMotions(defs);
 
         if (exprNames.has(expr)) {
           live2dModel.expression(expr);
         } else if (exprs.length > 0) {
           live2dModel.expression(fallbackIdx % exprs.length);
         }
-        if (tapGroup && tapCount > 0) {
-          live2dModel.motion(tapGroup, motionIdx % tapCount, PIXI.live2d.MotionPriority.FORCE);
+        if (reactMotions.length > 0) {
+          const picked = reactMotions[motionIdx % reactMotions.length];
+          live2dModel.motion(picked.group, picked.index, PIXI.live2d.MotionPriority.FORCE);
         }
         setTimeout(() => {
           if (live2dModel && activeMode === 'live2d') {
@@ -937,7 +1322,7 @@
           voiceMouthSmoothed += (targetMouth - voiceMouthSmoothed) * 0.45;
           try { core.setParameterValueById('ParamA', voiceMouthSmoothed); } catch (_) {}
           try { core.setParameterValueById('ParamMouthOpenY', voiceMouthSmoothed); } catch (_) {}
-        } else if (currentState === 'speaking' || voiceFallbackSpeaking) {
+        } else if (voiceFallbackSpeaking || (!voiceEnabled && currentState === 'speaking')) {
           lipSyncPhase += delta * 0.24;
           const mouth = Math.min(
             1,
@@ -969,14 +1354,22 @@
       const baseW = live2dModel.internalModel.originalWidth || 1000;
       const baseH = live2dModel.internalModel.originalHeight || 1000;
 
-      // VTuber waist-up / three-quarter framing so face, eyes, and hands are super expressive
-      const targetScaleH = (h * 1.48) / baseH;
-      const maxScaleW = (w * 1.55) / baseW;
-      const scale = Math.min(targetScaleH, maxScaleW);
+      if (baseW > baseH) {
+        // Landscape full-body / action custom models
+        const scale = Math.min((h * 1.12) / baseH, (w * 1.48) / baseW);
+        live2dModel.scale.set(scale);
+        live2dModel.anchor.set(0.5, 0.5);
+        live2dModel.position.set(w * 0.5, h * 0.52);
+      } else {
+        // Portrait VTuber waist-up / three-quarter framing (e.g. Mao 5800x8400)
+        const targetScaleH = (h * 1.48) / baseH;
+        const maxScaleW = (w * 1.55) / baseW;
+        const scale = Math.min(targetScaleH, maxScaleW);
 
-      live2dModel.scale.set(scale);
-      live2dModel.anchor.set(0.5, 0.06);
-      live2dModel.position.set(w * 0.5, 6);
+        live2dModel.scale.set(scale);
+        live2dModel.anchor.set(0.5, 0.06);
+        live2dModel.position.set(w * 0.5, 6);
+      }
     }
 
     function applyLive2dState(state) {
@@ -984,9 +1377,7 @@
       const defs = (live2dModel.internalModel && live2dModel.internalModel.settings) || {};
       const exprs = Array.isArray(defs.expressions) ? defs.expressions : [];
       const exprNames = new Set(exprs.map((e) => e.Name || e.name));
-      const motionGroups = (defs.motions && Object.keys(defs.motions)) || [];
-      const tapGroup = motionGroups.find((g) => /tap|body|react/i.test(g)) || motionGroups.find((g) => !/idle/i.test(g)) || 'Idle';
-      const tapCount = (defs.motions && defs.motions[tapGroup] && defs.motions[tapGroup].length) || 0;
+      const reactMotions = collectReactMotions(defs);
 
       const pickExpr = (preferredName, fallbackIdx) => {
         if (exprNames.has(preferredName)) {
@@ -996,12 +1387,13 @@
         }
       };
 
-      const playMotion = (group, idx) => {
+      const playReactMotion = (idx) => {
         try {
-          if (group === 'Idle') {
+          if (reactMotions.length > 0) {
+            const picked = reactMotions[idx % reactMotions.length];
+            live2dModel.motion(picked.group, picked.index, PIXI.live2d.MotionPriority.FORCE);
+          } else {
             live2dModel.motion('Idle', 0, PIXI.live2d.MotionPriority.IDLE);
-          } else if (tapCount > 0) {
-            live2dModel.motion(group, idx % tapCount, PIXI.live2d.MotionPriority.FORCE);
           }
         } catch (_) {}
       };
@@ -1011,19 +1403,19 @@
 
       if (state === 'thinking') {
         pickExpr('exp_06', 5);
-        playMotion(tapGroup, 0);
+        playReactMotion(0);
         live2dModel.focus(w * 0.85, h * 0.14);
       } else if (state === 'asking') {
         pickExpr('exp_07', 6);
-        playMotion(tapGroup, 1);
+        playReactMotion(1);
         live2dModel.focus(w * 0.5, h * 0.42);
       } else if (state === 'speaking') {
         pickExpr('exp_04', 3);
-        playMotion(tapGroup, 3);
+        playReactMotion(2);
         live2dModel.focus(w * 0.5, h * 0.45);
       } else {
         pickExpr('exp_01', 0);
-        playMotion('Idle', 0);
+        try { live2dModel.motion('Idle', 0, PIXI.live2d.MotionPriority.IDLE); } catch (_) {}
       }
     }
 
@@ -1182,26 +1574,47 @@
         stopMikuVoice();
         return;
       } else if (evt.type === 'voice-test') {
-        triggerSpecialReaction({ expr: 'exp_03', fallbackIdx: 2, motionIdx: 3, durationMs: 4500 });
-        spawnParticles(['♪', '✨', '✦'], 5);
         if (evt.text) {
-          showMascotToast(`🎤 ${evt.text}`, { kind: 'greeting', durationMs: 6500, action: 'none' });
-          speakMiku(evt.text, { preset: evt.preset, volume: evt.volume, force: true });
+          speakMiku(evt.text, {
+            preset: evt.preset,
+            volume: evt.volume,
+            force: true,
+            onAudioStart: (line) => {
+              triggerSpecialReaction({ expr: 'exp_03', fallbackIdx: 2, motionIdx: 3, durationMs: 8500 });
+              spawnParticles(['♪', '✨', '✦'], 5);
+              showMascotToast(`🎤 ${formatSubtitleLine(line) || evt.text}`, { kind: 'greeting', durationMs: 6500, action: 'none' });
+            },
+            onSubtitle: (line) => {
+              showMascotToast(`🎤 ${formatSubtitleLine(line)}`, { kind: 'greeting', durationMs: 5500, action: 'none' });
+            },
+          });
         }
         return;
       }
       if (evt.type === 'done') {
         if (evt.sound !== false) playChime('done');
-        if (notifyBubbleEnabled && evt.text) {
-          showMascotToast(evt.text, { kind: 'info', durationMs: 5200, action: 'open-cmd' });
+        const showDoneUi = () => {
+          if (notifyBubbleEnabled && evt.text) {
+            showMascotToast(evt.text, { kind: 'info', durationMs: 5200, action: 'open-cmd' });
+          }
+        };
+        if (evt.sound !== false) {
+          speakMiku(evt.text || 'Sudah selesai!', { onAudioStart: showDoneUi });
+        } else {
+          showDoneUi();
         }
-        if (evt.sound !== false) speakMiku(evt.text || 'Sudah selesai!');
       } else if (evt.type === 'ask') {
         if (evt.sound !== false) playChime('ask');
-        if (notifyBubbleEnabled && evt.text) {
-          showMascotToast(evt.text, { kind: 'ask', durationMs: 7000, action: 'open-cmd' });
+        const showAskUi = () => {
+          if (notifyBubbleEnabled && evt.text) {
+            showMascotToast(evt.text, { kind: 'ask', durationMs: 7000, action: 'open-cmd' });
+          }
+        };
+        if (evt.sound !== false) {
+          speakMiku(evt.text || 'Ada pertanyaan nih!', { onAudioStart: showAskUi });
+        } else {
+          showAskUi();
         }
-        if (evt.sound !== false) speakMiku(evt.text || 'Ada pertanyaan nih!');
       } else if (evt.type === 'token-warn') {
         if (evt.sound !== false) playChime('warn');
         triggerSpecialReaction({ expr: 'exp_08', fallbackIdx: 7, motionIdx: 2, durationMs: 3600 });
@@ -1210,64 +1623,117 @@
         }
       } else if (evt.type === 'celebrate') {
         if (evt.sound !== false) playChime('celebrate');
-        triggerSpecialReaction({ expr: 'exp_03', fallbackIdx: 2, motionIdx: 4, durationMs: 3200 });
-        spawnParticles(['✦', '✨', '★', '♪'], 6);
-        if (notifyBubbleEnabled && evt.text) {
-          showMascotToast(evt.text, { kind: 'celebrate', durationMs: 4200, action: 'open-cmd' });
+        const showCelebrateUi = () => {
+          triggerSpecialReaction({ expr: 'exp_03', fallbackIdx: 2, motionIdx: 4, durationMs: 4200 });
+          spawnParticles(['✦', '✨', '★', '♪'], 6);
+          if (notifyBubbleEnabled && evt.text) {
+            showMascotToast(evt.text, { kind: 'celebrate', durationMs: 5000, action: 'open-cmd' });
+          }
+        };
+        if (evt.sound !== false && evt.text) {
+          speakMiku(evt.text, { onAudioStart: showCelebrateUi });
+        } else {
+          showCelebrateUi();
         }
-        if (evt.sound !== false && evt.text) speakMiku(evt.text);
       } else if (evt.type === 'pomodoro-done') {
         if (evt.sound !== false) playChime('celebrate');
-        triggerSpecialReaction({ expr: 'exp_03', fallbackIdx: 2, motionIdx: 4, durationMs: 3800 });
-        spawnParticles(['🍅', '✨', '♪', '✦'], 6);
-        if (notifyBubbleEnabled && evt.text) {
-          showMascotToast(evt.text, { kind: 'celebrate', durationMs: 8500, action: 'open-hub:pomodoro' });
+        const showPomoUi = () => {
+          triggerSpecialReaction({ expr: 'exp_03', fallbackIdx: 2, motionIdx: 4, durationMs: 4500 });
+          spawnParticles(['🍅', '✨', '♪', '✦'], 6);
+          if (notifyBubbleEnabled && evt.text) {
+            showMascotToast(evt.text, { kind: 'celebrate', durationMs: 8500, action: 'open-hub:pomodoro' });
+          }
+        };
+        if (evt.sound !== false && evt.text) {
+          speakMiku(evt.text, { onAudioStart: showPomoUi });
+        } else {
+          showPomoUi();
         }
-        if (evt.sound !== false && evt.text) speakMiku(evt.text);
       } else if (evt.type === 'reminder') {
         if (evt.sound !== false) playChime('alarm');
-        triggerSpecialReaction({ expr: 'exp_07', fallbackIdx: 6, motionIdx: 1, durationMs: 4200 });
-        spawnParticles(['⏰', '✦', '!'], 5);
-        if (evt.text) {
-          showMascotToast(evt.text, {
-            kind: 'reminder',
-            durationMs: 0,
-            action: 'open-hub:reminders',
-            reminderId: evt.reminderId || null,
-          });
-          if (evt.sound !== false) speakMiku(`Pengingat! ${evt.text}`);
+        const showRemUi = () => {
+          triggerSpecialReaction({ expr: 'exp_07', fallbackIdx: 6, motionIdx: 1, durationMs: 4500 });
+          spawnParticles(['⏰', '✦', '!'], 5);
+          if (evt.text) {
+            showMascotToast(evt.text, {
+              kind: 'reminder',
+              durationMs: 0,
+              action: 'open-hub:reminders',
+              reminderId: evt.reminderId || null,
+            });
+          }
+        };
+        if (evt.text && evt.sound !== false) {
+          speakMiku(`Pengingat! ${evt.text}`, { onAudioStart: showRemUi });
+        } else {
+          showRemUi();
         }
       } else if (evt.type === 'reminder-clear') {
         clearStickyReminder(evt.reminderId || '');
       } else if (evt.type === 'calendar-alert') {
         if (evt.sound !== false) playChime('alarm');
-        triggerSpecialReaction({ expr: 'exp_07', fallbackIdx: 6, motionIdx: 1, durationMs: 4200 });
-        spawnParticles(['📅', '✨', '⏰'], 5);
-        if (evt.text) {
-          showMascotToast(evt.text, {
-            kind: 'calendar',
-            durationMs: 14000,
-            action: 'open-hub:calendar',
-            meetLink: evt.meetLink || '',
-          });
-          if (evt.sound !== false) speakMiku(`Pengingat jadwal. ${evt.text}`);
+        const showCalUi = () => {
+          triggerSpecialReaction({ expr: 'exp_07', fallbackIdx: 6, motionIdx: 1, durationMs: 4500 });
+          spawnParticles(['📅', '✨', '⏰'], 5);
+          if (evt.text) {
+            showMascotToast(evt.text, {
+              kind: 'calendar',
+              durationMs: 14000,
+              action: 'open-hub:calendar',
+              meetLink: evt.meetLink || '',
+            });
+          }
+        };
+        if (evt.text && evt.sound !== false) {
+          speakMiku(`Pengingat jadwal. ${evt.text}`, { onAudioStart: showCalUi });
+        } else {
+          showCalUi();
         }
       } else if (evt.type === 'greeting') {
         if (evt.sound !== false) playChime('pat');
-        triggerSpecialReaction({ expr: 'exp_03', fallbackIdx: 2, motionIdx: 3, durationMs: 3200 });
-        spawnParticles(['✨', '♪', '✦'], 4);
-        if (notifyBubbleEnabled && evt.text) {
-          showMascotToast(evt.text, {
-            kind: evt.text.includes('\n') ? 'greeting' : 'info',
-            durationMs: evt.text.includes('\n') ? 8000 : 6000,
-            action: evt.text.includes('\n') ? 'open-hub:calendar' : 'none',
+        const greetAct = evt.text && evt.text.includes('\n') ? 'open-hub:calendar' : 'none';
+        const showGreetUi = (line) => {
+          triggerSpecialReaction({ expr: 'exp_03', fallbackIdx: 2, motionIdx: 3, durationMs: 6500 });
+          spawnParticles(['✨', '♪', '✦'], 5);
+          if (notifyBubbleEnabled && (line || evt.text)) {
+            showMascotToast(formatSubtitleLine(line) || evt.text, {
+              kind: 'greeting',
+              durationMs: 6500,
+              action: greetAct,
+            });
+          }
+        };
+        if (evt.sound !== false && evt.text) {
+          speakMiku(evt.text, {
+            onAudioStart: showGreetUi,
+            onSubtitle: (line) => {
+              if (notifyBubbleEnabled && line) {
+                showMascotToast(formatSubtitleLine(line), { kind: 'greeting', durationMs: 5500, action: greetAct });
+              }
+            },
           });
+        } else {
+          showGreetUi('');
         }
-        if (evt.sound !== false && evt.text) speakMiku(evt.text);
       } else if (evt.type === 'idle-nudge') {
-        triggerSpecialReaction({ expr: 'exp_02', fallbackIdx: 1, motionIdx: 5, durationMs: 2800 });
-        if (notifyBubbleEnabled && evt.text) {
-          showMascotToast(evt.text, { kind: 'info', durationMs: 6500, action: 'none' });
+        const showIdleUi = (line) => {
+          triggerSpecialReaction({ expr: 'exp_02', fallbackIdx: 1, motionIdx: 5, durationMs: 5500 });
+          spawnParticles(['✨', '♪'], 4);
+          if (notifyBubbleEnabled && (line || evt.text)) {
+            showMascotToast(formatSubtitleLine(line) || evt.text, { kind: 'info', durationMs: 6000, action: 'none' });
+          }
+        };
+        if (evt.sound !== false && evt.text) {
+          speakMiku(evt.text, {
+            onAudioStart: showIdleUi,
+            onSubtitle: (line) => {
+              if (notifyBubbleEnabled && line) {
+                showMascotToast(formatSubtitleLine(line), { kind: 'info', durationMs: 5500, action: 'none' });
+              }
+            },
+          });
+        } else {
+          showIdleUi('');
         }
       }
     });
@@ -1292,12 +1758,18 @@
     let lastHitCheckMs = 0;
 
     // Headpat gesture detector (gentle horizontal rub over upper head area)
-    const HEADPAT_QUIPS = ['Ehehe~ ✨', 'Makasih~ ♪', 'Semangat coding! ✦', 'Hehe, geli tau~'];
+    const HEADPAT_QUIPS = [
+      'Ehehe, makasih ya sudah elus kepala aku! Rasanya nyaman banget, jadi makin semangat nemenin kamu kerja hari ini. ✨',
+      'Hehe, geli tau! Tapi aku suka banget sih. Kalau lagi capek atau pusing sama kerjaan, elus kepala aku lagi aja ya, aku selalu di sini buat kamu. ♪',
+      'Wah, lembut banget elusannya! Makasih ya sudah baik sama aku, semoga semua target kamu hari ini berjalan mulus dan menyenangkan. ♥',
+      'Ehehe, malu nih tapi senang banget! Yuk kita tetap semangat bareng-bareng, pelan-pelan aja yang penting kamu nyaman ya. ✦',
+    ];
     let patLastX = 0;
     let patDir = 0;
     let patFlips = 0;
     let patWindowStart = 0;
     let lastHeadpatMs = 0;
+    let lastHeadpatIdx = -1;
 
     function trackHeadpat(clientX, clientY, overChar) {
       if (!overChar || pointerDown || currentState === 'thinking') {
@@ -1333,12 +1805,27 @@
           patDir = 0;
           patWindowStart = 0;
           playChime('pat');
-          triggerSpecialReaction({ expr: 'exp_02', fallbackIdx: 1, motionIdx: 5, durationMs: 2800 });
-          spawnParticles(['♥', '✦', '♪', '✨'], 5);
-          if (notifyBubbleEnabled) {
-            const quip = HEADPAT_QUIPS[Math.floor(Math.random() * HEADPAT_QUIPS.length)];
-            showMascotToast(quip, { kind: 'info', durationMs: 2400, action: 'open-cmd' });
+          let qIdx = Math.floor(Math.random() * HEADPAT_QUIPS.length);
+          if (HEADPAT_QUIPS.length > 1 && qIdx === lastHeadpatIdx) {
+            qIdx = (qIdx + 1) % HEADPAT_QUIPS.length;
           }
+          lastHeadpatIdx = qIdx;
+          const quip = HEADPAT_QUIPS[qIdx];
+          const showPatUi = (line) => {
+            triggerSpecialReaction({ expr: 'exp_02', fallbackIdx: 1, motionIdx: 5, durationMs: 6200 });
+            spawnParticles(['♥', '✦', '♪', '✨'], 6);
+            if (notifyBubbleEnabled) {
+              showMascotToast(formatSubtitleLine(line) || quip, { kind: 'greeting', durationMs: 6000, action: 'none' });
+            }
+          };
+          speakMiku(quip, {
+            onAudioStart: showPatUi,
+            onSubtitle: (line) => {
+              if (notifyBubbleEnabled && line) {
+                showMascotToast(formatSubtitleLine(line), { kind: 'greeting', durationMs: 5500, action: 'none' });
+              }
+            },
+          });
         }
       }
     }

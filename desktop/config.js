@@ -88,7 +88,7 @@ function getDefaultConfig() {
     notifySound: true, // Soft anime chime when AGY finishes or asks permission
     notifyBubble: true, // Compact floating status bubble above mascot
     voiceEnabled: true, // Neural TTS anime voice + real-time Live2D lip-sync
-    voicePreset: 'miku', // 'miku' | 'cute' | 'natural' | 'jp_vibe'
+    voicePreset: 'miku', // 'miku' | 'cute' | 'soft' | 'natural' | 'jp_vibe'
     voiceVolume: 0.85, // 0.0 - 1.0
     companionGreetings: true, // Contextual time-of-day greetings & AFK/idle companion
     launchAtLogin: false, // Auto-start Miku Companion when Windows starts

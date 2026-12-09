@@ -122,6 +122,42 @@ let notulenWin = null;
 let notulenManager = null;
 let calendarManager = null;
 const voiceEngine = new MikuVoiceEngine();
+let activeVoiceStreamAbort = null;
+let activeVoiceStreamId = null;
+let chatPrewarmTimer = null;
+let chatPrewarmAbort = null;
+let chatPrewarmText = '';
+let chatPrewarmPromise = null;
+
+function scheduleChatPrewarm(delayMs = 1800) {
+  if (chatPrewarmTimer) {
+    clearTimeout(chatPrewarmTimer);
+    chatPrewarmTimer = null;
+  }
+  if (!config || config.voiceEnabled === false || privacyMode || (!voiceEngine.isNeuralReady() && !voiceEngine.isPocketReady())) return;
+  chatPrewarmTimer = setTimeout(() => {
+    chatPrewarmTimer = null;
+    if (!companion || privacyMode || activeVoiceStreamAbort || !config || config.voiceEnabled === false) return;
+    const nextText = typeof companion.peekNextCompanionChat === 'function' ? companion.peekNextCompanionChat() : '';
+    if (!nextText) return;
+    if (chatPrewarmAbort) {
+      try { chatPrewarmAbort.abort(); } catch (_) {}
+    }
+    chatPrewarmAbort = new AbortController();
+    const ctrl = chatPrewarmAbort;
+    chatPrewarmText = nextText;
+    chatPrewarmPromise = voiceEngine.prewarm(
+      { text: nextText, preset: (config && config.voicePreset) || 'miku' },
+      ctrl.signal
+    ).catch(() => {}).finally(() => {
+      if (chatPrewarmAbort === ctrl) {
+        chatPrewarmAbort = null;
+        chatPrewarmText = '';
+        chatPrewarmPromise = null;
+      }
+    });
+  }, delayMs);
+}
 let snipWin = null;
 let tray = null;
 let watcher = null;
@@ -2354,6 +2390,15 @@ function buildMenuTemplate() {
       },
     },
     {
+      label: `Ngobrol sama ${assistantName} 💬`,
+      click: () => {
+        if (companion) {
+          companion.triggerCompanionChat();
+          scheduleChatPrewarm(1800);
+        }
+      },
+    },
+    {
       label: `🔊 Suara ${assistantName} (TTS + Lip-Sync)`,
       type: 'checkbox',
       checked: config.voiceEnabled !== false,
@@ -3173,14 +3218,77 @@ function setupIPC() {
     return voiceEngine.synthesize({ text, preset: activePreset });
   });
 
+  ipcMain.on('voice:stream-cancel', (_, requestId) => {
+    if (activeVoiceStreamAbort && (!requestId || requestId === activeVoiceStreamId)) {
+      try { activeVoiceStreamAbort.abort(); } catch (_) {}
+      activeVoiceStreamAbort = null;
+      activeVoiceStreamId = null;
+    }
+  });
+
+  ipcMain.on('voice:stream-start', async (event, payload) => {
+    const { requestId, text = '', preset } = payload || {};
+    // If background prewarm is ALREADY synthesizing this exact text, await it instead of wasting work!
+    if (chatPrewarmAbort && chatPrewarmPromise && chatPrewarmText === text) {
+      try { await chatPrewarmPromise; } catch (_) {}
+    } else if (chatPrewarmAbort) {
+      try { chatPrewarmAbort.abort(); } catch (_) {}
+      chatPrewarmAbort = null;
+      chatPrewarmText = '';
+      chatPrewarmPromise = null;
+    }
+    if (activeVoiceStreamAbort) {
+      try { activeVoiceStreamAbort.abort(); } catch (_) {}
+      activeVoiceStreamAbort = null;
+    }
+    if (privacyMode) {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('voice:stream-done', { requestId, ok: false, muted: true });
+      }
+      return;
+    }
+
+    const controller = new AbortController();
+    activeVoiceStreamAbort = controller;
+    activeVoiceStreamId = requestId;
+    const activePreset = preset || (config && config.voicePreset) || 'miku';
+
+    try {
+      const res = await voiceEngine.synthesizeStream(
+        { text, preset: activePreset },
+        (chunk) => {
+          if (controller.signal.aborted || event.sender.isDestroyed()) return;
+          event.sender.send('voice:stream-chunk', { requestId, ...chunk });
+        },
+        controller.signal
+      );
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('voice:stream-done', { requestId, ...res });
+      }
+    } catch (err) {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('voice:stream-done', {
+          requestId,
+          ok: false,
+          error: err.message || 'Gagal memutar suara.',
+        });
+      }
+    } finally {
+      if (activeVoiceStreamAbort === controller) {
+        activeVoiceStreamAbort = null;
+        activeVoiceStreamId = null;
+      }
+    }
+  });
+
   ipcMain.on('settings:test-voice', (_, payload) => {
     if (privacyMode) return;
     const preset = (payload && payload.preset) || (config && config.voicePreset) || 'miku';
     const volume = payload && payload.volume !== undefined ? Number(payload.volume) : (config ? config.voiceVolume : 0.85);
     const { assistantName } = getActiveThemeInfo();
     const sampleText = preset === 'jp_vibe'
-      ? `Halo! ${assistantName} siap menemani hari dan jadwalmu!`
-      : `Halo! Aku ${assistantName}, asisten desktop kamu. Semua jadwal dan tugasmu siap aku bantu hari ini!`;
+      ? `Halo! Aku ${assistantName}, teman desktop kamu. Kalau hari ini sibuk, pelan-pelan aja ya, semua jadwal dan tugasmu siap aku temani dengan senang hati!`
+      : `Hai! Aku ${assistantName}, teman desktop kamu. Kalau hari ini terasa capek, istirahat sebentar juga tidak apa-apa kok. Semua tugas dan jadwalmu siap aku temani pelan-pelan ya!`;
     emitMascotEvent({
       type: 'voice-test',
       text: sampleText,
@@ -3477,6 +3585,16 @@ app.whenReady().then(() => {
   startCompanionManager();
   startCalendarManager();
   startCursorTracking();
+  voiceEngine.setCacheDir(path.join(app.getPath('userData'), 'cache', 'voice-v5'));
+  voiceEngine.setPocketModelDir(path.join(app.getPath('userData'), 'models', 'pocket-tts-id'));
+  voiceEngine.setModelDir(path.join(app.getPath('userData'), 'models', 'supertonic-3'));
+  if (config.voiceEnabled !== false && (voiceEngine.isPocketReady() || voiceEngine.isNeuralReady())) {
+    voiceEngine.preload().then((ok) => {
+      if (ok) scheduleChatPrewarm(2000);
+    }).catch((err) => {
+      console.error('[Voice] Neural preload error:', err.message);
+    });
+  }
   recordKnownGoodAppCommit({ forceIfEmpty: true });
 
   if (config.companionGreetings !== false) {
@@ -3609,6 +3727,7 @@ app.on('will-quit', () => {
   if (companion) companion.stop();
   if (watcher) watcher.stop();
   if (miniCmd) miniCmd.dispose();
+  if (voiceEngine && typeof voiceEngine.shutdown === 'function') voiceEngine.shutdown();
 });
 
 app.on('window-all-closed', () => {

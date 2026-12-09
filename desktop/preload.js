@@ -57,6 +57,8 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   triggerDemoMascot: () => ipcRenderer.send('settings:demo-mascot'),
   testMascotVoice: (payload) => ipcRenderer.send('settings:test-voice', payload || {}),
   synthesizeVoice: (payload) => ipcRenderer.invoke('voice:synthesize', payload || {}),
+  startVoiceStream: (payload) => ipcRenderer.send('voice:stream-start', payload || {}),
+  cancelVoiceStream: (requestId) => ipcRenderer.send('voice:stream-cancel', requestId),
   closeSettings: () => ipcRenderer.send('settings:close'),
 
   // Companion Hub (Pomodoro, Quick Notes & Reminders)
@@ -181,5 +183,15 @@ contextBridge.exposeInMainWorld('mikuAPI', {
     const handler = (_, payload) => cb(payload);
     ipcRenderer.on('notulen:progress', handler);
     return () => ipcRenderer.removeListener('notulen:progress', handler);
+  },
+  onVoiceStreamChunk: (cb) => {
+    const handler = (_, payload) => cb(payload);
+    ipcRenderer.on('voice:stream-chunk', handler);
+    return () => ipcRenderer.removeListener('voice:stream-chunk', handler);
+  },
+  onVoiceStreamDone: (cb) => {
+    const handler = (_, payload) => cb(payload);
+    ipcRenderer.on('voice:stream-done', handler);
+    return () => ipcRenderer.removeListener('voice:stream-done', handler);
   },
 });
