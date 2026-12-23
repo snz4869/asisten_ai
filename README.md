@@ -21,6 +21,29 @@ Aplikasi ini **tidak menggantikan AGY CLI** (tidak ada kolom chat Miku)—melain
   - **Drag (seret) Miku** → Pindahkan ke posisi mana saja di layar (bubble ikut mengikuti & posisi tersimpan).
   - **Klik kanan Miku** → Menu cepat (Pengaturan Path AGY, Ukuran Karakter, Always on Top, Keluar).
 
+## Instalasi 1 Klik di Device Baru (Windows)
+Setelah `git clone` repository ini di perangkat baru, cukup **klik dua kali [Install-Miku.bat](Install-Miku.bat)** — semua kebutuhan akan dicek, dipasang, lalu Miku/Mao langsung dijalankan otomatis:
+
+| Komponen | Keterangan |
+|---|---|
+| **Node.js LTS (>= v18)** | Dipasang otomatis lewat `winget` jika belum ada |
+| **Git** | Dipasang otomatis lewat `winget` jika belum ada (untuk Git Changes & Rollback) |
+| **AGY CLI (`agy.exe`)** | Dipasang otomatis dari installer resmi `https://antigravity.google/cli/install.ps1` |
+| **npm + Electron** | `npm ci` (fallback `npm install`) + download binary `electron.exe` |
+| **Python 3 + Audio/Whisper** | Dipasang lewat `winget` + `pip install -r requirements.txt` (`numpy`, `praat-parselmouth`, `faster-whisper`) |
+| **Model Suara Neural** | Menyalin custom voice Mao dari `setup/voice-assets/` & mengunduh model ONNX `supertonic-3` + `pocket-tts-id` dari HuggingFace ke `%APPDATA%\miku-agy-neon-high\models\` |
+| **Shortcut Desktop** | Membuat shortcut `MIKU-01 Companion` di Desktop |
+
+> **Catatan login pertama kali:** Pada perangkat baru, jalankan `agy` sekali di terminal baru untuk login akun Google Anda.
+
+Opsi lanjutan lewat PowerShell / CMD (opsional):
+```cmd
+Install-Miku.bat -SkipPython
+Install-Miku.bat -SkipModels
+Install-Miku.bat -NoLaunch
+Install-Miku.bat -Force
+```
+
 ## Cara Menjalankan
 1. **Tanpa jendela terminal:** Klik dua kali **[Miku-Desktop.vbs](Miku-Desktop.vbs)** (atau `Miku-Desktop.bat`).
 2. **Lewat terminal:**

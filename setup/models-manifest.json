@@ -1,0 +1,52 @@
+{
+  "modelsDirName": "miku-agy-neon-high/models",
+  "remoteModels": [
+    {
+      "name": "supertonic-3",
+      "baseUrl": "https://huggingface.co/Supertone/supertonic-3/resolve/main/",
+      "files": [
+        { "path": "onnx/tts.json", "minBytes": 1000 },
+        { "path": "onnx/unicode_indexer.json", "minBytes": 100000 },
+        { "path": "onnx/duration_predictor.onnx", "minBytes": 1000000 },
+        { "path": "onnx/text_encoder.onnx", "minBytes": 10000000 },
+        { "path": "onnx/vector_estimator.onnx", "minBytes": 100000000 },
+        { "path": "onnx/vocoder.onnx", "minBytes": 50000000 },
+        { "path": "voice_styles/F1.json", "minBytes": 100000 },
+        { "path": "voice_styles/F2.json", "minBytes": 100000 },
+        { "path": "voice_styles/F3.json", "minBytes": 100000 },
+        { "path": "voice_styles/F4.json", "minBytes": 100000 },
+        { "path": "voice_styles/F5.json", "minBytes": 100000 },
+        { "path": "voice_styles/M1.json", "minBytes": 100000 },
+        { "path": "voice_styles/M2.json", "minBytes": 100000 },
+        { "path": "voice_styles/M3.json", "minBytes": 100000 },
+        { "path": "voice_styles/M4.json", "minBytes": 100000 },
+        { "path": "voice_styles/M5.json", "minBytes": 100000 }
+      ]
+    },
+    {
+      "name": "pocket-tts-id",
+      "baseUrl": "https://huggingface.co/mengetik/mengetik-voice-id-onnx/resolve/main/",
+      "files": [
+        { "path": "bundle.json", "minBytes": 5000 },
+        { "path": "bos_before_voice.npy", "minBytes": 1000 },
+        { "path": "tokenizer.model", "minBytes": 100000 },
+        { "path": "flow_lm_flow_int8.onnx", "minBytes": 5000000 },
+        { "path": "flow_lm_main_int8.onnx", "minBytes": 50000000 },
+        { "path": "mimi_decoder_int8.onnx", "minBytes": 10000000 },
+        { "path": "mimi_encoder.onnx", "minBytes": 20000000 },
+        { "path": "text_conditioner.onnx", "minBytes": 10000000 }
+      ]
+    }
+  ],
+  "bundledAssets": [
+    "supertonic-3/voice_styles/mao_silky_cute.json",
+    "supertonic-3/voice_styles/mao_f3_sweet.json",
+    "supertonic-3/voice_styles/mao_f5_tender.json",
+    "supertonic-3/voice_styles/mao_silky_tender.json",
+    "supertonic-3/voice_styles/mao_kawaii_bubbly.json",
+    "supertonic-3/voice_styles/mao_kawaii_cheerful.json",
+    "supertonic-3/voice_styles/mao_kawaii_idol.json",
+    "pocket-tts-id/voices/luna.wav",
+    "pocket-tts-id/voices/moka.wav"
+  ]
+}

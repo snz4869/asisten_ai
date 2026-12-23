@@ -16,3 +16,4 @@
 *.glb binary
 *.gltf binary
 *.moc3 binary
+*.wav binary
