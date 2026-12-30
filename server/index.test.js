@@ -69,6 +69,17 @@ test('websocket upgrade requires the local origin and the per-launch token', asy
   assert.equal(await upgradeResult(`${base}?token=${token}`, origin), 'open');
 });
 
+test('closes a connection that sends an oversized message', async () => {
+  const origin = `http://127.0.0.1:${port}`;
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/?token=${token}`, { headers: { origin } });
+  const closeCode = await new Promise((resolve, reject) => {
+    ws.on('open', () => ws.send(JSON.stringify({ type: 'prompt', text: 'x'.repeat(300 * 1024) })));
+    ws.on('close', (code) => resolve(code));
+    ws.on('error', reject);
+  });
+  assert.equal(closeCode, 1009);
+});
+
 test('rejects a .cmd AGY launcher without running it through a shell', async () => {
   const origin = `http://127.0.0.1:${port}`;
   const ws = new WebSocket(`ws://127.0.0.1:${port}/?token=${token}`, { headers: { origin } });

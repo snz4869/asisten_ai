@@ -125,19 +125,21 @@ function readVarint(bytes, pos) {
   let shift = 0;
   let result = 0;
   let i = pos;
-  for (;;) {
+  for (let n = 0; n < 10; n++) {
+    if (i >= bytes.length) throw new Error('Tokenizer.model tidak valid (varint terpotong).');
     const b = bytes[i++];
     result += (b & 0x7f) * Math.pow(2, shift);
-    if ((b & 0x80) === 0) break;
+    if ((b & 0x80) === 0) return [result, i];
     shift += 7;
   }
-  return [result, i];
+  throw new Error('Tokenizer.model tidak valid (varint terlalu panjang).');
 }
 
 function parseModelProto(bytes) {
   const pieces = [];
   let i = 0;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const truncated = () => new Error('Tokenizer.model tidak valid (data terpotong).');
   while (i < bytes.length) {
     let tag;
     [tag, i] = readVarint(bytes, i);
@@ -146,6 +148,7 @@ function parseModelProto(bytes) {
     if (wire === 2) {
       let len;
       [len, i] = readVarint(bytes, i);
+      if (!Number.isSafeInteger(len) || len < 0 || i + len > bytes.length) throw truncated();
       const end = i + len;
       if (field === 1) {
         let j = i;
@@ -159,16 +162,22 @@ function parseModelProto(bytes) {
           if (pw === 2) {
             let plen;
             [plen, j] = readVarint(bytes, j);
+            if (!Number.isSafeInteger(plen) || plen < 0 || j + plen > end) throw truncated();
             if (pf === 1) piece = bytes.subarray(j, j + plen);
             j += plen;
           } else if (pw === 5) {
+            if (j + 4 > end) throw truncated();
             if (pf === 2) score = view.getFloat32(j, true);
             j += 4;
           } else if (pw === 1) {
+            if (j + 8 > end) throw truncated();
             j += 8;
           } else if (pw === 0) {
             [, j] = readVarint(bytes, j);
+          } else {
+            throw new Error('Tokenizer.model tidak valid (wire type tidak didukung).');
           }
+          if (j > end) throw truncated();
         }
         pieces.push({ piece, score });
       }
@@ -176,9 +185,13 @@ function parseModelProto(bytes) {
     } else if (wire === 0) {
       [, i] = readVarint(bytes, i);
     } else if (wire === 5) {
+      if (i + 4 > bytes.length) throw truncated();
       i += 4;
     } else if (wire === 1) {
+      if (i + 8 > bytes.length) throw truncated();
       i += 8;
+    } else {
+      throw new Error('Tokenizer.model tidak valid (wire type tidak didukung).');
     }
   }
   return pieces;

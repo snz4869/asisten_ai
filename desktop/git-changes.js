@@ -17,7 +17,7 @@ function runGit(args, cwd, { maxBuffer = 4 * 1024 * 1024, timeout = 0 } = {}) {
     if (timeout > 0) opts.timeout = timeout;
     execFile(
       'git',
-      ['-c', 'core.quotepath=false', ...args],
+      ['--literal-pathspecs', '-c', 'core.quotepath=false', ...args],
       opts,
       (err, stdout, stderr) => {
         resolve({

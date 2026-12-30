@@ -31,7 +31,11 @@ function isAllowedUpgrade(req) {
   return given.length === expected.length && crypto.timingSafeEqual(given, expected);
 }
 
-const wss = new WebSocketServer({ server, verifyClient: (info) => isAllowedUpgrade(info.req) });
+const wss = new WebSocketServer({
+  server,
+  maxPayload: 256 * 1024,
+  verifyClient: (info) => isAllowedUpgrade(info.req),
+});
 
 app.get('/api/ws-token', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -52,6 +56,7 @@ function broadcast(payloadObj) {
 
 wss.on('connection', (ws) => {
   console.log('[Miku-Neon-High] Client UI terhubung.');
+  ws.on('error', (err) => console.warn('[Miku-Neon-High] WebSocket error:', err.message));
   ws.send(JSON.stringify({
     type: 'state',
     state: 'idle',

@@ -14,6 +14,12 @@ const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/userinfo.email',
 ].join(' ');
 
+const MAX_ICS_BYTES = 2 * 1024 * 1024;
+const MAX_ICS_EVENTS = 2000;
+const MAX_ICS_OCCURRENCES = 5000;
+const ICS_FETCH_TIMEOUT_MS = 15000;
+const ICS_TOO_BIG_ERROR = `Ukuran file iCal terlalu besar (maks ${Math.round(MAX_ICS_BYTES / 1024)} KB).`;
+
 const DAY_MAP = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6 };
 const MEET_LINK_RE = /https?:\/\/(?:meet\.google\.com\/[a-z0-9-]+|(?:[\w-]+\.)?zoom\.us\/(?:j|my|wc\/join)\/[^\s<>"')]+|teams\.(?:microsoft|live)\.com\/l\/meetup-join\/[^\s<>"')]+|[\w.-]*webex\.com\/[^\s<>"')]+)/i;
 
@@ -285,6 +291,32 @@ function expandRRuleOccurrences(baseStartMs, durationMs, rruleRaw, exdateSet, wi
   return results;
 }
 
+async function readIcsTextLimited(resp, maxBytes) {
+  const lenHeader = resp.headers && typeof resp.headers.get === 'function'
+    ? Number(resp.headers.get('content-length'))
+    : NaN;
+  if (Number.isFinite(lenHeader) && lenHeader > maxBytes) throw new Error(ICS_TOO_BIG_ERROR);
+  if (resp.body && typeof resp.body.getReader === 'function') {
+    const reader = resp.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch (_) {}
+        throw new Error(ICS_TOO_BIG_ERROR);
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+    }
+    return Buffer.concat(chunks, total).toString('utf8');
+  }
+  const text = await resp.text();
+  if (Buffer.byteLength(text, 'utf8') > maxBytes) throw new Error(ICS_TOO_BIG_ERROR);
+  return text;
+}
+
 function parseIcsEvents(icsText, windowStartMs, windowEndMs) {
   const unfolded = String(icsText || '').replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '');
   const lines = unfolded.split(/\r?\n/);
@@ -295,7 +327,7 @@ function parseIcsEvents(icsText, windowStartMs, windowEndMs) {
   for (const line of lines) {
     const trimmed = line.trim();
     if (trimmed === 'BEGIN:VEVENT') {
-      current = { exdates: [] };
+      current = rawEvents.length < MAX_ICS_EVENTS ? { exdates: [] } : null;
       continue;
     }
     if (trimmed === 'END:VEVENT') {
@@ -349,6 +381,7 @@ function parseIcsEvents(icsText, windowStartMs, windowEndMs) {
 
   const events = [];
   for (const ev of rawEvents) {
+    if (events.length >= MAX_ICS_OCCURRENCES) break;
     if (ev.status === 'CANCELLED' || !ev.dtstart) continue;
     const allDay = Boolean(ev.dtstart.allDay);
     const startMs = ev.dtstart.ms;
@@ -371,6 +404,7 @@ function parseIcsEvents(icsText, windowStartMs, windowEndMs) {
       }
       const occs = expandRRuleOccurrences(startMs, durationMs, ev.rrule, exSet, windowStartMs, windowEndMs);
       for (const occStart of occs) {
+        if (events.length >= MAX_ICS_OCCURRENCES) break;
         events.push({
           id: `${ev.uid || 'ics'}_${occStart}`,
           title,
@@ -992,13 +1026,26 @@ class GoogleCalendarManager {
             .map(normalizeGoogleApiEvent)
             .filter(Boolean);
         } else {
-          const resp = await this.fetch(this.state.icalUrl, {
-            headers: { Accept: 'text/calendar, text/plain, */*' },
-          });
-          if (!resp.ok) {
-            throw new Error(`Gagal memuat URL iCal (HTTP ${resp.status}). Pastikan link rahasia iCal benar.`);
+          const controller = new AbortController();
+          const fetchTimer = setTimeout(() => controller.abort(), ICS_FETCH_TIMEOUT_MS);
+          let text;
+          try {
+            const resp = await this.fetch(this.state.icalUrl, {
+              headers: { Accept: 'text/calendar, text/plain, */*' },
+              signal: controller.signal,
+            });
+            if (!resp.ok) {
+              throw new Error(`Gagal memuat URL iCal (HTTP ${resp.status}). Pastikan link rahasia iCal benar.`);
+            }
+            text = await readIcsTextLimited(resp, MAX_ICS_BYTES);
+          } catch (err) {
+            if (err && err.name === 'AbortError') {
+              throw new Error(`Permintaan URL iCal melebihi batas waktu ${ICS_FETCH_TIMEOUT_MS / 1000} detik.`);
+            }
+            throw err;
+          } finally {
+            clearTimeout(fetchTimer);
           }
-          const text = await resp.text();
           if (!/BEGIN:VCALENDAR/i.test(text)) {
             throw new Error('URL tidak mengembalikan file kalender iCal (.ics) yang valid.');
           }
