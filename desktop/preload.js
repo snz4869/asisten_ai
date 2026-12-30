@@ -1,5 +1,16 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+// Keep drag-and-drop from navigating a window to foreign content; editable fields still accept drops.
+function isEditableDropTarget(target) {
+  return Boolean(target && typeof target.closest === 'function' && target.closest('input, textarea, [contenteditable="true"], [contenteditable=""]'));
+}
+window.addEventListener('dragover', (event) => {
+  if (!isEditableDropTarget(event.target)) event.preventDefault();
+}, true);
+window.addEventListener('drop', (event) => {
+  if (!isEditableDropTarget(event.target)) event.preventDefault();
+}, true);
+
 contextBridge.exposeInMainWorld('mikuAPI', {
   // Mascot controls
   getSpritePaths: () => ipcRenderer.invoke('miku:get-sprites'),

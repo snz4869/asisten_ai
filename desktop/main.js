@@ -35,6 +35,7 @@ const {
   detectAgyBinary,
 } = require('./config');
 const { AgyTranscriptWatcher } = require('./agy-watcher');
+const { guardWebContents } = require('./window-guard');
 const { MiniCmdController } = require('./mini-cmd');
 const { CompanionManager } = require('./companion-manager');
 const { captureScreenRegion, cropAndOcr } = require('./snip-ocr');
@@ -67,6 +68,7 @@ const {
 } = require('./git-changes');
 
 const APP_REPO_ROOT = path.resolve(__dirname, '..');
+const DESKTOP_DIR = path.resolve(__dirname);
 
 // Register custom asset protocol before app ready so Live2D Cubism 4 loads local models cleanly
 protocol.registerSchemesAsPrivileged([
@@ -209,7 +211,12 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  // Only bundled desktop pages may load in app windows; drop/navigation to other content is blocked.
+app.on('web-contents-created', (_event, contents) => {
+  guardWebContents(contents, { roots: [DESKTOP_DIR] });
+});
+
+app.on('second-instance', () => {
     if (mascotWin && !mascotWin.isDestroyed()) {
       mascotWin.show();
     }

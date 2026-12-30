@@ -1,8 +1,7 @@
 const { execFile } = require('child_process');
-const crypto = require('crypto');
-const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { writeHelperScript } = require('./helper-script');
 
 const SNIP_OCR_PS = `
 $ErrorActionPreference = 'Stop'
@@ -170,12 +169,7 @@ Send-Out @{ ok = $false; error = 'Operasi tidak dikenali.' }
 `;
 
 function ensureHelperScript() {
-  const hash = crypto.createHash('sha1').update(SNIP_OCR_PS).digest('hex').slice(0, 12);
-  const scriptPath = path.join(os.tmpdir(), `miku-snip-ocr-${hash}.ps1`);
-  if (!fs.existsSync(scriptPath)) {
-    fs.writeFileSync(scriptPath, SNIP_OCR_PS, 'utf8');
-  }
-  return scriptPath;
+  return writeHelperScript('snip-ocr-helper', SNIP_OCR_PS);
 }
 
 function runSnipHelper(payload, timeoutMs = 20000) {

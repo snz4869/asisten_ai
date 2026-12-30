@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, screen } = require('electron');
 const path = require('path');
+const { guardWebContents } = require('../desktop/window-guard');
 
 // Isolate profile/cache from Miku-Desktop so there are zero LOCK/cache conflicts
 app.setPath('userData', path.join(app.getPath('appData'), 'miku-beat-dash-mini'));
@@ -12,6 +13,11 @@ const GAME_FILES = {
   typing: path.join(__dirname, 'typing-rush.html'),
   'beat-dash': path.join(__dirname, '..', 'miku-beat-dash.html')
 };
+
+// In-window navigation is limited to the bundled game pages.
+app.on('web-contents-created', (_event, contents) => {
+  guardWebContents(contents, { files: Object.values(GAME_FILES) });
+});
 
 function resolveInitialTarget(argv) {
   const arg = (argv || []).find((a) => typeof a === 'string' && a.startsWith('--game='));

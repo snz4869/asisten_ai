@@ -1,8 +1,8 @@
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
+const { writeHelperScript } = require('./helper-script');
 
 // Persistent PowerShell + Win32 helper: 0 C++ compile, <2ms move/show/hide after first launch.
 const PS_HELPER_SCRIPT = `
@@ -645,12 +645,9 @@ class MiniCmdController {
     }
 
     this.readyPromise = new Promise((resolve, reject) => {
-      const hash = crypto.createHash('sha1').update(PS_HELPER_SCRIPT).digest('hex').slice(0, 12);
-      const scriptPath = path.join(os.tmpdir(), `miku-minicmd-helper-${hash}.ps1`);
+      let scriptPath;
       try {
-        if (!fs.existsSync(scriptPath)) {
-          fs.writeFileSync(scriptPath, PS_HELPER_SCRIPT, 'utf8');
-        }
+        scriptPath = writeHelperScript('minicmd-helper', PS_HELPER_SCRIPT);
       } catch (err) {
         return reject(new Error(`Gagal menulis helper script: ${err.message}`));
       }

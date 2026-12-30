@@ -1,5 +1,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+// Games never need drag-and-drop; prevent dropping links/files from navigating the window.
+window.addEventListener('dragover', (event) => event.preventDefault(), true);
+window.addEventListener('drop', (event) => event.preventDefault(), true);
+
 contextBridge.exposeInMainWorld('miniFrame', {
   minimize: () => ipcRenderer.send('mini:minimize'),
   close: () => ipcRenderer.send('mini:close'),

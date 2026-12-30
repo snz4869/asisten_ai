@@ -1,8 +1,5 @@
 const { execFile } = require('child_process');
-const crypto = require('crypto');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+const { writeHelperScript } = require('./helper-script');
 
 const WORKFLOW_WIN_PS = `
 $ErrorActionPreference = 'Stop'
@@ -213,12 +210,7 @@ Send-Out @{ ok = $false; error = 'Operasi tidak dikenali.' }
 `;
 
 function ensureHelperScript() {
-  const hash = crypto.createHash('sha1').update(WORKFLOW_WIN_PS).digest('hex').slice(0, 12);
-  const scriptPath = path.join(os.tmpdir(), `miku-window-layout-${hash}.ps1`);
-  if (!fs.existsSync(scriptPath)) {
-    fs.writeFileSync(scriptPath, WORKFLOW_WIN_PS, 'utf8');
-  }
-  return scriptPath;
+  return writeHelperScript('window-layout-helper', WORKFLOW_WIN_PS);
 }
 
 function runLayoutHelper(payload, timeoutMs = 12000) {
