@@ -482,13 +482,23 @@
       consoleEl.scrollTop = consoleEl.scrollHeight;
     }
 
-    function connectWS() {
+    async function connectWS() {
       if (location.protocol === 'file:') {
         document.getElementById('ws-status').innerText = 'Offline Preview (Jalankan npm start untuk bridge AGY)';
         document.getElementById('ws-dot').style.background = '#FFB800';
         return;
       }
-      ws = new WebSocket(`ws://${location.host}`);
+      let token;
+      try {
+        const resp = await fetch('/api/ws-token', { cache: 'no-store' });
+        token = (await resp.json()).token;
+      } catch (_) {
+        document.getElementById('ws-status').innerText = 'Terputus — mencoba menyambung ulang...';
+        document.getElementById('ws-dot').style.background = '#FF1E56';
+        setTimeout(connectWS, 3000);
+        return;
+      }
+      ws = new WebSocket(`ws://${location.host}/?token=${encodeURIComponent(token)}`);
       ws.onopen = () => {
         document.getElementById('ws-status').innerText = 'Terhubung ke AGY CLI Bridge (Online)';
         document.getElementById('ws-dot').style.background = '#00F7FF';

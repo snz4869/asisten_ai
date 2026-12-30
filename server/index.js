@@ -2,16 +2,43 @@ const express = require('express');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const { spawn } = require('child_process');
 const { detectAgyBinary } = require('../desktop/config');
 
 const app = express();
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server });
 
 const AGY_BIN = detectAgyBinary();
 const PORT = process.env.PORT || 3939;
+const HOST = '127.0.0.1';
+const WS_TOKEN = crypto.randomBytes(32).toString('hex');
+const LOCAL_HOST_RE = /^(localhost|127\.0\.0\.1)(:\d+)?$/i;
+
+function isAllowedUpgrade(req) {
+  const host = String(req.headers.host || '');
+  if (!LOCAL_HOST_RE.test(host)) return false;
+  if (String(req.headers.origin || '').toLowerCase() !== `http://${host.toLowerCase()}`) return false;
+  let token = '';
+  try {
+    token = new URL(req.url, 'http://localhost').searchParams.get('token') || '';
+  } catch (_) {
+    return false;
+  }
+  const given = Buffer.from(token);
+  const expected = Buffer.from(WS_TOKEN);
+  return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+}
+
+const wss = new WebSocketServer({ server, verifyClient: (info) => isAllowedUpgrade(info.req) });
+
+app.get('/api/ws-token', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (!LOCAL_HOST_RE.test(String(req.headers.host || ''))) return res.status(403).end();
+  res.json({ token: WS_TOKEN });
+});
 
 app.use(express.static(path.join(__dirname, '../public')));
 app.use('/assets', express.static(path.join(__dirname, '../assets')));
@@ -48,10 +75,15 @@ function executeAgy(promptText) {
 
   const hasExactBin = path.isAbsolute(AGY_BIN) && fs.existsSync(AGY_BIN);
   const cmd = hasExactBin ? AGY_BIN : (process.platform === 'win32' ? 'agy.exe' : 'agy');
-  const needsShell = process.platform === 'win32' && (/\.(cmd|bat)$/i.test(cmd) || !hasExactBin);
-  const child = needsShell
-    ? spawn(`"${cmd}"`, [`"${String(promptText).replace(/"/g, '\\"')}"`], { shell: true, windowsHide: true })
-    : spawn(cmd, [promptText], { shell: false, windowsHide: true });
+  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd)) {
+    broadcast({
+      type: 'state',
+      state: 'error',
+      message: `Gagal memanggil agy (${cmd}): launcher .cmd/.bat tidak didukung; gunakan agy.exe`
+    });
+    return;
+  }
+  const child = spawn(cmd, [String(promptText)], { shell: false, windowsHide: true });
 
   let speaking = false;
 
@@ -84,10 +116,10 @@ function executeAgy(promptText) {
   });
 }
 
-server.listen(PORT, () => {
+server.listen(PORT, HOST, () => {
   console.log('======================================================');
   console.log(' MIKU-01 NEON HIGH x AGY LOCAL ASSISTANT');
-  console.log(` URL        : http://localhost:${PORT}`);
+  console.log(` URL        : http://${HOST}:${PORT}`);
   console.log(` AGY Binary : ${AGY_BIN}`);
   console.log('======================================================');
 });
