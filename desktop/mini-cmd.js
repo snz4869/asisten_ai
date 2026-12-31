@@ -10,7 +10,9 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Runtime.InteropServices;
 
@@ -61,6 +63,11 @@ public class MikuWin32 {
 
   [StructLayout(LayoutKind.Sequential)] public struct COORD { public short X; public short Y; }
   [StructLayout(LayoutKind.Sequential)] public struct SMALL_RECT { public short Left; public short Top; public short Right; public short Bottom; }
+  [StructLayout(LayoutKind.Explicit, CharSet = CharSet.Unicode)]
+  public struct CHAR_INFO {
+    [FieldOffset(0)] public char UnicodeChar;
+    [FieldOffset(2)] public ushort Attributes;
+  }
   [StructLayout(LayoutKind.Sequential)] public struct CSBIEX {
     public uint cbSize; public COORD dwSize; public COORD dwCursorPosition; public ushort wAttributes;
     public SMALL_RECT srWindow; public COORD dwMaximumWindowSize; public ushort wPopupAttributes;
@@ -73,9 +80,339 @@ public class MikuWin32 {
   [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
   [DllImport("kernel32.dll")] public static extern bool GetConsoleScreenBufferInfoEx(IntPtr h, ref CSBIEX info);
   [DllImport("kernel32.dll")] public static extern bool SetConsoleScreenBufferInfoEx(IntPtr h, ref CSBIEX info);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool ReadConsoleOutput(IntPtr h, [Out] CHAR_INFO[] buf, COORD bufSize, COORD bufCoord, ref SMALL_RECT readRegion);
+  [DllImport("kernel32.dll", SetLastError = true)] public static extern bool WriteConsoleOutputAttribute(IntPtr h, ushort[] attrs, uint len, COORD coord, out uint written);
+  [DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetConsoleWindowInfo(IntPtr h, bool bAbsolute, ref SMALL_RECT rect);
   [DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
   [DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
   [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
+
+  static readonly object _outLock = new object();
+  public static void WriteJsonLine(string json) {
+    lock (_outLock) {
+      Console.Out.WriteLine(json);
+      Console.Out.Flush();
+    }
+  }
+
+  public static bool CanAttach(uint pid) {
+    if (pid == 0) return false;
+    FreeConsole();
+    if (!AttachConsole(pid)) return false;
+    FreeConsole();
+    return true;
+  }
+
+  public struct SearchMatch { public short Row; public short Col; public short Len; }
+  public class SavedHighlight { public short Row; public short Col; public ushort[] Attrs; public char[] Chars; }
+  public class SearchResult {
+    public bool Ok;
+    public int Count;
+    public int Index;
+    public int CurrentRow;
+    public bool InvalidRegex;
+    public string Error;
+  }
+
+  static List<SearchMatch> _lastMatches = new List<SearchMatch>();
+  static int _lastIndex = -1;
+  static readonly List<SavedHighlight> _savedHighlights = new List<SavedHighlight>();
+
+  public static void ResetSearchState() {
+    _lastMatches.Clear();
+    _lastIndex = -1;
+    _savedHighlights.Clear();
+  }
+
+  static void RestoreHighlights(IntPtr hOut, CSBIEX info) {
+    for (int i = _savedHighlights.Count - 1; i >= 0; i--) {
+      var item = _savedHighlights[i];
+      int len = item.Attrs.Length;
+      if (len <= 0 || item.Row < 0 || item.Row >= info.dwSize.Y || item.Col < 0 || item.Col + len > info.dwSize.X) continue;
+      var cur = new CHAR_INFO[len];
+      var region = new SMALL_RECT { Left = item.Col, Top = item.Row, Right = (short)(item.Col + len - 1), Bottom = item.Row };
+      if (!ReadConsoleOutput(hOut, cur, new COORD { X = (short)len, Y = 1 }, new COORD { X = 0, Y = 0 }, ref region)) continue;
+      bool matches = true;
+      for (int j = 0; j < len; j++) {
+        if (cur[j].UnicodeChar != item.Chars[j]) { matches = false; break; }
+      }
+      if (matches) {
+        uint written = 0;
+        WriteConsoleOutputAttribute(hOut, item.Attrs, (uint)len, new COORD { X = item.Col, Y = item.Row }, out written);
+      }
+    }
+    _savedHighlights.Clear();
+  }
+
+  static void ScrollAndHighlight(IntPtr hOut, IntPtr hWnd, CSBIEX info, int matchIdx) {
+    if (_lastMatches.Count == 0 || matchIdx < 0 || matchIdx >= _lastMatches.Count) return;
+    var active = _lastMatches[matchIdx];
+    int winH = info.srWindow.Bottom - info.srWindow.Top + 1;
+    if (winH < 1) winH = 1;
+    int maxMeaningfulBottom = Math.Max((int)info.dwCursorPosition.Y, (int)info.srWindow.Bottom);
+    int maxTop = Math.Max(0, info.dwSize.Y - winH);
+    int maxScrollTop = Math.Max(0, Math.Min(maxTop, maxMeaningfulBottom - winH + 1));
+
+    int targetTop = active.Row - (winH / 2);
+    if (targetTop < 0) targetTop = 0;
+    if (targetTop > maxScrollTop) targetTop = maxScrollTop;
+    if (active.Row < targetTop) targetTop = active.Row;
+    if (active.Row > targetTop + winH - 1) targetTop = Math.Max(0, active.Row - winH + 1);
+    int targetBottom = Math.Min(info.dwSize.Y - 1, targetTop + winH - 1);
+
+    var newWin = new SMALL_RECT {
+      Left = info.srWindow.Left,
+      Right = info.srWindow.Right,
+      Top = (short)targetTop,
+      Bottom = (short)targetBottom
+    };
+    SetConsoleWindowInfo(hOut, true, ref newWin);
+
+    const int maxHighlights = 400;
+    int hlCount = 0;
+
+    // Always highlight the active match first so it is guaranteed even when >400 matches are visible.
+    Action<int> highlightOne = (k) => {
+      var m = _lastMatches[k];
+      int len = Math.Min((int)m.Len, info.dwSize.X - m.Col);
+      if (len <= 0 || m.Row < 0 || m.Row >= info.dwSize.Y || m.Col < 0) return;
+      var cur = new CHAR_INFO[len];
+      var region = new SMALL_RECT { Left = m.Col, Top = m.Row, Right = (short)(m.Col + len - 1), Bottom = m.Row };
+      if (!ReadConsoleOutput(hOut, cur, new COORD { X = (short)len, Y = 1 }, new COORD { X = 0, Y = 0 }, ref region)) return;
+      var origAttrs = new ushort[len];
+      var origChars = new char[len];
+      var hlAttrs = new ushort[len];
+      ushort color = (k == matchIdx) ? (ushort)0xE0 : (ushort)0x1F;
+      for (int j = 0; j < len; j++) {
+        origAttrs[j] = cur[j].Attributes;
+        origChars[j] = cur[j].UnicodeChar;
+        hlAttrs[j] = (ushort)((cur[j].Attributes & 0x0300) | color);
+      }
+      _savedHighlights.Add(new SavedHighlight { Row = m.Row, Col = m.Col, Attrs = origAttrs, Chars = origChars });
+      uint written = 0;
+      WriteConsoleOutputAttribute(hOut, hlAttrs, (uint)len, new COORD { X = m.Col, Y = m.Row }, out written);
+      hlCount++;
+    };
+
+    if (active.Row >= newWin.Top && active.Row <= newWin.Bottom) {
+      highlightOne(matchIdx);
+    }
+    for (int k = 0; k < _lastMatches.Count && hlCount < maxHighlights; k++) {
+      if (k == matchIdx) continue;
+      var m = _lastMatches[k];
+      if (m.Row >= newWin.Top && m.Row <= newWin.Bottom) {
+        highlightOne(k);
+      }
+    }
+
+    HideScrollbarsIfNeeded(hWnd);
+    InvalidateRect(hWnd, IntPtr.Zero, false);
+  }
+
+  public static SearchResult SearchConsole(uint pid, IntPtr hWnd, string query, bool caseSensitive, bool useRegex) {
+    var result = new SearchResult { Ok = false, Count = 0, Index = -1, CurrentRow = -1, InvalidRegex = false, Error = "" };
+    FreeConsole();
+    if (!AttachConsole(pid)) {
+      result.Error = "AttachConsole failed";
+      return result;
+    }
+    try {
+      IntPtr hOut = CreateFile("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+      if (hOut == new IntPtr(-1)) {
+        result.Error = "CreateFile CONOUT$ failed";
+        return result;
+      }
+      try {
+        var info = new CSBIEX();
+        info.cbSize = (uint)Marshal.SizeOf(typeof(CSBIEX));
+        if (!GetConsoleScreenBufferInfoEx(hOut, ref info)) {
+          result.Error = "GetConsoleScreenBufferInfoEx failed";
+          return result;
+        }
+        RestoreHighlights(hOut, info);
+        _lastMatches.Clear();
+        _lastIndex = -1;
+
+        if (string.IsNullOrEmpty(query)) {
+          InvalidateRect(hWnd, IntPtr.Zero, false);
+          result.Ok = true;
+          return result;
+        }
+
+        Regex rx = null;
+        if (useRegex) {
+          try {
+            var opts = (caseSensitive ? RegexOptions.None : RegexOptions.IgnoreCase) | RegexOptions.CultureInvariant;
+            rx = new Regex(query, opts, TimeSpan.FromMilliseconds(250));
+          } catch (ArgumentException) {
+            InvalidateRect(hWnd, IntPtr.Zero, false);
+            result.Ok = true;
+            result.InvalidRegex = true;
+            return result;
+          }
+        }
+
+        int width = info.dwSize.X;
+        int maxRow = Math.Min(info.dwSize.Y - 1, Math.Max((int)info.dwCursorPosition.Y, (int)info.srWindow.Bottom));
+        if (width <= 0 || maxRow < 0) {
+          result.Ok = true;
+          return result;
+        }
+
+        const int maxMatches = 2000;
+        int chunkRows = Math.Max(1, Math.Min(64, 16000 / Math.Max(1, width)));
+        var buf = new CHAR_INFO[width * chunkRows];
+        var chars = new List<char>(width);
+        var cols = new List<short>(width);
+        var widths = new List<short>(width);
+        var cmp = caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+
+        for (int r = 0; r <= maxRow && _lastMatches.Count < maxMatches; r += chunkRows) {
+          int rowsToRead = Math.Min(chunkRows, maxRow - r + 1);
+          var region = new SMALL_RECT { Left = 0, Top = (short)r, Right = (short)(width - 1), Bottom = (short)(r + rowsToRead - 1) };
+          if (!ReadConsoleOutput(hOut, buf, new COORD { X = (short)width, Y = (short)rowsToRead }, new COORD { X = 0, Y = 0 }, ref region)) {
+            continue;
+          }
+          for (int y = 0; y < rowsToRead && _lastMatches.Count < maxMatches; y++) {
+            int rowIdx = r + y;
+            int rowOff = y * width;
+            chars.Clear();
+            cols.Clear();
+            widths.Clear();
+            for (int c = 0; c < width; c++) {
+              var cell = buf[rowOff + c];
+              if ((cell.Attributes & 0x0200) != 0) continue; // COMMON_LVB_TRAILING_BYTE
+              chars.Add(cell.UnicodeChar == '\\0' ? ' ' : cell.UnicodeChar);
+              cols.Add((short)c);
+              widths.Add((short)(((cell.Attributes & 0x0100) != 0) ? 2 : 1));
+            }
+            int end = chars.Count - 1;
+            while (end >= 0 && chars[end] == ' ') end--;
+            if (end < 0) continue;
+            string line = new string(chars.ToArray(), 0, end + 1);
+
+            if (rx != null) {
+              try {
+                var matches = rx.Matches(line);
+                for (int mi = 0; mi < matches.Count && _lastMatches.Count < maxMatches; mi++) {
+                  var mt = matches[mi];
+                  if (mt.Length <= 0) continue;
+                  int start = mt.Index;
+                  int endIdx = start + mt.Length - 1;
+                  if (endIdx >= cols.Count) continue;
+                  short mCol = cols[start];
+                  short mLen = (short)Math.Min(width - mCol, Math.Max(1, cols[endIdx] + widths[endIdx] - mCol));
+                  _lastMatches.Add(new SearchMatch { Row = (short)rowIdx, Col = mCol, Len = mLen });
+                }
+              } catch (RegexMatchTimeoutException) { }
+            } else {
+              int pos = 0;
+              while (pos <= line.Length - query.Length && _lastMatches.Count < maxMatches) {
+                int found = line.IndexOf(query, pos, cmp);
+                if (found < 0) break;
+                int endIdx = found + query.Length - 1;
+                if (endIdx < cols.Count) {
+                  short mCol = cols[found];
+                  short mLen = (short)Math.Min(width - mCol, Math.Max(1, cols[endIdx] + widths[endIdx] - mCol));
+                  _lastMatches.Add(new SearchMatch { Row = (short)rowIdx, Col = mCol, Len = mLen });
+                }
+                pos = found + query.Length;
+              }
+            }
+          }
+        }
+
+        result.Ok = true;
+        result.Count = _lastMatches.Count;
+        if (_lastMatches.Count == 0) {
+          InvalidateRect(hWnd, IntPtr.Zero, false);
+          return result;
+        }
+
+        // Start at the newest match at or above the current viewport bottom (most relevant for CLI output).
+        int initialIdx = -1;
+        for (int i = _lastMatches.Count - 1; i >= 0; i--) {
+          if (_lastMatches[i].Row <= info.srWindow.Bottom) {
+            initialIdx = i;
+            break;
+          }
+        }
+        if (initialIdx < 0) initialIdx = _lastMatches.Count - 1;
+        _lastIndex = initialIdx;
+        ScrollAndHighlight(hOut, hWnd, info, _lastIndex);
+        result.Index = _lastIndex;
+        result.CurrentRow = _lastMatches[_lastIndex].Row;
+        return result;
+      } finally { CloseHandle(hOut); }
+    } finally { FreeConsole(); }
+  }
+
+  public static SearchResult NavigateSearch(uint pid, IntPtr hWnd, int delta) {
+    var result = new SearchResult { Ok = true, Count = 0, Index = -1, CurrentRow = -1, Error = "" };
+    if (_lastMatches.Count == 0) return result;
+    FreeConsole();
+    if (!AttachConsole(pid)) {
+      result.Ok = false;
+      result.Error = "AttachConsole failed";
+      return result;
+    }
+    try {
+      IntPtr hOut = CreateFile("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+      if (hOut == new IntPtr(-1)) {
+        result.Ok = false;
+        result.Error = "CreateFile CONOUT$ failed";
+        return result;
+      }
+      try {
+        var info = new CSBIEX();
+        info.cbSize = (uint)Marshal.SizeOf(typeof(CSBIEX));
+        if (!GetConsoleScreenBufferInfoEx(hOut, ref info)) {
+          result.Ok = false;
+          result.Error = "GetConsoleScreenBufferInfoEx failed";
+          return result;
+        }
+        RestoreHighlights(hOut, info);
+        _lastMatches.RemoveAll(m => m.Row < 0 || m.Row >= info.dwSize.Y || m.Col < 0 || m.Col >= info.dwSize.X);
+        if (_lastMatches.Count == 0) {
+          _lastIndex = -1;
+          InvalidateRect(hWnd, IntPtr.Zero, false);
+          return result;
+        }
+        int count = _lastMatches.Count;
+        int baseIdx = (_lastIndex >= 0 && _lastIndex < count) ? _lastIndex : 0;
+        _lastIndex = ((baseIdx + delta) % count + count) % count;
+        ScrollAndHighlight(hOut, hWnd, info, _lastIndex);
+        result.Count = count;
+        result.Index = _lastIndex;
+        result.CurrentRow = _lastMatches[_lastIndex].Row;
+        return result;
+      } finally { CloseHandle(hOut); }
+    } finally { FreeConsole(); }
+  }
+
+  public static bool ClearSearch(uint pid, IntPtr hWnd) {
+    FreeConsole();
+    if (!AttachConsole(pid)) {
+      ResetSearchState();
+      return false;
+    }
+    try {
+      IntPtr hOut = CreateFile("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+      if (hOut != new IntPtr(-1)) {
+        try {
+          var info = new CSBIEX();
+          info.cbSize = (uint)Marshal.SizeOf(typeof(CSBIEX));
+          if (GetConsoleScreenBufferInfoEx(hOut, ref info)) {
+            RestoreHighlights(hOut, info);
+          }
+        } finally { CloseHandle(hOut); }
+      }
+      _lastMatches.Clear();
+      _lastIndex = -1;
+      if (hWnd != IntPtr.Zero) InvalidateRect(hWnd, IntPtr.Zero, false);
+      return true;
+    } finally { FreeConsole(); }
+  }
 
   // Re-enable QuickEdit mode on CONIN$ so mouse drag selects/blocks text & Enter/right-click copies
   // without disabling ENABLE_VIRTUAL_TERMINAL_INPUT needed by AGY TUI.
@@ -194,9 +531,13 @@ public class MikuPasteBridge {
   [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
 
   const int HOTKEY_PASTE_ID = 0x4D56;
+  const int HOTKEY_FIND_ID = 0x4D46;
+  const int HOTKEY_FIND_SHIFT_ID = 0x4D47;
   const uint MOD_CONTROL = 0x0002;
+  const uint MOD_SHIFT = 0x0004;
   const uint MOD_NOREPEAT = 0x4000;
   const uint VK_V = 0x56;
+  const uint VK_F = 0x46;
   const uint WM_HOTKEY = 0x0312;
   const uint WM_QUIT = 0x0012;
   const uint WM_APP_SYNC = 0x8001;
@@ -208,7 +549,9 @@ public class MikuPasteBridge {
   static readonly object _lock = new object();
   static IntPtr _targetHwnd = IntPtr.Zero;
   static uint _threadId = 0;
-  static bool _hotkeyRegistered = false;
+  static bool _pasteReg = false;
+  static bool _findReg = false;
+  static bool _findShiftReg = false;
   static WinEventDelegate _winEventCb = null;
 
   public static void SetTarget(IntPtr hWnd) {
@@ -238,14 +581,21 @@ public class MikuPasteBridge {
     }
   }
 
+  static void UnregisterAll() {
+    if (_pasteReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_PASTE_ID); _pasteReg = false; }
+    if (_findReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_FIND_ID); _findReg = false; }
+    if (_findShiftReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_FIND_SHIFT_ID); _findShiftReg = false; }
+  }
+
   static void SyncHotkey() {
     IntPtr target = _targetHwnd;
     bool shouldReg = target != IntPtr.Zero && IsWindow(target) && GetForegroundWindow() == target;
-    if (shouldReg && !_hotkeyRegistered) {
-      _hotkeyRegistered = RegisterHotKey(IntPtr.Zero, HOTKEY_PASTE_ID, MOD_CONTROL | MOD_NOREPEAT, VK_V);
-    } else if (!shouldReg && _hotkeyRegistered) {
-      UnregisterHotKey(IntPtr.Zero, HOTKEY_PASTE_ID);
-      _hotkeyRegistered = false;
+    if (shouldReg) {
+      if (!_pasteReg) _pasteReg = RegisterHotKey(IntPtr.Zero, HOTKEY_PASTE_ID, MOD_CONTROL | MOD_NOREPEAT, VK_V);
+      if (!_findReg) _findReg = RegisterHotKey(IntPtr.Zero, HOTKEY_FIND_ID, MOD_CONTROL | MOD_NOREPEAT, VK_F);
+      if (!_findShiftReg) _findShiftReg = RegisterHotKey(IntPtr.Zero, HOTKEY_FIND_SHIFT_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_F);
+    } else {
+      UnregisterAll();
     }
   }
 
@@ -262,14 +612,19 @@ public class MikuPasteBridge {
     while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) {
       if (msg.message == WM_APP_SYNC) {
         SyncHotkey();
-      } else if (msg.message == WM_HOTKEY && msg.wParam.ToInt32() == HOTKEY_PASTE_ID) {
+      } else if (msg.message == WM_HOTKEY) {
+        int hkId = msg.wParam.ToInt32();
         IntPtr target = _targetHwnd;
         if (target != IntPtr.Zero && IsWindow(target) && GetForegroundWindow() == target) {
-          if (IsClipboardFormatAvailable(CF_UNICODETEXT)) {
-            PostMessage(target, WM_COMMAND, (IntPtr)0xFFF1, IntPtr.Zero);
-          } else {
-            // Clipboard has non-text (e.g. image): forward Ctrl+V (0x16) to AGY CLI
-            PostMessage(target, WM_CHAR, (IntPtr)0x16, IntPtr.Zero);
+          if (hkId == HOTKEY_PASTE_ID) {
+            if (IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+              PostMessage(target, WM_COMMAND, (IntPtr)0xFFF1, IntPtr.Zero);
+            } else {
+              // Clipboard has non-text (e.g. image): forward Ctrl+V (0x16) to AGY CLI
+              PostMessage(target, WM_CHAR, (IntPtr)0x16, IntPtr.Zero);
+            }
+          } else if (hkId == HOTKEY_FIND_ID || hkId == HOTKEY_FIND_SHIFT_ID) {
+            MikuWin32.WriteJsonLine("{\\\"event\\\":\\\"search-shortcut\\\"}");
           }
         } else {
           SyncHotkey();
@@ -280,10 +635,7 @@ public class MikuPasteBridge {
       }
     }
 
-    if (_hotkeyRegistered) {
-      UnregisterHotKey(IntPtr.Zero, HOTKEY_PASTE_ID);
-      _hotkeyRegistered = false;
-    }
+    UnregisterAll();
     if (hookHandle != IntPtr.Zero) UnhookWinEvent(hookHandle);
   }
 }
@@ -317,14 +669,33 @@ $WM_CLOSE = 0x0010
 $script:hwnd = [IntPtr]::Zero
 $script:conPid = 0
 $script:hostPid = 0
+$script:attachPid = 0
 
 function Send-Resp($obj) {
-  [Console]::Out.WriteLine(($obj | ConvertTo-Json -Compress))
-  [Console]::Out.Flush()
+  [MikuWin32]::WriteJsonLine(($obj | ConvertTo-Json -Compress))
+}
+
+function Get-AttachPid() {
+  if ($script:attachPid -gt 0) { return [uint32]$script:attachPid }
+  if ($script:conPid -gt 0 -and [MikuWin32]::CanAttach([uint32]$script:conPid)) {
+    $script:attachPid = $script:conPid
+    return [uint32]$script:conPid
+  }
+  if ($script:hostPid -gt 0) {
+    $kids = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($script:hostPid)" -ErrorAction SilentlyContinue
+    foreach ($k in $kids) {
+      if ([MikuWin32]::CanAttach([uint32]$k.ProcessId)) {
+        $script:attachPid = [int]$k.ProcessId
+        return [uint32]$k.ProcessId
+      }
+    }
+  }
+  return [uint32]0
 }
 
 function Close-Current() {
   try {
+    [MikuWin32]::ResetSearchState()
     [MikuPasteBridge]::SetTarget([IntPtr]::Zero)
     if ($script:hwnd -ne [IntPtr]::Zero -and [MikuWin32]::IsWindow($script:hwnd)) {
       [MikuWin32]::PostMessage($script:hwnd, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
@@ -336,6 +707,7 @@ function Close-Current() {
   $script:hwnd = [IntPtr]::Zero
   $script:conPid = 0
   $script:hostPid = 0
+  $script:attachPid = 0
 }
 
 function Enable-QuickEditMode() {
@@ -510,6 +882,10 @@ while ($true) {
     elseif ($op -eq 'hide') {
       $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
       if ($alive) {
+        try {
+          $apid = Get-AttachPid
+          if ($apid -gt 0) { [MikuWin32]::ClearSearch($apid, $script:hwnd) | Out-Null }
+        } catch {}
         try { [MikuPasteBridge]::SetTarget([IntPtr]::Zero) } catch {}
         [MikuWin32]::ShowWindow($script:hwnd, $SW_HIDE) | Out-Null
       }
@@ -558,6 +934,48 @@ while ($true) {
       }
       Send-Resp @{ id = $id; ok = $pasted; alive = $alive }
     }
+    elseif ($op -eq 'search') {
+      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      if (-not $alive) {
+        Send-Resp @{ id = $id; ok = $false; alive = $false; count = 0; index = -1 }
+      } else {
+        $apid = Get-AttachPid
+        if ($apid -eq 0) {
+          Send-Resp @{ id = $id; ok = $false; alive = $true; count = 0; index = -1; error = 'No console pid' }
+        } else {
+          $sr = [MikuWin32]::SearchConsole($apid, $script:hwnd, [string]$cmd.query, [bool]$cmd.caseSensitive, [bool]$cmd.regex)
+          if (-not $sr.Ok -and $sr.Error -eq 'AttachConsole failed') { $script:attachPid = 0 }
+          Send-Resp @{ id = $id; ok = $sr.Ok; alive = $true; count = $sr.Count; index = $sr.Index; currentRow = $sr.CurrentRow; invalidRegex = $sr.InvalidRegex; error = $sr.Error }
+        }
+      }
+    }
+    elseif ($op -eq 'searchnav') {
+      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      if (-not $alive) {
+        Send-Resp @{ id = $id; ok = $false; alive = $false; count = 0; index = -1 }
+      } else {
+        $apid = Get-AttachPid
+        if ($apid -eq 0) {
+          Send-Resp @{ id = $id; ok = $false; alive = $true; count = 0; index = -1; error = 'No console pid' }
+        } else {
+          $sr = [MikuWin32]::NavigateSearch($apid, $script:hwnd, [int]$cmd.delta)
+          if (-not $sr.Ok -and $sr.Error -eq 'AttachConsole failed') { $script:attachPid = 0 }
+          Send-Resp @{ id = $id; ok = $sr.Ok; alive = $true; count = $sr.Count; index = $sr.Index; currentRow = $sr.CurrentRow; error = $sr.Error }
+        }
+      }
+    }
+    elseif ($op -eq 'searchclear') {
+      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      $ok = $false
+      if ($alive) {
+        $apid = Get-AttachPid
+        if ($apid -gt 0) { $ok = [bool]([MikuWin32]::ClearSearch($apid, $script:hwnd)) }
+      } else {
+        [MikuWin32]::ResetSearchState()
+        $ok = $true
+      }
+      Send-Resp @{ id = $id; ok = $ok; alive = $alive }
+    }
     elseif ($op -eq 'close') {
       Close-Current
       Send-Resp @{ id = $id; ok = $true }
@@ -605,8 +1023,9 @@ function themePayload(theme) {
 }
 
 class MiniCmdController {
-  constructor({ onExited } = {}) {
+  constructor({ onExited, onSearchShortcut } = {}) {
     this.onExited = onExited || (() => {});
+    this.onSearchShortcut = onSearchShortcut || (() => {});
     this.ps = null;
     this.readyPromise = null;
     this.pending = new Map();
@@ -695,6 +1114,10 @@ class MiniCmdController {
             ready = true;
             clearTimeout(startTimeout);
             resolve();
+            continue;
+          }
+          if (msg.event === 'search-shortcut') {
+            this.onSearchShortcut();
             continue;
           }
           if (msg.id && this.pending.has(msg.id)) {
@@ -858,6 +1281,29 @@ class MiniCmdController {
       text: String(text || ''),
       submit: Boolean(submit),
     });
+  }
+
+  async search(query, { caseSensitive = false, regex = false } = {}) {
+    if (!this.hasSession || !this.ps) return { ok: false, alive: false, count: 0, index: -1 };
+    return this._send({
+      op: 'search',
+      query: String(query || ''),
+      caseSensitive: Boolean(caseSensitive),
+      regex: Boolean(regex),
+    });
+  }
+
+  async navigateSearch(delta = 1) {
+    if (!this.hasSession || !this.ps) return { ok: false, alive: false, count: 0, index: -1 };
+    return this._send({
+      op: 'searchnav',
+      delta: Number(delta) || 1,
+    });
+  }
+
+  async clearSearch() {
+    if (!this.hasSession || !this.ps) return { ok: true, alive: false };
+    return this._send({ op: 'searchclear' });
   }
 
   async show({ rect, topmost = true, focus = true }) {

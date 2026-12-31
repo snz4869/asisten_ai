@@ -30,6 +30,11 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   showSessionsMenu: () => ipcRenderer.send('minicmd:show-sessions-menu'),
   showToolsMenu: () => ipcRenderer.send('minicmd:show-tools-menu'),
   sendMiniCmdText: (text, opts) => ipcRenderer.invoke('minicmd:send-text', { text, ...(opts || {}) }),
+  openMiniCmdSearch: () => ipcRenderer.invoke('minicmd:search-open'),
+  closeMiniCmdSearch: () => ipcRenderer.invoke('minicmd:search-close'),
+  searchMiniCmd: (payload) => ipcRenderer.invoke('minicmd:search', payload || {}),
+  navigateMiniCmdSearch: (delta) => ipcRenderer.invoke('minicmd:search-nav', delta),
+  clearMiniCmdSearch: () => ipcRenderer.invoke('minicmd:search-clear'),
   setMiniCmdAutoYes: (enabled) => ipcRenderer.invoke('minicmd:set-autoyes', enabled),
   setMiniCmdRemoteControl: (enabled) => ipcRenderer.invoke('minicmd:set-remote-control', enabled),
   toggleMiniCmdFullscreen: () => ipcRenderer.invoke('minicmd:toggle-fullscreen'),
@@ -163,6 +168,11 @@ contextBridge.exposeInMainWorld('mikuAPI', {
     const handler = (_, payload) => cb(payload);
     ipcRenderer.on('bubble:update', handler);
     return () => ipcRenderer.removeListener('bubble:update', handler);
+  },
+  onBubbleSearchFocus: (cb) => {
+    const handler = () => cb();
+    ipcRenderer.on('bubble:search-focus', handler);
+    return () => ipcRenderer.removeListener('bubble:search-focus', handler);
   },
   onGitChangesUpdate: (cb) => {
     const handler = (_, payload) => cb(payload);

@@ -102,10 +102,109 @@
     .cmd-header:active {
       cursor: grabbing;
     }
-    .header-card.fullscreen .cmd-header {
+    .header-card.fullscreen:not(.search-open) .cmd-header {
       height: 100%;
       border-bottom: none;
       cursor: default;
+    }
+    .header-card.fullscreen.search-open .cmd-header {
+      height: 46px;
+      border-bottom: 1px solid var(--border-subtle);
+      cursor: default;
+    }
+    .cmd-search-bar {
+      display: none;
+      height: 38px;
+      flex-shrink: 0;
+      padding: 0 10px;
+      gap: 6px;
+      align-items: center;
+      background: var(--pill-bg);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .header-card.search-open .cmd-search-bar {
+      display: flex;
+    }
+    .header-card.fullscreen.search-open .cmd-search-bar {
+      flex: 1;
+      border-bottom: none;
+    }
+    .search-input-wrap {
+      flex: 1;
+      min-width: 0;
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: rgba(5, 8, 20, 0.55);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      transition: border-color 0.14s ease, box-shadow 0.14s ease;
+    }
+    .search-input-wrap:focus-within {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent);
+    }
+    .search-input-icon {
+      color: var(--text-dim);
+      opacity: 0.7;
+      flex-shrink: 0;
+    }
+    .search-input {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--text-main);
+      font: inherit;
+      font-size: 12px;
+    }
+    .search-input::placeholder {
+      color: var(--text-dim);
+      opacity: 0.55;
+    }
+    .search-count {
+      font-size: 11px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-dim);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .search-count.empty {
+      color: #F87171;
+    }
+    .search-count.error {
+      color: #FB923C;
+    }
+    .search-opt-btn {
+      height: 24px;
+      min-width: 26px;
+      padding: 0 5px;
+      border-radius: 5px;
+      border: 1px solid var(--border-subtle);
+      background: transparent;
+      color: var(--text-dim);
+      font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.14s ease;
+    }
+    .search-opt-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--hover-bg);
+    }
+    .search-opt-btn.active {
+      border-color: var(--accent);
+      color: #0B1020;
+      background: var(--accent);
     }
     .cmd-body-slot {
       flex: 1;
@@ -353,6 +452,11 @@
       color: var(--accent);
       background: var(--hover-bg);
     }
+    .icon-btn.active {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--hover-bg);
+    }
     .icon-btn:disabled {
       opacity: 0.35;
       cursor: default;
@@ -413,6 +517,9 @@
           <span class="hdr-sep" aria-hidden="true"></span>
 
           <div class="hdr-group icon-group">
+            <button id="btn-cmd-search" type="button" class="icon-btn" aria-label="Cari teks di terminal" title="Cari teks di terminal (Ctrl+F)">
+              <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.5 13.5"/></svg>
+            </button>
             <button id="btn-cmd-new" type="button" class="icon-btn" aria-label="Chat baru" title="Chat Baru (mulai sesi AGY baru)">
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
             </button>
@@ -434,6 +541,28 @@
           </div>
         </div>
       </div>
+      <div id="cmd-search-bar" class="cmd-search-bar" role="search" aria-label="Pencarian teks terminal">
+        <div class="search-input-wrap">
+          <svg class="search-input-icon" width="12.5" height="12.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.5 13.5"/></svg>
+          <input id="search-input" class="search-input" type="text" placeholder="Cari teks di terminal..." autocomplete="off" spellcheck="false" />
+          <span id="search-count" class="search-count"></span>
+        </div>
+        <button id="btn-search-case" type="button" class="search-opt-btn" aria-label="Cocokkan huruf besar/kecil" aria-pressed="false" title="Match Case (huruf besar/kecil)">Aa</button>
+        <button id="btn-search-regex" type="button" class="search-opt-btn" aria-label="Gunakan regex" aria-pressed="false" title="Regular Expression">.*</button>
+        <span class="hdr-sep" aria-hidden="true"></span>
+        <button id="btn-search-prev" type="button" class="icon-btn" aria-label="Hasil sebelumnya" title="Sebelumnya (Shift+Enter / Shift+F3)" disabled>
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"/></svg>
+        </button>
+        <button id="btn-search-next" type="button" class="icon-btn" aria-label="Hasil berikutnya" title="Berikutnya (Enter / F3)" disabled>
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>
+        </button>
+        <button id="btn-search-refresh" type="button" class="icon-btn" aria-label="Cari ulang output terbaru" title="Scan ulang output terminal">
+          <svg width="12.5" height="12.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.5-3.6L13 6"/><path d="M13 2.8V6h-3.2"/></svg>
+        </button>
+        <button id="btn-search-close" type="button" class="icon-btn close" aria-label="Tutup pencarian" title="Tutup pencarian (Esc)">
+          <svg width="11.5" height="11.5" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 3l8 8M11 3l-8 8"/></svg>
+        </button>
+      </div>
       <div id="cmd-body-slot" class="cmd-body-slot"></div>
     </div>
   </div>
@@ -453,9 +582,25 @@
     const chkCmdAutoYes = document.getElementById('chk-cmd-autoyes');
     const lblCmdRemote = document.getElementById('lbl-cmd-remote');
     const chkCmdRemote = document.getElementById('chk-cmd-remote');
+    const btnCmdSearch = document.getElementById('btn-cmd-search');
     const btnCmdNew = document.getElementById('btn-cmd-new');
     const btnCmdFullscreen = document.getElementById('btn-cmd-fullscreen');
     const btnClose = document.getElementById('btn-close');
+    const searchInput = document.getElementById('search-input');
+    const searchCount = document.getElementById('search-count');
+    const btnSearchCase = document.getElementById('btn-search-case');
+    const btnSearchRegex = document.getElementById('btn-search-regex');
+    const btnSearchPrev = document.getElementById('btn-search-prev');
+    const btnSearchNext = document.getElementById('btn-search-next');
+    const btnSearchRefresh = document.getElementById('btn-search-refresh');
+    const btnSearchClose = document.getElementById('btn-search-close');
+
+    let searchCase = false;
+    let searchRegex = false;
+    let searchDebounce = null;
+    let searchSeq = 0;
+    let lastExecutedQuery = '';
+    let lastMatchCount = 0;
 
     const ICON_FULLSCREEN = '<svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5V2h3M9 2h3v3M12 9v3H9M5 12H2V9"/></svg>';
     const ICON_RESTORE = '<svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2v3H2M12 5H9V2M9 12V9h3M2 9h3v3"/></svg>';
@@ -472,11 +617,18 @@
       }
 
       const isFullscreen = Boolean(data.fullscreen);
+      const isSearchOpen = Boolean(data.searchOpen);
       const isAutoYes = Boolean(data.autoYes);
       const isRemoteControl = Boolean(data.remoteControl);
       const isLoading = Boolean(data.loading);
 
       card.classList.toggle('fullscreen', isFullscreen);
+      card.classList.toggle('search-open', isSearchOpen);
+      btnCmdSearch.classList.toggle('active', isSearchOpen);
+      if (!isSearchOpen && searchDebounce) {
+        clearTimeout(searchDebounce);
+        searchDebounce = null;
+      }
       headerTitle.textContent = isLoading ? `${currentAssistantName} · ...` : currentAssistantName;
       cmdBodySlot.textContent = isLoading ? 'Memuat sesi Mini CMD...' : '';
 
@@ -541,6 +693,158 @@
       window.mikuAPI.setMiniCmdRemoteControl(enabled);
     });
 
+    function updateSearchUI(res, query) {
+      if (!query) {
+        searchCount.textContent = '';
+        searchCount.className = 'search-count';
+        btnSearchPrev.disabled = true;
+        btnSearchNext.disabled = true;
+        lastMatchCount = 0;
+        return;
+      }
+      if (res && res.invalidRegex) {
+        searchCount.textContent = 'Regex error';
+        searchCount.className = 'search-count error';
+        btnSearchPrev.disabled = true;
+        btnSearchNext.disabled = true;
+        lastMatchCount = 0;
+        return;
+      }
+      const count = res ? (Number(res.count) || 0) : 0;
+      const idx = res ? Number(res.index) : -1;
+      lastMatchCount = count;
+      if (count === 0) {
+        searchCount.textContent = '0 / 0';
+        searchCount.className = 'search-count empty';
+        btnSearchPrev.disabled = true;
+        btnSearchNext.disabled = true;
+      } else {
+        const displayIdx = idx >= 0 ? idx + 1 : 1;
+        searchCount.textContent = `${displayIdx} / ${count}`;
+        searchCount.className = 'search-count';
+        btnSearchPrev.disabled = false;
+        btnSearchNext.disabled = false;
+      }
+    }
+
+    async function runSearchNow() {
+      if (searchDebounce) {
+        clearTimeout(searchDebounce);
+        searchDebounce = null;
+      }
+      const query = searchInput.value;
+      const mySeq = ++searchSeq;
+      lastExecutedQuery = query;
+      if (!query) {
+        updateSearchUI(null, '');
+        await window.mikuAPI.clearMiniCmdSearch();
+        return;
+      }
+      const res = await window.mikuAPI.searchMiniCmd({
+        query,
+        caseSensitive: searchCase,
+        regex: searchRegex,
+      });
+      if (mySeq !== searchSeq) return;
+      updateSearchUI(res, query);
+    }
+
+    function scheduleSearch() {
+      if (searchDebounce) clearTimeout(searchDebounce);
+      searchDebounce = setTimeout(() => {
+        searchDebounce = null;
+        runSearchNow();
+      }, 100);
+    }
+
+    async function navigateSearch(delta) {
+      if (searchDebounce || searchInput.value !== lastExecutedQuery) {
+        await runSearchNow();
+        return;
+      }
+      if (!searchInput.value || lastMatchCount === 0) return;
+      const mySeq = ++searchSeq;
+      const res = await window.mikuAPI.navigateMiniCmdSearch(delta);
+      if (mySeq !== searchSeq) return;
+      updateSearchUI(res, searchInput.value);
+    }
+
+    function focusSearchInput() {
+      card.classList.add('search-open');
+      btnCmdSearch.classList.add('active');
+      searchInput.focus();
+      searchInput.select();
+      if (searchInput.value) {
+        runSearchNow();
+      }
+    }
+
+    function openSearch() {
+      window.mikuAPI.openMiniCmdSearch();
+    }
+
+    function closeSearch() {
+      if (searchDebounce) {
+        clearTimeout(searchDebounce);
+        searchDebounce = null;
+      }
+      ++searchSeq;
+      card.classList.remove('search-open');
+      btnCmdSearch.classList.remove('active');
+      window.mikuAPI.closeMiniCmdSearch();
+    }
+
+    btnCmdSearch.addEventListener('click', () => {
+      if (card.classList.contains('search-open')) closeSearch();
+      else openSearch();
+    });
+
+    searchInput.addEventListener('input', () => {
+      scheduleSearch();
+    });
+
+    searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        navigateSearch(e.shiftKey ? -1 : 1);
+      }
+    });
+
+    btnSearchCase.addEventListener('click', () => {
+      searchCase = !searchCase;
+      btnSearchCase.classList.toggle('active', searchCase);
+      btnSearchCase.setAttribute('aria-pressed', String(searchCase));
+      runSearchNow();
+      searchInput.focus();
+    });
+
+    btnSearchRegex.addEventListener('click', () => {
+      searchRegex = !searchRegex;
+      btnSearchRegex.classList.toggle('active', searchRegex);
+      btnSearchRegex.setAttribute('aria-pressed', String(searchRegex));
+      runSearchNow();
+      searchInput.focus();
+    });
+
+    btnSearchPrev.addEventListener('click', () => {
+      navigateSearch(-1);
+      searchInput.focus();
+    });
+
+    btnSearchNext.addEventListener('click', () => {
+      navigateSearch(1);
+      searchInput.focus();
+    });
+
+    btnSearchRefresh.addEventListener('click', () => {
+      runSearchNow();
+      searchInput.focus();
+    });
+
+    btnSearchClose.addEventListener('click', () => {
+      closeSearch();
+    });
+
     btnCmdNew.addEventListener('click', () => {
       window.mikuAPI.openMiniCmd({ restart: true, newSession: true });
     });
@@ -590,13 +894,30 @@
     });
 
     window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
+        e.preventDefault();
+        openSearch();
+        return;
+      }
+      if (e.key === 'F3') {
+        e.preventDefault();
+        if (card.classList.contains('search-open')) {
+          navigateSearch(e.shiftKey ? -1 : 1);
+        } else {
+          openSearch();
+        }
+        return;
+      }
       if (e.key === 'F11') {
         e.preventDefault();
         window.mikuAPI.toggleMiniCmdFullscreen();
         return;
       }
       if (e.key === 'Escape') {
-        if (card.classList.contains('fullscreen')) {
+        if (card.classList.contains('search-open')) {
+          e.preventDefault();
+          closeSearch();
+        } else if (card.classList.contains('fullscreen')) {
           window.mikuAPI.toggleMiniCmdFullscreen();
         } else {
           window.mikuAPI.hideMiniCmd();
@@ -604,6 +925,7 @@
       }
     });
 
+    window.mikuAPI.onBubbleSearchFocus(() => focusSearchInput());
     window.mikuAPI.onBubbleUpdate((payload) => renderPayload(payload));
     window.mikuAPI.getBubbleData().then((payload) => renderPayload(payload));
   </script>

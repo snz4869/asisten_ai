@@ -112,6 +112,7 @@ const QUICK_PROMPTS = [
 ];
 
 const BUBBLE_TERMINAL_HEADER_HEIGHT = 48;
+const BUBBLE_TERMINAL_SEARCH_HEIGHT = 38;
 const MINI_CMD_BORDER = 2;
 
 let config = null;
@@ -181,6 +182,7 @@ let activeSnipSession = null;
 let snipStarting = false;
 let terminalMode = false;
 let terminalFullscreen = false;
+let terminalSearchOpen = false;
 let terminalCustomPos = null;
 let isQuitting = false;
 let currentState = 'idle';
@@ -656,7 +658,8 @@ function emitTokenUsageToBubble(usage) {
 }
 
 function computeTerminalLayout() {
-  const headerH = BUBBLE_TERMINAL_HEADER_HEIGHT;
+  const searchH = terminalSearchOpen ? BUBBLE_TERMINAL_SEARCH_HEIGHT : 0;
+  const headerH = BUBBLE_TERMINAL_HEADER_HEIGHT + searchH;
 
   if (terminalFullscreen) {
     const display = (bubbleWin && !bubbleWin.isDestroyed())
@@ -674,11 +677,11 @@ function computeTerminalLayout() {
 
   const { width, height: cmdHeight } = getMiniCmdDimensions();
   const b = MINI_CMD_BORDER;
-  const totalH = headerH + cmdHeight + b;
+  const totalH = BUBBLE_TERMINAL_HEADER_HEIGHT + cmdHeight + b;
 
   const makeDockedRects = (x, y) => ({
     headerRect: { x, y, width, height: totalH },
-    cmdDipRect: { x: x + b, y: y + headerH, width: width - b * 2, height: cmdHeight },
+    cmdDipRect: { x: x + b, y: y + headerH, width: width - b * 2, height: Math.max(120, cmdHeight - searchH) },
   });
 
   if (terminalCustomPos) {
@@ -754,12 +757,47 @@ function ensureMiniCmdController() {
       if (!terminalMode) return;
       terminalMode = false;
       terminalFullscreen = false;
+      terminalSearchOpen = false;
       if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
       updateGitChangesPolling();
       refreshTrayMenu();
     },
+    onSearchShortcut: () => openMiniCmdSearch(),
   });
   return miniCmd;
+}
+
+function openMiniCmdSearch() {
+  if (!terminalMode || !bubbleWin || bubbleWin.isDestroyed()) return { ok: false };
+  if (!terminalSearchOpen) {
+    terminalSearchOpen = true;
+    syncTerminalBounds({ focus: false });
+    if (latestHeaderPayload) {
+      latestHeaderPayload = { ...latestHeaderPayload, searchOpen: true };
+      bubbleWin.webContents.send('bubble:update', latestHeaderPayload);
+    }
+  }
+  if (!bubbleWin.isVisible()) bubbleWin.show();
+  bubbleWin.focus();
+  bubbleWin.webContents.send('bubble:search-focus');
+  return { ok: true, searchOpen: true };
+}
+
+async function closeMiniCmdSearch({ focusCmd = true } = {}) {
+  if (miniCmd && miniCmd.hasSession) {
+    await miniCmd.clearSearch().catch(() => {});
+  }
+  if (terminalSearchOpen) {
+    terminalSearchOpen = false;
+    if (latestHeaderPayload && bubbleWin && !bubbleWin.isDestroyed()) {
+      latestHeaderPayload = { ...latestHeaderPayload, searchOpen: false };
+      bubbleWin.webContents.send('bubble:update', latestHeaderPayload);
+    }
+    if (terminalMode && bubbleWin && !bubbleWin.isDestroyed()) {
+      syncTerminalBounds({ focus: Boolean(focusCmd) });
+    }
+  }
+  return { ok: true, searchOpen: false };
 }
 
 function syncTerminalBounds({ show = false, focus = false } = {}) {
@@ -886,6 +924,10 @@ async function openMiniCmdMode({
     latestTokenUsage = null;
   }
 
+  if (willSpawnFreshProcess) {
+    terminalSearchOpen = false;
+  }
+
   terminalMode = true;
   bubbleWin.setBounds(headerRect);
   const headerPayload = {
@@ -894,6 +936,7 @@ async function openMiniCmdMode({
     cwdName: path.basename(activeCwd) || activeCwd,
     loading: willSpawnFreshProcess,
     fullscreen: terminalFullscreen,
+    searchOpen: terminalSearchOpen,
     autoYes: activeAutoYes,
     remoteControl: activeRemoteControl,
     agyMode: activeAgyMode,
@@ -943,6 +986,7 @@ async function openMiniCmdMode({
   if (!res || !res.ok) {
     terminalMode = false;
     terminalFullscreen = false;
+    terminalSearchOpen = false;
     if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
     updateGitChangesPolling();
     refreshTrayMenu();
@@ -981,6 +1025,7 @@ async function openMiniCmdMode({
     ...headerPayload,
     loading: false,
     fullscreen: terminalFullscreen,
+    searchOpen: terminalSearchOpen,
     autoYes: Boolean(config.miniCmdAutoYes),
     remoteControl: Boolean(config.miniCmdRemoteControl),
     changesCount: (lastChangesSummary && lastChangesSummary.cwd === activeCwd && lastChangesSummary.isRepo)
@@ -999,7 +1044,11 @@ function hideMiniCmd() {
   if (terminalMode) {
     terminalMode = false;
     terminalFullscreen = false;
-    if (miniCmd) miniCmd.hide();
+    terminalSearchOpen = false;
+    if (miniCmd) {
+      miniCmd.clearSearch().catch(() => {});
+      miniCmd.hide();
+    }
     updateGitChangesPolling();
     refreshTrayMenu();
   }
@@ -2832,6 +2881,11 @@ function showToolsMenu(parentWin = null) {
     ),
     { type: 'separator' },
     {
+      label: 'Cari Teks di Terminal (Ctrl+F)',
+      enabled: Boolean(miniCmd && miniCmd.hasSession),
+      click: () => openMiniCmdSearch(),
+    },
+    {
       label: 'Restart AGY (Lanjutkan Chat Terakhir)',
       click: () => openMiniCmdMode({ restart: true, resume: true, continueLast: true }),
     },
@@ -2921,6 +2975,23 @@ function setupIPC() {
     if (!terminalMode) await openMiniCmdMode();
     if (!miniCmd || !miniCmd.hasSession) return { ok: false };
     return miniCmd.sendText(text, { submit });
+  });
+  ipcMain.handle('minicmd:search-open', () => openMiniCmdSearch());
+  ipcMain.handle('minicmd:search-close', () => closeMiniCmdSearch({ focusCmd: true }));
+  ipcMain.handle('minicmd:search', (_, payload) => {
+    if (!miniCmd || !miniCmd.hasSession) return { ok: false, alive: false, count: 0, index: -1 };
+    const query = payload && typeof payload.query === 'string' ? payload.query : '';
+    const caseSensitive = Boolean(payload && payload.caseSensitive);
+    const regex = Boolean(payload && payload.regex);
+    return miniCmd.search(query, { caseSensitive, regex });
+  });
+  ipcMain.handle('minicmd:search-nav', (_, delta) => {
+    if (!miniCmd || !miniCmd.hasSession) return { ok: false, alive: false, count: 0, index: -1 };
+    return miniCmd.navigateSearch(Number(delta) || 1);
+  });
+  ipcMain.handle('minicmd:search-clear', () => {
+    if (!miniCmd || !miniCmd.hasSession) return { ok: true, alive: false };
+    return miniCmd.clearSearch();
   });
 
   ipcMain.on('changes:toggle', () => toggleChangesWindow());
@@ -3174,6 +3245,7 @@ function setupIPC() {
       cwdName: path.basename(activeCwd) || activeCwd,
       loading: false,
       fullscreen: terminalFullscreen,
+      searchOpen: terminalSearchOpen,
       autoYes: Boolean(config.miniCmdAutoYes),
       remoteControl: Boolean(config.miniCmdRemoteControl),
       agyMode: config.miniCmdAgyMode || '',
