@@ -112,7 +112,9 @@ const QUICK_PROMPTS = [
 ];
 
 const BUBBLE_TERMINAL_HEADER_HEIGHT = 48;
+const BUBBLE_TERMINAL_TAB_HEIGHT = 30;
 const BUBBLE_TERMINAL_SEARCH_HEIGHT = 38;
+const MAX_MINI_CMD_TABS = 8;
 const MINI_CMD_BORDER = 2;
 
 let config = null;
@@ -183,6 +185,9 @@ let snipStarting = false;
 let terminalMode = false;
 let terminalFullscreen = false;
 let terminalSearchOpen = false;
+let terminalTabs = [];
+let activeTerminalTabId = '';
+let nextTerminalTabSeq = 1;
 let terminalCustomPos = null;
 let isQuitting = false;
 let currentState = 'idle';
@@ -544,10 +549,83 @@ function getMiniCmdDimensions() {
   return MINI_CMD_SIZES[key] || MINI_CMD_SIZES.normal;
 }
 
+function getActiveTerminalTab() {
+  if (terminalTabs.length === 0) return null;
+  return terminalTabs.find((t) => t.id === activeTerminalTabId) || terminalTabs[0];
+}
+
 function getMiniCmdCwd() {
+  if (terminalMode) {
+    const activeTab = getActiveTerminalTab();
+    if (activeTab && activeTab.cwd && fs.existsSync(activeTab.cwd)) {
+      return activeTab.cwd;
+    }
+  }
   const saved = (config && config.miniCmdCwd || '').trim();
   if (saved && fs.existsSync(saved)) return saved;
   return path.resolve(__dirname, '..');
+}
+
+function serializeTabsForBubble() {
+  const nameCounts = new Map();
+  for (const tab of terminalTabs) {
+    const base = path.basename(tab.cwd || '') || tab.cwd || 'Terminal';
+    nameCounts.set(base, (nameCounts.get(base) || 0) + 1);
+  }
+  return terminalTabs.map((tab) => {
+    const cwdName = path.basename(tab.cwd || '') || tab.cwd || 'Terminal';
+    const label = tab.title
+      ? tab.title
+      : ((nameCounts.get(cwdName) || 0) > 1 ? `${cwdName} · ${tab.seq}` : cwdName);
+    return {
+      id: tab.id,
+      label,
+      cwd: tab.cwd,
+      cwdName,
+      active: tab.id === activeTerminalTabId,
+      loading: Boolean(tab.loading),
+      autoYes: Boolean(tab.autoYes),
+      remoteControl: Boolean(tab.remoteControl),
+    };
+  });
+}
+
+function buildBubblePayload(overrides = {}) {
+  const { theme, assistantName } = getActiveThemeInfo();
+  const activeTab = getActiveTerminalTab();
+  const activeCwd = (activeTab && activeTab.cwd) || getMiniCmdCwd();
+  return {
+    title: `${assistantName} // MINI CMD`,
+    cwd: activeCwd,
+    cwdName: path.basename(activeCwd) || activeCwd,
+    loading: activeTab ? Boolean(activeTab.loading) : false,
+    fullscreen: terminalFullscreen,
+    searchOpen: terminalSearchOpen,
+    autoYes: activeTab ? Boolean(activeTab.autoYes) : Boolean(config.miniCmdAutoYes),
+    remoteControl: activeTab ? Boolean(activeTab.remoteControl) : Boolean(config.miniCmdRemoteControl),
+    agyMode: activeTab ? (activeTab.agyMode || '') : ((config && config.miniCmdAgyMode) || ''),
+    agyEffort: activeTab ? (activeTab.agyEffort || '') : ((config && config.miniCmdAgyEffort) || ''),
+    miniCmdSize: (config && config.miniCmdSize) || 'normal',
+    tabs: serializeTabsForBubble(),
+    activeTabId: activeTab ? activeTab.id : '',
+    canAddTab: terminalTabs.length < MAX_MINI_CMD_TABS,
+    changesCount: (lastChangesSummary && lastChangesSummary.cwd === activeCwd && lastChangesSummary.isRepo)
+      ? lastChangesSummary.totalCount
+      : 0,
+    tokenUsage: latestTokenUsage,
+    theme,
+    assistantName,
+    ...overrides,
+  };
+}
+
+function emitBubbleState(overrides = {}) {
+  const payload = buildBubblePayload(overrides);
+  latestHeaderPayload = payload;
+  if (bubbleWin && !bubbleWin.isDestroyed()) {
+    bubbleWin.webContents.send('bubble:update', payload);
+  }
+  return payload;
 }
 
 function recordRecentCwd(dirPath) {
@@ -592,10 +670,15 @@ function getSavedConversationId(cwd) {
 function rememberConversationId(convId, cwd = null) {
   if (!isValidConversationId(convId)) return;
   const cleanId = convId.trim();
-  const targetCwd = cwd || (miniCmd && miniCmd.cwd) || getMiniCmdCwd();
+  const activeTab = getActiveTerminalTab();
+  const targetCwd = cwd || (activeTab && activeTab.cwd) || (miniCmd && miniCmd.cwd) || getMiniCmdCwd();
   activeConversationId = cleanId;
   activeConversationCwd = targetCwd;
   awaitingNewConversation = false;
+  if (activeTab && normalizeCwdKey(activeTab.cwd) === normalizeCwdKey(targetCwd)) {
+    activeTab.conversationId = cleanId;
+    activeTab.awaitingNewConversation = false;
+  }
 
   if (config && config.miniCmdSessionPersist === 'always') {
     const key = normalizeCwdKey(targetCwd);
@@ -658,8 +741,9 @@ function emitTokenUsageToBubble(usage) {
 }
 
 function computeTerminalLayout() {
+  const tabH = BUBBLE_TERMINAL_TAB_HEIGHT;
   const searchH = terminalSearchOpen ? BUBBLE_TERMINAL_SEARCH_HEIGHT : 0;
-  const headerH = BUBBLE_TERMINAL_HEADER_HEIGHT + searchH;
+  const headerH = BUBBLE_TERMINAL_HEADER_HEIGHT + tabH + searchH;
 
   if (terminalFullscreen) {
     const display = (bubbleWin && !bubbleWin.isDestroyed())
@@ -677,7 +761,7 @@ function computeTerminalLayout() {
 
   const { width, height: cmdHeight } = getMiniCmdDimensions();
   const b = MINI_CMD_BORDER;
-  const totalH = BUBBLE_TERMINAL_HEADER_HEIGHT + cmdHeight + b;
+  const totalH = BUBBLE_TERMINAL_HEADER_HEIGHT + tabH + cmdHeight + b;
 
   const makeDockedRects = (x, y) => ({
     headerRect: { x, y, width, height: totalH },
@@ -753,7 +837,10 @@ function dipToPhysicalRect(dipRect) {
 function ensureMiniCmdController() {
   if (miniCmd) return miniCmd;
   miniCmd = new MiniCmdController({
+    onTabExited: (tabId) => handleMiniCmdTabExited(tabId),
     onExited: () => {
+      terminalTabs = [];
+      activeTerminalTabId = '';
       if (!terminalMode) return;
       terminalMode = false;
       terminalFullscreen = false;
@@ -763,8 +850,157 @@ function ensureMiniCmdController() {
       refreshTrayMenu();
     },
     onSearchShortcut: () => openMiniCmdSearch(),
+    onTabShortcut: (action) => handleMiniCmdTabShortcut(action),
   });
   return miniCmd;
+}
+
+function handleMiniCmdTabShortcut(action) {
+  if (!terminalMode) return;
+  if (action === 'new') createMiniCmdTab({ newSession: true });
+  else if (action === 'close') closeMiniCmdTab();
+  else if (action === 'next') cycleMiniCmdTab(1);
+  else if (action === 'prev') cycleMiniCmdTab(-1);
+}
+
+function makeTerminalTabEntry({ cwd, title = '', id = '' } = {}) {
+  const seq = nextTerminalTabSeq++;
+  return {
+    id: id || `tab-${seq}`,
+    seq,
+    title: typeof title === 'string' ? title : '',
+    cwd: cwd && fs.existsSync(cwd) ? cwd : getMiniCmdCwd(),
+    autoYes: Boolean(config.miniCmdAutoYes),
+    remoteControl: Boolean(config.miniCmdRemoteControl),
+    agyMode: (config && config.miniCmdAgyMode) || '',
+    agyEffort: (config && config.miniCmdAgyEffort) || '',
+    conversationId: '',
+    awaitingNewConversation: false,
+    loading: false,
+    hasSession: false,
+  };
+}
+
+async function createMiniCmdTab({ cwd = null, newSession = true, resume = false, conversationId = '', title = '' } = {}) {
+  if (terminalTabs.length >= MAX_MINI_CMD_TABS) {
+    emitMascotEvent({ type: 'info', text: `Maksimal ${MAX_MINI_CMD_TABS} tab Mini CMD.` });
+    return { ok: false, error: `Maksimal ${MAX_MINI_CMD_TABS} tab.` };
+  }
+  if (terminalSearchOpen) {
+    terminalSearchOpen = false;
+  }
+  const activeTab = getActiveTerminalTab();
+  const targetCwd = (cwd && fs.existsSync(cwd))
+    ? cwd
+    : ((activeTab && activeTab.cwd && fs.existsSync(activeTab.cwd)) ? activeTab.cwd : getMiniCmdCwd());
+  const tab = makeTerminalTabEntry({ cwd: targetCwd, title });
+  terminalTabs.push(tab);
+  activeTerminalTabId = tab.id;
+  return openMiniCmdMode({
+    tabId: tab.id,
+    restart: true,
+    cwd: targetCwd,
+    newSession,
+    resume,
+    conversationId,
+  });
+}
+
+async function switchMiniCmdTab(tabId) {
+  const target = terminalTabs.find((t) => t.id === tabId);
+  if (!target) return { ok: false };
+  if (!terminalMode || !bubbleWin || bubbleWin.isDestroyed()) return { ok: false };
+  if (target.id === activeTerminalTabId && miniCmd && miniCmd.activeTabId === target.id) {
+    const { headerRect, cmdDipRect } = computeTerminalLayout();
+    bubbleWin.setBounds(headerRect);
+    if (miniCmd) await miniCmd.show({ tabId: target.id, rect: dipToPhysicalRect(cmdDipRect), topmost: Boolean(config.alwaysOnTop), focus: true });
+    return { ok: true };
+  }
+  if (terminalSearchOpen) {
+    terminalSearchOpen = false;
+  }
+  activeTerminalTabId = target.id;
+  activeConversationId = target.conversationId || '';
+  activeConversationCwd = target.cwd || '';
+  awaitingNewConversation = Boolean(target.awaitingNewConversation);
+
+  const { headerRect, cmdDipRect } = computeTerminalLayout();
+  bubbleWin.setBounds(headerRect);
+  if (miniCmd) {
+    const res = await miniCmd.switchTab(target.id, {
+      rect: dipToPhysicalRect(cmdDipRect),
+      topmost: Boolean(config.alwaysOnTop),
+      focus: true,
+    });
+    if (!res || !res.alive) {
+      await handleMiniCmdTabExited(target.id);
+      return { ok: false, alive: false };
+    }
+  }
+  emitBubbleState();
+  refreshGitChanges({ forceEmit: true });
+  return { ok: true };
+}
+
+function cycleMiniCmdTab(delta = 1) {
+  if (terminalTabs.length <= 1) return { ok: true };
+  const idx = terminalTabs.findIndex((t) => t.id === activeTerminalTabId);
+  const baseIdx = idx >= 0 ? idx : 0;
+  const len = terminalTabs.length;
+  const nextIdx = ((baseIdx + (Number(delta) || 1)) % len + len) % len;
+  return switchMiniCmdTab(terminalTabs[nextIdx].id);
+}
+
+async function handleMiniCmdTabExited(tabId) {
+  const idx = terminalTabs.findIndex((t) => t.id === tabId);
+  if (idx === -1) return { ok: true, remaining: terminalTabs.length };
+  const wasActive = terminalTabs[idx].id === activeTerminalTabId;
+  terminalTabs.splice(idx, 1);
+  if (terminalTabs.length === 0) {
+    activeTerminalTabId = '';
+    terminalMode = false;
+    terminalFullscreen = false;
+    terminalSearchOpen = false;
+    if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
+    updateGitChangesPolling();
+    refreshTrayMenu();
+    return { ok: true, remaining: 0 };
+  }
+  if (wasActive) {
+    const nextTab = terminalTabs[Math.min(idx, terminalTabs.length - 1)];
+    await switchMiniCmdTab(nextTab.id);
+  } else {
+    emitBubbleState();
+  }
+  return { ok: true, remaining: terminalTabs.length };
+}
+
+async function closeMiniCmdTab(tabId = '') {
+  const targetId = tabId || activeTerminalTabId;
+  const idx = terminalTabs.findIndex((t) => t.id === targetId);
+  if (idx === -1) return { ok: false, remaining: terminalTabs.length };
+  const wasActive = terminalTabs[idx].id === activeTerminalTabId;
+  terminalTabs.splice(idx, 1);
+  if (miniCmd) {
+    await miniCmd.closeTab(targetId).catch(() => {});
+  }
+  if (terminalTabs.length === 0) {
+    activeTerminalTabId = '';
+    terminalMode = false;
+    terminalFullscreen = false;
+    terminalSearchOpen = false;
+    if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
+    updateGitChangesPolling();
+    refreshTrayMenu();
+    return { ok: true, remaining: 0 };
+  }
+  if (wasActive) {
+    const nextTab = terminalTabs[Math.min(idx, terminalTabs.length - 1)];
+    await switchMiniCmdTab(nextTab.id);
+  } else {
+    emitBubbleState();
+  }
+  return { ok: true, remaining: terminalTabs.length };
 }
 
 function openMiniCmdSearch() {
@@ -830,6 +1066,7 @@ function toggleMiniCmdFullscreen(forceState) {
 }
 
 async function openMiniCmdMode({
+  tabId = '',
   restart = false,
   cwd = null,
   autoYes = null,
@@ -859,25 +1096,51 @@ async function openMiniCmdMode({
   }
 
   const ctrl = ensureMiniCmdController();
-  const activeCwd = getMiniCmdCwd();
+
+  // Resolve or create the target tab entry so other open tabs are never disturbed.
+  let targetTab = tabId
+    ? terminalTabs.find((t) => t.id === tabId)
+    : getActiveTerminalTab();
+  if (!targetTab) {
+    targetTab = makeTerminalTabEntry({
+      cwd: (cwd && fs.existsSync(cwd)) ? cwd : getMiniCmdCwd(),
+      id: tabId || '',
+    });
+    terminalTabs.push(targetTab);
+  }
+  activeTerminalTabId = targetTab.id;
+
+  const activeCwd = (cwd && fs.existsSync(cwd))
+    ? cwd
+    : ((targetTab.cwd && fs.existsSync(targetTab.cwd)) ? targetTab.cwd : getMiniCmdCwd());
   recordRecentCwd(activeCwd);
-  const activeAutoYes = Boolean(config.miniCmdAutoYes);
-  const activeRemoteControl = Boolean(config.miniCmdRemoteControl);
+  const activeAutoYes = typeof autoYes === 'boolean' ? autoYes : Boolean(config.miniCmdAutoYes);
+  const activeRemoteControl = typeof remoteControl === 'boolean' ? remoteControl : Boolean(config.miniCmdRemoteControl);
   const activeAgyMode = (config && config.miniCmdAgyMode) || '';
   const activeAgyEffort = (config && config.miniCmdAgyEffort) || '';
-  const { theme, assistantName } = getActiveThemeInfo();
-  const { headerRect, cmdDipRect } = computeTerminalLayout();
+  const { theme } = getActiveThemeInfo();
+  const existingCtrlTab = ctrl.tabs.get(targetTab.id);
 
   let resumeConversationId = '';
   let shouldContinueLast = false;
   if (newSession) {
-    clearActiveConversation(activeCwd);
+    // Only clear persisted last session when resetting the sole existing tab; parallel new tabs must preserve it.
+    if (existingCtrlTab || terminalTabs.length <= 1) {
+      clearActiveConversation(activeCwd);
+    } else {
+      activeConversationId = '';
+      activeConversationCwd = '';
+      latestTokenUsage = null;
+    }
+    targetTab.conversationId = '';
+    targetTab.awaitingNewConversation = true;
     awaitingNewConversation = true;
   } else {
+    targetTab.awaitingNewConversation = false;
     awaitingNewConversation = false;
     // Consume one-shot deferred resume if user restarted while Mini CMD was hidden
     let deferred = null;
-    if (!ctrl.hasSession && pendingResumeAfterRestart) {
+    if (!existingCtrlTab && pendingResumeAfterRestart) {
       if (!pendingResumeAfterRestart.cwd || normalizeCwdKey(pendingResumeAfterRestart.cwd) === normalizeCwdKey(activeCwd)) {
         deferred = pendingResumeAfterRestart;
       }
@@ -885,11 +1148,11 @@ async function openMiniCmdMode({
     }
 
     const persistAlways = config.miniCmdAutoResume !== false && config.miniCmdSessionPersist === 'always';
-    const wantsResume = Boolean(resume || deferred || (!ctrl.hasSession && persistAlways));
+    const wantsResume = Boolean(resume || deferred || (!existingCtrlTab && terminalTabs.length === 1 && persistAlways));
     if (wantsResume) {
-      const activeForCwd = (activeConversationId && normalizeCwdKey(activeConversationCwd) === normalizeCwdKey(activeCwd))
-        ? activeConversationId
-        : '';
+      const activeForCwd = (targetTab.conversationId && normalizeCwdKey(targetTab.cwd) === normalizeCwdKey(activeCwd))
+        ? targetTab.conversationId
+        : ((activeConversationId && normalizeCwdKey(activeConversationCwd) === normalizeCwdKey(activeCwd)) ? activeConversationId : '');
       const savedForCwd = persistAlways ? getSavedConversationId(activeCwd) : '';
       const candidate = (isValidConversationId(conversationId) ? conversationId.trim() : '')
         || (deferred && isValidConversationId(deferred.conversationId) ? deferred.conversationId.trim() : '')
@@ -898,6 +1161,7 @@ async function openMiniCmdMode({
 
       if (candidate && conversationExistsInBrain(candidate)) {
         resumeConversationId = candidate;
+        targetTab.conversationId = candidate;
         activeConversationId = candidate;
         activeConversationCwd = activeCwd;
       } else if (continueLast || (deferred && deferred.continueLast)) {
@@ -907,13 +1171,13 @@ async function openMiniCmdMode({
   }
 
   const willSpawnFreshProcess =
-    !ctrl.hasSession ||
+    !existingCtrlTab ||
     shouldRestart ||
-    ctrl.cwd !== activeCwd ||
-    ctrl.autoYes !== activeAutoYes ||
-    ctrl.remoteControl !== activeRemoteControl ||
-    ctrl.agyMode !== activeAgyMode ||
-    ctrl.agyEffort !== activeAgyEffort;
+    existingCtrlTab.cwd !== activeCwd ||
+    existingCtrlTab.autoYes !== activeAutoYes ||
+    existingCtrlTab.remoteControl !== activeRemoteControl ||
+    existingCtrlTab.agyMode !== activeAgyMode ||
+    existingCtrlTab.agyEffort !== activeAgyEffort;
   if (newSession) {
     latestTokenUsage = null;
   } else if (resumeConversationId && watcher) {
@@ -928,29 +1192,17 @@ async function openMiniCmdMode({
     terminalSearchOpen = false;
   }
 
+  targetTab.cwd = activeCwd;
+  targetTab.autoYes = activeAutoYes;
+  targetTab.remoteControl = activeRemoteControl;
+  targetTab.agyMode = activeAgyMode;
+  targetTab.agyEffort = activeAgyEffort;
+  targetTab.loading = willSpawnFreshProcess;
+
+  const { headerRect, cmdDipRect } = computeTerminalLayout();
   terminalMode = true;
   bubbleWin.setBounds(headerRect);
-  const headerPayload = {
-    title: `${assistantName} // MINI CMD`,
-    cwd: activeCwd,
-    cwdName: path.basename(activeCwd) || activeCwd,
-    loading: willSpawnFreshProcess,
-    fullscreen: terminalFullscreen,
-    searchOpen: terminalSearchOpen,
-    autoYes: activeAutoYes,
-    remoteControl: activeRemoteControl,
-    agyMode: activeAgyMode,
-    agyEffort: activeAgyEffort,
-    miniCmdSize: config.miniCmdSize || 'normal',
-    changesCount: (lastChangesSummary && lastChangesSummary.cwd === activeCwd && lastChangesSummary.isRepo)
-      ? lastChangesSummary.totalCount
-      : 0,
-    tokenUsage: latestTokenUsage,
-    theme,
-    assistantName,
-  };
-  latestHeaderPayload = headerPayload;
-  bubbleWin.webContents.send('bubble:update', headerPayload);
+  emitBubbleState({ loading: willSpawnFreshProcess });
   if (!bubbleWin.isVisible()) bubbleWin.show();
   updateGitChangesPolling();
   refreshGitChanges({ forceEmit: true });
@@ -960,6 +1212,8 @@ async function openMiniCmdMode({
   let res;
   try {
     res = await ctrl.open({
+      tabId: targetTab.id,
+      activate: true,
       cwd: activeCwd,
       agyPath: resolvedAgy.path,
       rect: dipToPhysicalRect(cmdDipRect),
@@ -984,6 +1238,20 @@ async function openMiniCmdMode({
   }
 
   if (!res || !res.ok) {
+    const failedIdx = terminalTabs.findIndex((t) => t.id === targetTab.id);
+    if (failedIdx !== -1 && !targetTab.hasSession) {
+      terminalTabs.splice(failedIdx, 1);
+    } else {
+      targetTab.loading = false;
+    }
+    if (terminalTabs.length > 0) {
+      const fallbackTab = terminalTabs[Math.max(0, failedIdx - 1)] || terminalTabs[0];
+      await switchMiniCmdTab(fallbackTab.id);
+      dialog.showErrorBox('Gagal membuka Tab Baru', (res && res.error) || 'Tidak dapat menjalankan jendela CMD.');
+      return { ok: false, error: (res && res.error) || 'Tidak dapat menjalankan jendela CMD.' };
+    }
+
+    activeTerminalTabId = '';
     terminalMode = false;
     terminalFullscreen = false;
     terminalSearchOpen = false;
@@ -1019,25 +1287,11 @@ async function openMiniCmdMode({
     return { ok: false, error: errMsg };
   }
 
+  targetTab.loading = false;
+  targetTab.hasSession = true;
   recordKnownGoodAppCommit();
-
-  const readyPayload = {
-    ...headerPayload,
-    loading: false,
-    fullscreen: terminalFullscreen,
-    searchOpen: terminalSearchOpen,
-    autoYes: Boolean(config.miniCmdAutoYes),
-    remoteControl: Boolean(config.miniCmdRemoteControl),
-    changesCount: (lastChangesSummary && lastChangesSummary.cwd === activeCwd && lastChangesSummary.isRepo)
-      ? lastChangesSummary.totalCount
-      : 0,
-    tokenUsage: latestTokenUsage,
-  };
-  latestHeaderPayload = readyPayload;
-  if (bubbleWin && !bubbleWin.isDestroyed()) {
-    bubbleWin.webContents.send('bubble:update', readyPayload);
-  }
-  return { ok: true };
+  emitBubbleState({ loading: false });
+  return { ok: true, tabId: targetTab.id };
 }
 
 function hideMiniCmd() {
@@ -1101,7 +1355,7 @@ function createBubbleWindow() {
   const { width, height } = getMiniCmdDimensions();
   bubbleWin = new BrowserWindow({
     width,
-    height: BUBBLE_TERMINAL_HEADER_HEIGHT + height + MINI_CMD_BORDER,
+    height: BUBBLE_TERMINAL_HEADER_HEIGHT + BUBBLE_TERMINAL_TAB_HEIGHT + height + MINI_CMD_BORDER,
     transparent: true,
     frame: false,
     hasShadow: false,
@@ -2802,6 +3056,20 @@ function showCwdMenu(parentWin = null) {
       label: 'Pilih Folder Lain... (Browse)',
       click: () => pickMiniCmdCwdDialog(win),
     },
+    {
+      label: 'Buka Folder di Tab Baru...',
+      enabled: terminalTabs.length < MAX_MINI_CMD_TABS,
+      click: async () => {
+        const res = await dialog.showOpenDialog(win, {
+          title: 'Pilih Folder untuk Tab Mini CMD Baru',
+          defaultPath: getMiniCmdCwd(),
+          properties: ['openDirectory'],
+        });
+        if (!res.canceled && res.filePaths[0]) {
+          await createMiniCmdTab({ cwd: res.filePaths[0], newSession: true });
+        }
+      },
+    },
     ...(recent.length > 1
       ? [
           {
@@ -2826,9 +3094,30 @@ function showSessionsMenu(parentWin = null) {
   const template = [
     { label: 'Riwayat Sesi Chat AGY', enabled: false },
     {
-      label: '+ Mulai Chat Baru',
-      click: () => openMiniCmdMode({ restart: true, newSession: true }),
+      label: '+ Tab Baru (Chat Baru)',
+      enabled: terminalTabs.length < MAX_MINI_CMD_TABS,
+      click: () => createMiniCmdTab({ newSession: true }),
     },
+    {
+      label: '↻ Chat Baru di Tab Ini',
+      click: () => openMiniCmdMode({ tabId: activeTerminalTabId, restart: true, newSession: true }),
+    },
+    ...(sessions.length > 0
+      ? [
+          {
+            label: 'Buka Riwayat di Tab Baru',
+            enabled: terminalTabs.length < MAX_MINI_CMD_TABS,
+            submenu: sessions.map((s) => ({
+              label: `${s.title}  (${formatRelativeTime(s.mtimeMs)})`.replace(/&/g, '&&'),
+              click: () => createMiniCmdTab({
+                newSession: false,
+                resume: true,
+                conversationId: s.id,
+              }),
+            })),
+          },
+        ]
+      : []),
     { type: 'separator' },
   ];
 
@@ -2844,6 +3133,7 @@ function showSessionsMenu(parentWin = null) {
         checked: Boolean(activeId && activeId === s.id),
         click: () => {
           openMiniCmdMode({
+            tabId: activeTerminalTabId,
             restart: true,
             resume: true,
             conversationId: s.id,
@@ -2880,6 +3170,11 @@ function showToolsMenu(parentWin = null) {
           }
     ),
     { type: 'separator' },
+    {
+      label: 'Tab Baru (Ctrl+Shift+T)',
+      enabled: terminalTabs.length < MAX_MINI_CMD_TABS,
+      click: () => createMiniCmdTab({ newSession: true }),
+    },
     {
       label: 'Cari Teks di Terminal (Ctrl+F)',
       enabled: Boolean(miniCmd && miniCmd.hasSession),
@@ -2955,6 +3250,10 @@ function setupIPC() {
   ipcMain.on('minicmd:toggle', () => toggleMiniCmd());
   ipcMain.on('minicmd:hide', () => hideMiniCmd());
   ipcMain.handle('minicmd:open', (_, opts) => openMiniCmdMode(opts || {}));
+  ipcMain.handle('minicmd:tab-new', (_, opts) => createMiniCmdTab(opts || {}));
+  ipcMain.handle('minicmd:tab-switch', (_, tabId) => switchMiniCmdTab(String(tabId || '')));
+  ipcMain.handle('minicmd:tab-close', (_, tabId) => closeMiniCmdTab(String(tabId || '')));
+  ipcMain.handle('minicmd:tab-cycle', (_, delta) => cycleMiniCmdTab(Number(delta) || 1));
   ipcMain.handle('minicmd:pick-cwd', () => pickMiniCmdCwdDialog());
   ipcMain.on('minicmd:show-cwd-menu', (e) => {
     const win = BrowserWindow.fromWebContents(e.sender);
@@ -3167,6 +3466,7 @@ function setupIPC() {
     saveConfig(app.getPath('userData'), config);
     if (terminalMode) {
       return openMiniCmdMode({
+        tabId: activeTerminalTabId,
         restart: true,
         autoYes: next,
         resume: config.miniCmdAutoResume !== false,
@@ -3181,6 +3481,7 @@ function setupIPC() {
     saveConfig(app.getPath('userData'), config);
     if (terminalMode) {
       return openMiniCmdMode({
+        tabId: activeTerminalTabId,
         restart: true,
         remoteControl: next,
         resume: config.miniCmdAutoResume !== false,
@@ -3233,32 +3534,7 @@ function setupIPC() {
     menu.popup({ window: mascotWin });
   });
 
-  ipcMain.handle('bubble:get-data', () => {
-    const { theme, assistantName } = getActiveThemeInfo();
-    if (latestHeaderPayload) {
-      return { ...latestHeaderPayload, theme, assistantName };
-    }
-    const activeCwd = getMiniCmdCwd();
-    return {
-      title: `${assistantName} // MINI CMD`,
-      cwd: activeCwd,
-      cwdName: path.basename(activeCwd) || activeCwd,
-      loading: false,
-      fullscreen: terminalFullscreen,
-      searchOpen: terminalSearchOpen,
-      autoYes: Boolean(config.miniCmdAutoYes),
-      remoteControl: Boolean(config.miniCmdRemoteControl),
-      agyMode: config.miniCmdAgyMode || '',
-      agyEffort: config.miniCmdAgyEffort || '',
-      miniCmdSize: config.miniCmdSize || 'normal',
-      changesCount: (lastChangesSummary && lastChangesSummary.cwd === activeCwd && lastChangesSummary.isRepo)
-        ? lastChangesSummary.totalCount
-        : 0,
-      tokenUsage: latestTokenUsage,
-      theme,
-      assistantName,
-    };
-  });
+  ipcMain.handle('bubble:get-data', () => buildBubblePayload());
 
   ipcMain.handle('settings:get', () => {
     const resolved = resolveBrainDirs(config);

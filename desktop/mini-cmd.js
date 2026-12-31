@@ -533,11 +533,18 @@ public class MikuPasteBridge {
   const int HOTKEY_PASTE_ID = 0x4D56;
   const int HOTKEY_FIND_ID = 0x4D46;
   const int HOTKEY_FIND_SHIFT_ID = 0x4D47;
+  const int HOTKEY_NEW_TAB_ID = 0x4D54;
+  const int HOTKEY_CLOSE_TAB_ID = 0x4D57;
+  const int HOTKEY_NEXT_TAB_ID = 0x4D09;
+  const int HOTKEY_PREV_TAB_ID = 0x4D0A;
   const uint MOD_CONTROL = 0x0002;
   const uint MOD_SHIFT = 0x0004;
   const uint MOD_NOREPEAT = 0x4000;
   const uint VK_V = 0x56;
   const uint VK_F = 0x46;
+  const uint VK_T = 0x54;
+  const uint VK_W = 0x57;
+  const uint VK_TAB = 0x09;
   const uint WM_HOTKEY = 0x0312;
   const uint WM_QUIT = 0x0012;
   const uint WM_APP_SYNC = 0x8001;
@@ -552,6 +559,10 @@ public class MikuPasteBridge {
   static bool _pasteReg = false;
   static bool _findReg = false;
   static bool _findShiftReg = false;
+  static bool _newTabReg = false;
+  static bool _closeTabReg = false;
+  static bool _nextTabReg = false;
+  static bool _prevTabReg = false;
   static WinEventDelegate _winEventCb = null;
 
   public static void SetTarget(IntPtr hWnd) {
@@ -585,6 +596,10 @@ public class MikuPasteBridge {
     if (_pasteReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_PASTE_ID); _pasteReg = false; }
     if (_findReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_FIND_ID); _findReg = false; }
     if (_findShiftReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_FIND_SHIFT_ID); _findShiftReg = false; }
+    if (_newTabReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_NEW_TAB_ID); _newTabReg = false; }
+    if (_closeTabReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_CLOSE_TAB_ID); _closeTabReg = false; }
+    if (_nextTabReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_NEXT_TAB_ID); _nextTabReg = false; }
+    if (_prevTabReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_PREV_TAB_ID); _prevTabReg = false; }
   }
 
   static void SyncHotkey() {
@@ -594,6 +609,10 @@ public class MikuPasteBridge {
       if (!_pasteReg) _pasteReg = RegisterHotKey(IntPtr.Zero, HOTKEY_PASTE_ID, MOD_CONTROL | MOD_NOREPEAT, VK_V);
       if (!_findReg) _findReg = RegisterHotKey(IntPtr.Zero, HOTKEY_FIND_ID, MOD_CONTROL | MOD_NOREPEAT, VK_F);
       if (!_findShiftReg) _findShiftReg = RegisterHotKey(IntPtr.Zero, HOTKEY_FIND_SHIFT_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_F);
+      if (!_newTabReg) _newTabReg = RegisterHotKey(IntPtr.Zero, HOTKEY_NEW_TAB_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_T);
+      if (!_closeTabReg) _closeTabReg = RegisterHotKey(IntPtr.Zero, HOTKEY_CLOSE_TAB_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_W);
+      if (!_nextTabReg) _nextTabReg = RegisterHotKey(IntPtr.Zero, HOTKEY_NEXT_TAB_ID, MOD_CONTROL | MOD_NOREPEAT, VK_TAB);
+      if (!_prevTabReg) _prevTabReg = RegisterHotKey(IntPtr.Zero, HOTKEY_PREV_TAB_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_TAB);
     } else {
       UnregisterAll();
     }
@@ -625,6 +644,14 @@ public class MikuPasteBridge {
             }
           } else if (hkId == HOTKEY_FIND_ID || hkId == HOTKEY_FIND_SHIFT_ID) {
             MikuWin32.WriteJsonLine("{\\\"event\\\":\\\"search-shortcut\\\"}");
+          } else if (hkId == HOTKEY_NEW_TAB_ID) {
+            MikuWin32.WriteJsonLine("{\\\"event\\\":\\\"tab-shortcut\\\",\\\"action\\\":\\\"new\\\"}");
+          } else if (hkId == HOTKEY_CLOSE_TAB_ID) {
+            MikuWin32.WriteJsonLine("{\\\"event\\\":\\\"tab-shortcut\\\",\\\"action\\\":\\\"close\\\"}");
+          } else if (hkId == HOTKEY_NEXT_TAB_ID) {
+            MikuWin32.WriteJsonLine("{\\\"event\\\":\\\"tab-shortcut\\\",\\\"action\\\":\\\"next\\\"}");
+          } else if (hkId == HOTKEY_PREV_TAB_ID) {
+            MikuWin32.WriteJsonLine("{\\\"event\\\":\\\"tab-shortcut\\\",\\\"action\\\":\\\"prev\\\"}");
           }
         } else {
           SyncHotkey();
@@ -666,26 +693,31 @@ $SW_HIDE = 0
 $SW_SHOW = 5
 $WM_CLOSE = 0x0010
 
-$script:hwnd = [IntPtr]::Zero
-$script:conPid = 0
-$script:hostPid = 0
-$script:attachPid = 0
+$script:tabs = @{}
+$script:activeTabId = ''
 
 function Send-Resp($obj) {
   [MikuWin32]::WriteJsonLine(($obj | ConvertTo-Json -Compress))
 }
 
-function Get-AttachPid() {
-  if ($script:attachPid -gt 0) { return [uint32]$script:attachPid }
-  if ($script:conPid -gt 0 -and [MikuWin32]::CanAttach([uint32]$script:conPid)) {
-    $script:attachPid = $script:conPid
-    return [uint32]$script:conPid
+function Get-TabEntry($tabId) {
+  $tid = if ($tabId) { [string]$tabId } else { $script:activeTabId }
+  if (-not $tid -or -not $script:tabs.ContainsKey($tid)) { return $null }
+  return $script:tabs[$tid]
+}
+
+function Get-TabAttachPid($entry) {
+  if (-not $entry) { return [uint32]0 }
+  if ($entry.attachPid -gt 0) { return [uint32]$entry.attachPid }
+  if ($entry.conPid -gt 0 -and [MikuWin32]::CanAttach([uint32]$entry.conPid)) {
+    $entry.attachPid = [int]$entry.conPid
+    return [uint32]$entry.conPid
   }
-  if ($script:hostPid -gt 0) {
-    $kids = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($script:hostPid)" -ErrorAction SilentlyContinue
+  if ($entry.hostPid -gt 0) {
+    $kids = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($entry.hostPid)" -ErrorAction SilentlyContinue
     foreach ($k in $kids) {
       if ([MikuWin32]::CanAttach([uint32]$k.ProcessId)) {
-        $script:attachPid = [int]$k.ProcessId
+        $entry.attachPid = [int]$k.ProcessId
         return [uint32]$k.ProcessId
       }
     }
@@ -693,29 +725,68 @@ function Get-AttachPid() {
   return [uint32]0
 }
 
-function Close-Current() {
-  try {
+function Clear-TabSearch($entry) {
+  if (-not $entry -or $entry.hwnd -eq [IntPtr]::Zero -or -not [MikuWin32]::IsWindow($entry.hwnd)) {
     [MikuWin32]::ResetSearchState()
-    [MikuPasteBridge]::SetTarget([IntPtr]::Zero)
-    if ($script:hwnd -ne [IntPtr]::Zero -and [MikuWin32]::IsWindow($script:hwnd)) {
-      [MikuWin32]::PostMessage($script:hwnd, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
-    }
-    if ($script:conPid -gt 0) {
-      Stop-Process -Id $script:conPid -Force -ErrorAction SilentlyContinue
-    }
-  } catch {}
-  $script:hwnd = [IntPtr]::Zero
-  $script:conPid = 0
-  $script:hostPid = 0
-  $script:attachPid = 0
+    return $false
+  }
+  $apid = Get-TabAttachPid $entry
+  if ($apid -gt 0) {
+    return [bool]([MikuWin32]::ClearSearch($apid, $entry.hwnd))
+  }
+  [MikuWin32]::ResetSearchState()
+  return $false
 }
 
-function Enable-QuickEditMode() {
-  if ($script:hwnd -eq [IntPtr]::Zero) { return $false }
+function Hide-TabEntry($entry, $isActive) {
+  if (-not $entry -or $entry.hwnd -eq [IntPtr]::Zero) { return }
+  $alive = [MikuWin32]::IsWindow($entry.hwnd)
+  if ($isActive) {
+    try { if ($alive) { Clear-TabSearch $entry | Out-Null } else { [MikuWin32]::ResetSearchState() } } catch {}
+    try { [MikuPasteBridge]::SetTarget([IntPtr]::Zero) } catch {}
+  }
+  if ($alive) {
+    [MikuWin32]::ShowWindow($entry.hwnd, $SW_HIDE) | Out-Null
+  }
+}
+
+function Close-Tab($tabId) {
+  $tid = [string]$tabId
+  if (-not $tid -or -not $script:tabs.ContainsKey($tid)) { return }
+  $entry = $script:tabs[$tid]
+  $isActive = ($script:activeTabId -eq $tid)
+  try {
+    if ($isActive) {
+      [MikuWin32]::ResetSearchState()
+      [MikuPasteBridge]::SetTarget([IntPtr]::Zero)
+      $script:activeTabId = ''
+    }
+    if ($entry.hwnd -ne [IntPtr]::Zero -and [MikuWin32]::IsWindow($entry.hwnd)) {
+      [MikuWin32]::PostMessage($entry.hwnd, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    }
+    if ($entry.conPid -gt 0) {
+      Stop-Process -Id $entry.conPid -Force -ErrorAction SilentlyContinue
+    }
+  } catch {}
+  $script:tabs.Remove($tid)
+}
+
+function Close-AllTabs() {
+  $keys = @($script:tabs.Keys)
+  foreach ($k in $keys) {
+    Close-Tab $k
+  }
+  $script:activeTabId = ''
+  try { [MikuWin32]::ResetSearchState() } catch {}
+  try { [MikuPasteBridge]::SetTarget([IntPtr]::Zero) } catch {}
+}
+
+function Enable-QuickEditForTab($entry) {
+  if (-not $entry -or $entry.hwnd -eq [IntPtr]::Zero) { return $false }
   $ok = $false
-  if ($script:conPid -gt 0) { $ok = [MikuWin32]::EnableQuickEdit([uint32]$script:conPid) }
-  if (-not $ok -and $script:hostPid -gt 0) {
-    $kids = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($script:hostPid)" -ErrorAction SilentlyContinue
+  if ($entry.conPid -gt 0) { $ok = [MikuWin32]::EnableQuickEdit([uint32]$entry.conPid) }
+  if (-not $ok -and $entry.hostPid -gt 0) {
+    $kids = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($entry.hostPid)" -ErrorAction SilentlyContinue
     foreach ($k in $kids) {
       if ([MikuWin32]::EnableQuickEdit([uint32]$k.ProcessId)) { $ok = $true; break }
     }
@@ -752,24 +823,24 @@ function Apply-DockStyle($h, $ownerHwnd) {
   }
 }
 
-function Apply-Theme($cmd) {
-  if (-not $cmd.palette -or $script:hwnd -eq [IntPtr]::Zero) { return $false }
+function Apply-ThemeForTab($entry, $cmd) {
+  if (-not $cmd.palette -or -not $entry -or $entry.hwnd -eq [IntPtr]::Zero) { return $false }
   $colors = [uint32[]]@($cmd.palette)
   $ok = $false
-  if ($script:conPid -gt 0) { $ok = [MikuWin32]::ApplyPalette([uint32]$script:conPid, $colors) }
-  if (-not $ok -and $script:hostPid -gt 0) {
+  if ($entry.conPid -gt 0) { $ok = [MikuWin32]::ApplyPalette([uint32]$entry.conPid, $colors) }
+  if (-not $ok -and $entry.hostPid -gt 0) {
     # Fallback: attach via the cmd.exe child of our conhost
-    $kids = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($script:hostPid)" -ErrorAction SilentlyContinue
+    $kids = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($entry.hostPid)" -ErrorAction SilentlyContinue
     foreach ($k in $kids) {
       if ([MikuWin32]::ApplyPalette([uint32]$k.ProcessId, $colors)) { $ok = $true; break }
     }
   }
   if ($null -ne $cmd.border) {
     $b = [int]$cmd.border
-    try { [MikuWin32]::DwmSetWindowAttribute($script:hwnd, 34, [ref]$b, 4) | Out-Null } catch {}
+    try { [MikuWin32]::DwmSetWindowAttribute($entry.hwnd, 34, [ref]$b, 4) | Out-Null } catch {}
   }
-  Hide-Scrollbars $script:hwnd
-  [MikuWin32]::InvalidateRect($script:hwnd, [IntPtr]::Zero, $true) | Out-Null
+  Hide-Scrollbars $entry.hwnd
+  [MikuWin32]::InvalidateRect($entry.hwnd, [IntPtr]::Zero, $true) | Out-Null
   return $ok
 }
 
@@ -791,7 +862,15 @@ while ($true) {
 
   try {
     if ($op -eq 'open') {
-      Close-Current
+      $tabId = if ($cmd.tabId) { [string]$cmd.tabId } else { 'tab-1' }
+      $activate = if ($null -ne $cmd.activate) { [bool]$cmd.activate } else { $true }
+      $prevActiveId = $script:activeTabId
+      $prevActiveEntry = if ($prevActiveId -and $prevActiveId -ne $tabId -and $script:tabs.ContainsKey($prevActiveId)) { $script:tabs[$prevActiveId] } else { $null }
+
+      if ($script:tabs.ContainsKey($tabId)) {
+        Close-Tab $tabId
+      }
+
       $tag = $cmd.tag
       $cwd = $cmd.cwd
       $agy = ([string]$cmd.agy).Trim().Trim('"')
@@ -834,142 +913,232 @@ while ($true) {
 
       if ($h -eq [IntPtr]::Zero) {
         if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
-        Send-Resp @{ id = $id; ok = $false; error = 'Gagal menemukan jendela CMD.' }
+        Send-Resp @{ id = $id; ok = $false; tabId = $tabId; error = 'Gagal menemukan jendela CMD.' }
         continue
       }
 
-      $script:hwnd = $h
       $winPid = [uint32]0
       [MikuWin32]::GetWindowThreadProcessId($h, [ref]$winPid) | Out-Null
-      $script:conPid = if ($winPid -gt 0) { [int]$winPid } elseif ($proc) { $proc.Id } else { 0 }
-      $script:hostPid = if ($proc) { $proc.Id } else { 0 }
+      $entry = @{
+        hwnd = $h
+        conPid = if ($winPid -gt 0) { [int]$winPid } elseif ($proc) { $proc.Id } else { 0 }
+        hostPid = if ($proc) { $proc.Id } else { 0 }
+        attachPid = 0
+      }
+      $script:tabs[$tabId] = $entry
 
       Apply-DockStyle $h $cmd.ownerHwnd
       $themed = $false
-      try { $themed = [bool](Apply-Theme $cmd) } catch {}
+      try { $themed = [bool](Apply-ThemeForTab $entry $cmd) } catch {}
       $insertAfter = if ($cmd.topmost) { $HWND_TOPMOST } else { $HWND_NOTOPMOST }
-      $flags = $SWP_FRAMECHANGED -bor $SWP_SHOWWINDOW
-      [MikuWin32]::SetWindowPos($h, $insertAfter, [int]$cmd.x, [int]$cmd.y, [int]$cmd.w, [int]$cmd.h, $flags) | Out-Null
-      Hide-Scrollbars $h
-      [MikuWin32]::SetForegroundWindow($h) | Out-Null
-      try { [MikuPasteBridge]::SetTarget($h) } catch {}
-      try { Enable-QuickEditMode | Out-Null } catch {}
-      Send-Resp @{ id = $id; ok = $true; hwnd = $h.ToInt64(); pid = $script:conPid; themed = $themed }
+      if ($activate) {
+        if ($prevActiveEntry -and [MikuWin32]::IsWindow($prevActiveEntry.hwnd)) {
+          try { Clear-TabSearch $prevActiveEntry | Out-Null } catch {}
+        }
+        $flags = $SWP_FRAMECHANGED -bor $SWP_SHOWWINDOW
+        [MikuWin32]::SetWindowPos($h, $insertAfter, [int]$cmd.x, [int]$cmd.y, [int]$cmd.w, [int]$cmd.h, $flags) | Out-Null
+        Hide-Scrollbars $h
+        if ($prevActiveEntry -and [MikuWin32]::IsWindow($prevActiveEntry.hwnd)) {
+          [MikuWin32]::ShowWindow($prevActiveEntry.hwnd, $SW_HIDE) | Out-Null
+        }
+        $script:activeTabId = $tabId
+        [MikuWin32]::SetForegroundWindow($h) | Out-Null
+        try { [MikuPasteBridge]::SetTarget($h) } catch {}
+      } else {
+        $flags = $SWP_FRAMECHANGED -bor $SWP_NOACTIVATE
+        [MikuWin32]::SetWindowPos($h, $insertAfter, [int]$cmd.x, [int]$cmd.y, [int]$cmd.w, [int]$cmd.h, $flags) | Out-Null
+        Hide-Scrollbars $h
+        [MikuWin32]::ShowWindow($h, $SW_HIDE) | Out-Null
+      }
+      try { Enable-QuickEditForTab $entry | Out-Null } catch {}
+      Send-Resp @{ id = $id; ok = $true; tabId = $tabId; hwnd = $h.ToInt64(); pid = $entry.conPid; themed = $themed }
+    }
+    elseif ($op -eq 'switchtab') {
+      $tabId = [string]$cmd.tabId
+      $entry = Get-TabEntry $tabId
+      $alive = ($null -ne $entry) -and ($entry.hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($entry.hwnd)
+      if (-not $alive) {
+        if ($tabId -and $script:tabs.ContainsKey($tabId)) { $script:tabs.Remove($tabId) }
+        if ($script:activeTabId -eq $tabId) {
+          $script:activeTabId = ''
+          try { [MikuWin32]::ResetSearchState() } catch {}
+          try { [MikuPasteBridge]::SetTarget([IntPtr]::Zero) } catch {}
+        }
+        Send-Resp @{ id = $id; ok = $false; alive = $false; tabId = $tabId }
+        continue
+      }
+      $prevActiveId = $script:activeTabId
+      $prevActiveEntry = if ($prevActiveId -and $prevActiveId -ne $tabId -and $script:tabs.ContainsKey($prevActiveId)) { $script:tabs[$prevActiveId] } else { $null }
+      if ($prevActiveEntry) {
+        try { Clear-TabSearch $prevActiveEntry | Out-Null } catch {}
+      }
+      $insertAfter = if ($cmd.topmost) { $HWND_TOPMOST } else { $HWND_NOTOPMOST }
+      [MikuWin32]::SetWindowPos($entry.hwnd, $insertAfter, [int]$cmd.x, [int]$cmd.y, [int]$cmd.w, [int]$cmd.h, $SWP_SHOWWINDOW) | Out-Null
+      Hide-Scrollbars $entry.hwnd
+      [MikuWin32]::ShowWindow($entry.hwnd, $SW_SHOW) | Out-Null
+      if ($prevActiveEntry -and [MikuWin32]::IsWindow($prevActiveEntry.hwnd)) {
+        [MikuWin32]::ShowWindow($prevActiveEntry.hwnd, $SW_HIDE) | Out-Null
+      }
+      $script:activeTabId = $tabId
+      if ($cmd.focus) { [MikuWin32]::SetForegroundWindow($entry.hwnd) | Out-Null }
+      try { [MikuPasteBridge]::SetTarget($entry.hwnd) } catch {}
+      Send-Resp @{ id = $id; ok = $true; alive = $true; tabId = $tabId }
+    }
+    elseif ($op -eq 'closetab') {
+      $tabId = if ($cmd.tabId) { [string]$cmd.tabId } else { $script:activeTabId }
+      if ($tabId) { Close-Tab $tabId }
+      Send-Resp @{ id = $id; ok = $true; tabId = $tabId; remaining = $script:tabs.Count }
     }
     elseif ($op -eq 'move') {
-      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      $entry = Get-TabEntry $cmd.tabId
+      $alive = ($null -ne $entry) -and ($entry.hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($entry.hwnd)
       if ($alive) {
         $insertAfter = if ($cmd.topmost) { $HWND_TOPMOST } else { $HWND_NOTOPMOST }
         $flags = $SWP_NOACTIVATE
         if ($cmd.show) { $flags = $flags -bor $SWP_SHOWWINDOW }
-        [MikuWin32]::SetWindowPos($script:hwnd, $insertAfter, [int]$cmd.x, [int]$cmd.y, [int]$cmd.w, [int]$cmd.h, $flags) | Out-Null
-        Hide-Scrollbars $script:hwnd
+        [MikuWin32]::SetWindowPos($entry.hwnd, $insertAfter, [int]$cmd.x, [int]$cmd.y, [int]$cmd.w, [int]$cmd.h, $flags) | Out-Null
+        Hide-Scrollbars $entry.hwnd
       }
       Send-Resp @{ id = $id; ok = $alive; alive = $alive }
     }
     elseif ($op -eq 'show') {
-      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      $entry = Get-TabEntry $cmd.tabId
+      $alive = ($null -ne $entry) -and ($entry.hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($entry.hwnd)
       if ($alive) {
         $insertAfter = if ($cmd.topmost) { $HWND_TOPMOST } else { $HWND_NOTOPMOST }
-        [MikuWin32]::SetWindowPos($script:hwnd, $insertAfter, [int]$cmd.x, [int]$cmd.y, [int]$cmd.w, [int]$cmd.h, $SWP_SHOWWINDOW) | Out-Null
-        Hide-Scrollbars $script:hwnd
-        [MikuWin32]::ShowWindow($script:hwnd, $SW_SHOW) | Out-Null
-        if ($cmd.focus) { [MikuWin32]::SetForegroundWindow($script:hwnd) | Out-Null }
-        try { [MikuPasteBridge]::SetTarget($script:hwnd) } catch {}
+        [MikuWin32]::SetWindowPos($entry.hwnd, $insertAfter, [int]$cmd.x, [int]$cmd.y, [int]$cmd.w, [int]$cmd.h, $SWP_SHOWWINDOW) | Out-Null
+        Hide-Scrollbars $entry.hwnd
+        [MikuWin32]::ShowWindow($entry.hwnd, $SW_SHOW) | Out-Null
+        if ($cmd.focus) { [MikuWin32]::SetForegroundWindow($entry.hwnd) | Out-Null }
+        try { [MikuPasteBridge]::SetTarget($entry.hwnd) } catch {}
       }
       Send-Resp @{ id = $id; ok = $alive; alive = $alive }
     }
     elseif ($op -eq 'hide') {
-      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
-      if ($alive) {
-        try {
-          $apid = Get-AttachPid
-          if ($apid -gt 0) { [MikuWin32]::ClearSearch($apid, $script:hwnd) | Out-Null }
-        } catch {}
-        try { [MikuPasteBridge]::SetTarget([IntPtr]::Zero) } catch {}
-        [MikuWin32]::ShowWindow($script:hwnd, $SW_HIDE) | Out-Null
+      $entry = Get-TabEntry $cmd.tabId
+      $alive = ($null -ne $entry) -and ($entry.hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($entry.hwnd)
+      if ($entry) {
+        Hide-TabEntry $entry ($true)
       }
       Send-Resp @{ id = $id; ok = $true; alive = $alive }
     }
     elseif ($op -eq 'topmost') {
-      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
-      if ($alive) {
-        $insertAfter = if ($cmd.topmost) { $HWND_TOPMOST } else { $HWND_NOTOPMOST }
-        [MikuWin32]::SetWindowPos($script:hwnd, $insertAfter, 0, 0, 0, 0, $SWP_NOMOVE -bor $SWP_NOSIZE -bor $SWP_NOACTIVATE) | Out-Null
+      $insertAfter = if ($cmd.topmost) { $HWND_TOPMOST } else { $HWND_NOTOPMOST }
+      $anyAlive = $false
+      foreach ($k in @($script:tabs.Keys)) {
+        $entry = $script:tabs[$k]
+        if ($entry -and $entry.hwnd -ne [IntPtr]::Zero -and [MikuWin32]::IsWindow($entry.hwnd)) {
+          [MikuWin32]::SetWindowPos($entry.hwnd, $insertAfter, 0, 0, 0, 0, $SWP_NOMOVE -bor $SWP_NOSIZE -bor $SWP_NOACTIVATE) | Out-Null
+          $anyAlive = $true
+        }
       }
-      Send-Resp @{ id = $id; ok = $alive; alive = $alive }
+      Send-Resp @{ id = $id; ok = $anyAlive; alive = $anyAlive }
     }
     elseif ($op -eq 'theme') {
-      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      $anyAlive = $false
       $applied = $false
-      if ($alive) { $applied = [bool](Apply-Theme $cmd) }
-      Send-Resp @{ id = $id; ok = $alive; applied = $applied }
+      foreach ($k in @($script:tabs.Keys)) {
+        $entry = $script:tabs[$k]
+        if ($entry -and $entry.hwnd -ne [IntPtr]::Zero -and [MikuWin32]::IsWindow($entry.hwnd)) {
+          $anyAlive = $true
+          if (Apply-ThemeForTab $entry $cmd) { $applied = $true }
+        }
+      }
+      Send-Resp @{ id = $id; ok = $anyAlive; applied = $applied }
     }
     elseif ($op -eq 'ping') {
-      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
-      if ($alive) { Hide-Scrollbars $script:hwnd }
-      Send-Resp @{ id = $id; ok = $true; alive = $alive }
+      $aliveIds = New-Object System.Collections.Generic.List[string]
+      $deadIds = New-Object System.Collections.Generic.List[string]
+      foreach ($k in @($script:tabs.Keys)) {
+        $entry = $script:tabs[$k]
+        $isAlive = ($null -ne $entry) -and ($entry.hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($entry.hwnd)
+        if ($isAlive) {
+          $aliveIds.Add([string]$k)
+          if ($k -eq $script:activeTabId) { Hide-Scrollbars $entry.hwnd }
+        } else {
+          $deadIds.Add([string]$k)
+          $script:tabs.Remove($k)
+          if ($script:activeTabId -eq $k) {
+            $script:activeTabId = ''
+            try { [MikuWin32]::ResetSearchState() } catch {}
+            try { [MikuPasteBridge]::SetTarget([IntPtr]::Zero) } catch {}
+          }
+        }
+      }
+      Send-Resp @{
+        id = $id
+        ok = $true
+        alive = ($aliveIds.Count -gt 0)
+        activeAlive = ($script:activeTabId -ne '')
+        aliveTabs = $aliveIds.ToArray()
+        deadTabs = $deadIds.ToArray()
+      }
     }
     elseif ($op -eq 'sendtext') {
-      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      $entry = Get-TabEntry $cmd.tabId
+      $alive = ($null -ne $entry) -and ($entry.hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($entry.hwnd)
       $sent = $false
       if ($alive) {
-        [MikuWin32]::SetForegroundWindow($script:hwnd) | Out-Null
-        $sent = [bool]([MikuWin32]::SendTextToConsole($script:hwnd, [string]$cmd.text, [bool]$cmd.submit))
+        [MikuWin32]::SetForegroundWindow($entry.hwnd) | Out-Null
+        $sent = [bool]([MikuWin32]::SendTextToConsole($entry.hwnd, [string]$cmd.text, [bool]$cmd.submit))
       }
       Send-Resp @{ id = $id; ok = $sent; alive = $alive }
     }
     elseif ($op -eq 'quickedit') {
-      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      $entry = Get-TabEntry $cmd.tabId
+      $alive = ($null -ne $entry) -and ($entry.hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($entry.hwnd)
       $applied = $false
-      if ($alive) { $applied = [bool](Enable-QuickEditMode) }
+      if ($alive) { $applied = [bool](Enable-QuickEditForTab $entry) }
       Send-Resp @{ id = $id; ok = $alive; applied = $applied; alive = $alive }
     }
     elseif ($op -eq 'paste') {
-      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      $entry = Get-TabEntry $cmd.tabId
+      $alive = ($null -ne $entry) -and ($entry.hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($entry.hwnd)
       $pasted = $false
       if ($alive) {
-        [MikuWin32]::SetForegroundWindow($script:hwnd) | Out-Null
-        $pasted = [bool]([MikuWin32]::PasteToConsole($script:hwnd))
+        [MikuWin32]::SetForegroundWindow($entry.hwnd) | Out-Null
+        $pasted = [bool]([MikuWin32]::PasteToConsole($entry.hwnd))
       }
       Send-Resp @{ id = $id; ok = $pasted; alive = $alive }
     }
     elseif ($op -eq 'search') {
-      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      $entry = Get-TabEntry $cmd.tabId
+      $alive = ($null -ne $entry) -and ($entry.hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($entry.hwnd)
       if (-not $alive) {
         Send-Resp @{ id = $id; ok = $false; alive = $false; count = 0; index = -1 }
       } else {
-        $apid = Get-AttachPid
+        $apid = Get-TabAttachPid $entry
         if ($apid -eq 0) {
           Send-Resp @{ id = $id; ok = $false; alive = $true; count = 0; index = -1; error = 'No console pid' }
         } else {
-          $sr = [MikuWin32]::SearchConsole($apid, $script:hwnd, [string]$cmd.query, [bool]$cmd.caseSensitive, [bool]$cmd.regex)
-          if (-not $sr.Ok -and $sr.Error -eq 'AttachConsole failed') { $script:attachPid = 0 }
+          $sr = [MikuWin32]::SearchConsole($apid, $entry.hwnd, [string]$cmd.query, [bool]$cmd.caseSensitive, [bool]$cmd.regex)
+          if (-not $sr.Ok -and $sr.Error -eq 'AttachConsole failed') { $entry.attachPid = 0 }
           Send-Resp @{ id = $id; ok = $sr.Ok; alive = $true; count = $sr.Count; index = $sr.Index; currentRow = $sr.CurrentRow; invalidRegex = $sr.InvalidRegex; error = $sr.Error }
         }
       }
     }
     elseif ($op -eq 'searchnav') {
-      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      $entry = Get-TabEntry $cmd.tabId
+      $alive = ($null -ne $entry) -and ($entry.hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($entry.hwnd)
       if (-not $alive) {
         Send-Resp @{ id = $id; ok = $false; alive = $false; count = 0; index = -1 }
       } else {
-        $apid = Get-AttachPid
+        $apid = Get-TabAttachPid $entry
         if ($apid -eq 0) {
           Send-Resp @{ id = $id; ok = $false; alive = $true; count = 0; index = -1; error = 'No console pid' }
         } else {
-          $sr = [MikuWin32]::NavigateSearch($apid, $script:hwnd, [int]$cmd.delta)
-          if (-not $sr.Ok -and $sr.Error -eq 'AttachConsole failed') { $script:attachPid = 0 }
+          $sr = [MikuWin32]::NavigateSearch($apid, $entry.hwnd, [int]$cmd.delta)
+          if (-not $sr.Ok -and $sr.Error -eq 'AttachConsole failed') { $entry.attachPid = 0 }
           Send-Resp @{ id = $id; ok = $sr.Ok; alive = $true; count = $sr.Count; index = $sr.Index; currentRow = $sr.CurrentRow; error = $sr.Error }
         }
       }
     }
     elseif ($op -eq 'searchclear') {
-      $alive = ($script:hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($script:hwnd)
+      $entry = Get-TabEntry $cmd.tabId
+      $alive = ($null -ne $entry) -and ($entry.hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($entry.hwnd)
       $ok = $false
       if ($alive) {
-        $apid = Get-AttachPid
-        if ($apid -gt 0) { $ok = [bool]([MikuWin32]::ClearSearch($apid, $script:hwnd)) }
+        $ok = [bool](Clear-TabSearch $entry)
       } else {
         [MikuWin32]::ResetSearchState()
         $ok = $true
@@ -977,12 +1146,16 @@ while ($true) {
       Send-Resp @{ id = $id; ok = $ok; alive = $alive }
     }
     elseif ($op -eq 'close') {
-      Close-Current
-      Send-Resp @{ id = $id; ok = $true }
+      if ($cmd.tabId) {
+        Close-Tab ([string]$cmd.tabId)
+      } else {
+        Close-AllTabs
+      }
+      Send-Resp @{ id = $id; ok = $true; remaining = $script:tabs.Count }
     }
     elseif ($op -eq 'quit') {
       try { [MikuPasteBridge]::Stop() } catch {}
-      Close-Current
+      Close-AllTabs
       break
     }
   } catch {
@@ -1023,13 +1196,17 @@ function themePayload(theme) {
 }
 
 class MiniCmdController {
-  constructor({ onExited, onSearchShortcut } = {}) {
+  constructor({ onExited, onTabExited, onSearchShortcut, onTabShortcut } = {}) {
     this.onExited = onExited || (() => {});
+    this.onTabExited = onTabExited || (() => {});
     this.onSearchShortcut = onSearchShortcut || (() => {});
+    this.onTabShortcut = onTabShortcut || (() => {});
     this.ps = null;
     this.readyPromise = null;
     this.pending = new Map();
     this.nextId = 1;
+    this.tabs = new Map();
+    this.activeTabId = '';
     this.hasSession = false;
     this.visible = false;
     this.cwd = '';
@@ -1038,25 +1215,57 @@ class MiniCmdController {
     this.agyMode = '';
     this.agyEffort = '';
     this.pollTimer = null;
-    this.quickEditTimers = [];
+    this.quickEditTimers = new Map();
   }
 
-  _clearQuickEditTimers() {
-    for (const t of this.quickEditTimers) clearTimeout(t);
-    this.quickEditTimers = [];
+  _syncActiveProps() {
+    this.hasSession = this.tabs.size > 0;
+    const active = (this.activeTabId && this.tabs.get(this.activeTabId)) || this.tabs.values().next().value || null;
+    if (active) {
+      this.activeTabId = active.id;
+      this.cwd = active.cwd || '';
+      this.autoYes = Boolean(active.autoYes);
+      this.remoteControl = Boolean(active.remoteControl);
+      this.agyMode = active.agyMode || '';
+      this.agyEffort = active.agyEffort || '';
+    } else {
+      this.activeTabId = '';
+      this.cwd = '';
+      this.autoYes = false;
+      this.remoteControl = false;
+      this.agyMode = '';
+      this.agyEffort = '';
+    }
   }
 
-  _scheduleQuickEdit() {
-    this._clearQuickEditTimers();
+  _clearQuickEditTimers(tabId) {
+    if (tabId) {
+      const timers = this.quickEditTimers.get(tabId);
+      if (timers) {
+        for (const t of timers) clearTimeout(t);
+        this.quickEditTimers.delete(tabId);
+      }
+      return;
+    }
+    for (const timers of this.quickEditTimers.values()) {
+      for (const t of timers) clearTimeout(t);
+    }
+    this.quickEditTimers.clear();
+  }
+
+  _scheduleQuickEdit(tabId) {
+    this._clearQuickEditTimers(tabId);
+    const list = [];
     // Re-apply QuickEdit after AGY CLI finishes initializing its TUI console mode
     for (const delay of [1400, 3200, 6000]) {
       const t = setTimeout(() => {
-        if (this.hasSession && this.ps) {
-          this._send({ op: 'quickedit' }).catch(() => {});
+        if (this.tabs.has(tabId) && this.ps) {
+          this._send({ op: 'quickedit', tabId }).catch(() => {});
         }
       }, delay);
-      this.quickEditTimers.push(t);
+      list.push(t);
     }
+    this.quickEditTimers.set(tabId, list);
   }
 
   _ensureHelper() {
@@ -1120,6 +1329,10 @@ class MiniCmdController {
             this.onSearchShortcut();
             continue;
           }
+          if (msg.event === 'tab-shortcut') {
+            this.onTabShortcut(String(msg.action || ''));
+            continue;
+          }
           if (msg.id && this.pending.has(msg.id)) {
             const p = this.pending.get(msg.id);
             this.pending.delete(msg.id);
@@ -1132,7 +1345,9 @@ class MiniCmdController {
         clearTimeout(startTimeout);
         this.ps = null;
         this.readyPromise = null;
-        this.hasSession = false;
+        this._clearQuickEditTimers();
+        this.tabs.clear();
+        this._syncActiveProps();
         this.visible = false;
         this._stopPolling();
         for (const [, p] of this.pending) p.resolve({ ok: false, error: 'Helper exited' });
@@ -1180,10 +1395,26 @@ class MiniCmdController {
   _startPolling() {
     this._stopPolling();
     this.pollTimer = setInterval(async () => {
-      if (!this.hasSession || !this.ps) return;
+      if (this.tabs.size === 0 || !this.ps) return;
       const res = await this._send({ op: 'ping' });
-      if (this.hasSession && !res.alive) {
-        this.hasSession = false;
+      if (!this.ps) return;
+      const deadList = Array.isArray(res.deadTabs)
+        ? res.deadTabs
+        : (res.deadTabs ? [res.deadTabs] : []);
+      for (const rawId of deadList) {
+        const tid = String(rawId || '');
+        if (!tid) continue;
+        this._clearQuickEditTimers(tid);
+        if (this.tabs.delete(tid)) {
+          if (this.activeTabId === tid) this.activeTabId = '';
+          this._syncActiveProps();
+          this.onTabExited(tid);
+        }
+      }
+      if (this.tabs.size === 0 || !res.alive) {
+        this._clearQuickEditTimers();
+        this.tabs.clear();
+        this._syncActiveProps();
         this.visible = false;
         this._stopPolling();
         this.onExited();
@@ -1199,6 +1430,8 @@ class MiniCmdController {
   }
 
   async open({
+    tabId = 'tab-1',
+    activate = true,
     cwd,
     agyPath,
     rect,
@@ -1213,6 +1446,8 @@ class MiniCmdController {
     theme = 'mao',
     ownerHwnd = '',
   }) {
+    const resolvedTabId = String(tabId || 'tab-1');
+    const shouldActivate = activate !== false;
     const themeChanged = Boolean(theme && theme !== this.theme);
     this.theme = theme;
     const resolvedCwd = cwd && fs.existsSync(cwd) ? cwd : path.resolve(__dirname, '..');
@@ -1220,20 +1455,27 @@ class MiniCmdController {
     const resolvedRemoteControl = Boolean(remoteControl);
     const resolvedMode = ['auto', 'plan', 'accept-edits'].includes(agyMode) ? agyMode : '';
     const resolvedEffort = ['low', 'medium', 'high', 'xhigh', 'max'].includes(agyEffort) ? agyEffort : '';
+    const existing = this.tabs.get(resolvedTabId);
     if (
-      this.hasSession &&
+      existing &&
       !restart &&
-      resolvedCwd === this.cwd &&
-      resolvedAutoYes === this.autoYes &&
-      resolvedRemoteControl === this.remoteControl &&
-      resolvedMode === this.agyMode &&
-      resolvedEffort === this.agyEffort
+      resolvedCwd === existing.cwd &&
+      resolvedAutoYes === existing.autoYes &&
+      resolvedRemoteControl === existing.remoteControl &&
+      resolvedMode === existing.agyMode &&
+      resolvedEffort === existing.agyEffort
     ) {
       if (themeChanged) {
         await this._send({ op: 'theme', ...themePayload(theme) });
       }
-      const shown = await this.show({ rect, topmost, focus: true });
-      if (shown.alive) return shown;
+      if (shouldActivate) {
+        const shown = resolvedTabId !== this.activeTabId
+          ? await this.switchTab(resolvedTabId, { rect, topmost, focus: true })
+          : await this.show({ tabId: resolvedTabId, rect, topmost, focus: true });
+        if (shown.alive) return shown;
+      } else {
+        return { ok: true, alive: true, tabId: resolvedTabId };
+      }
     }
 
     const safeResumeId = typeof resumeConversationId === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(resumeConversationId.trim())
@@ -1242,6 +1484,8 @@ class MiniCmdController {
     const tag = `MIKU_CMD_${crypto.randomBytes(4).toString('hex')}`;
     const res = await this._send({
       op: 'open',
+      tabId: resolvedTabId,
+      activate: shouldActivate,
       tag,
       cwd: resolvedCwd,
       agy: agyPath || '',
@@ -1261,55 +1505,33 @@ class MiniCmdController {
     });
 
     if (res.ok) {
-      this.hasSession = true;
-      this.visible = true;
-      this.cwd = resolvedCwd;
-      this.autoYes = resolvedAutoYes;
-      this.remoteControl = resolvedRemoteControl;
-      this.agyMode = resolvedMode;
-      this.agyEffort = resolvedEffort;
+      this.tabs.set(resolvedTabId, {
+        id: resolvedTabId,
+        cwd: resolvedCwd,
+        autoYes: resolvedAutoYes,
+        remoteControl: resolvedRemoteControl,
+        agyMode: resolvedMode,
+        agyEffort: resolvedEffort,
+      });
+      if (shouldActivate) {
+        this.activeTabId = resolvedTabId;
+        this.visible = true;
+      }
+      this._syncActiveProps();
       this._startPolling();
-      this._scheduleQuickEdit();
+      this._scheduleQuickEdit(resolvedTabId);
     }
     return res;
   }
 
-  async sendText(text, { submit = true } = {}) {
-    if (!this.hasSession || !this.ps) return { ok: false, alive: false };
-    return this._send({
-      op: 'sendtext',
-      text: String(text || ''),
-      submit: Boolean(submit),
-    });
-  }
-
-  async search(query, { caseSensitive = false, regex = false } = {}) {
-    if (!this.hasSession || !this.ps) return { ok: false, alive: false, count: 0, index: -1 };
-    return this._send({
-      op: 'search',
-      query: String(query || ''),
-      caseSensitive: Boolean(caseSensitive),
-      regex: Boolean(regex),
-    });
-  }
-
-  async navigateSearch(delta = 1) {
-    if (!this.hasSession || !this.ps) return { ok: false, alive: false, count: 0, index: -1 };
-    return this._send({
-      op: 'searchnav',
-      delta: Number(delta) || 1,
-    });
-  }
-
-  async clearSearch() {
-    if (!this.hasSession || !this.ps) return { ok: true, alive: false };
-    return this._send({ op: 'searchclear' });
-  }
-
-  async show({ rect, topmost = true, focus = true }) {
-    if (!this.hasSession) return { ok: false, alive: false };
+  async switchTab(tabId, { rect, topmost = true, focus = true } = {}) {
+    const resolvedTabId = String(tabId || '');
+    if (!resolvedTabId || !this.tabs.has(resolvedTabId) || !this.ps) {
+      return { ok: false, alive: false, tabId: resolvedTabId };
+    }
     const res = await this._send({
-      op: 'show',
+      op: 'switchtab',
+      tabId: resolvedTabId,
       x: Math.round(rect.x),
       y: Math.round(rect.y),
       w: Math.round(rect.width),
@@ -1318,19 +1540,106 @@ class MiniCmdController {
       focus: Boolean(focus),
     });
     if (!res.alive) {
-      this.hasSession = false;
+      this._clearQuickEditTimers(resolvedTabId);
+      this.tabs.delete(resolvedTabId);
+      if (this.activeTabId === resolvedTabId) this.activeTabId = '';
+      this._syncActiveProps();
+      if (this.tabs.size === 0) {
+        this.visible = false;
+        this._stopPolling();
+      }
+    } else if (res.ok) {
+      this.activeTabId = resolvedTabId;
+      this.visible = true;
+      this._syncActiveProps();
+    }
+    return res;
+  }
+
+  async closeTab(tabId) {
+    const resolvedTabId = String(tabId || this.activeTabId || '');
+    if (!resolvedTabId) return { ok: true, remaining: this.tabs.size };
+    this._clearQuickEditTimers(resolvedTabId);
+    this.tabs.delete(resolvedTabId);
+    if (this.activeTabId === resolvedTabId) this.activeTabId = '';
+    this._syncActiveProps();
+    if (this.tabs.size === 0) {
       this.visible = false;
       this._stopPolling();
+    }
+    if (!this.ps) return { ok: true, remaining: this.tabs.size };
+    return this._send({ op: 'closetab', tabId: resolvedTabId });
+  }
+
+  async sendText(text, { submit = true, tabId = '' } = {}) {
+    if (!this.hasSession || !this.ps) return { ok: false, alive: false };
+    return this._send({
+      op: 'sendtext',
+      tabId: String(tabId || this.activeTabId || ''),
+      text: String(text || ''),
+      submit: Boolean(submit),
+    });
+  }
+
+  async search(query, { caseSensitive = false, regex = false, tabId = '' } = {}) {
+    if (!this.hasSession || !this.ps) return { ok: false, alive: false, count: 0, index: -1 };
+    return this._send({
+      op: 'search',
+      tabId: String(tabId || this.activeTabId || ''),
+      query: String(query || ''),
+      caseSensitive: Boolean(caseSensitive),
+      regex: Boolean(regex),
+    });
+  }
+
+  async navigateSearch(delta = 1, tabId = '') {
+    if (!this.hasSession || !this.ps) return { ok: false, alive: false, count: 0, index: -1 };
+    return this._send({
+      op: 'searchnav',
+      tabId: String(tabId || this.activeTabId || ''),
+      delta: Number(delta) || 1,
+    });
+  }
+
+  async clearSearch(tabId = '') {
+    if (!this.hasSession || !this.ps) return { ok: true, alive: false };
+    return this._send({ op: 'searchclear', tabId: String(tabId || this.activeTabId || '') });
+  }
+
+  async show({ tabId = '', rect, topmost = true, focus = true }) {
+    const targetId = String(tabId || this.activeTabId || '');
+    if (!this.hasSession || !targetId) return { ok: false, alive: false };
+    const res = await this._send({
+      op: 'show',
+      tabId: targetId,
+      x: Math.round(rect.x),
+      y: Math.round(rect.y),
+      w: Math.round(rect.width),
+      h: Math.round(rect.height),
+      topmost: Boolean(topmost),
+      focus: Boolean(focus),
+    });
+    if (!res.alive) {
+      this._clearQuickEditTimers(targetId);
+      this.tabs.delete(targetId);
+      if (this.activeTabId === targetId) this.activeTabId = '';
+      this._syncActiveProps();
+      if (this.tabs.size === 0) {
+        this.visible = false;
+        this._stopPolling();
+      }
     } else {
       this.visible = true;
     }
     return res;
   }
 
-  async move({ rect, topmost = true, show = false }) {
-    if (!this.hasSession || (!this.visible && !show)) return { ok: false };
+  async move({ tabId = '', rect, topmost = true, show = false }) {
+    const targetId = String(tabId || this.activeTabId || '');
+    if (!this.hasSession || !targetId || (!this.visible && !show)) return { ok: false };
     return this._send({
       op: 'move',
+      tabId: targetId,
       x: Math.round(rect.x),
       y: Math.round(rect.y),
       w: Math.round(rect.width),
@@ -1343,7 +1652,7 @@ class MiniCmdController {
   async hide() {
     this.visible = false;
     if (!this.hasSession || !this.ps) return { ok: true };
-    return this._send({ op: 'hide' });
+    return this._send({ op: 'hide', tabId: String(this.activeTabId || '') });
   }
 
   async setTopmost(topmost) {
@@ -1358,10 +1667,12 @@ class MiniCmdController {
     return this._send({ op: 'theme', ...themePayload(theme) });
   }
 
-  async close() {
+  async close(tabId = '') {
+    if (tabId) return this.closeTab(tabId);
     this._stopPolling();
     this._clearQuickEditTimers();
-    this.hasSession = false;
+    this.tabs.clear();
+    this._syncActiveProps();
     this.visible = false;
     if (!this.ps) return;
     await this._send({ op: 'close' });
@@ -1370,7 +1681,8 @@ class MiniCmdController {
   dispose() {
     this._stopPolling();
     this._clearQuickEditTimers();
-    this.hasSession = false;
+    this.tabs.clear();
+    this._syncActiveProps();
     this.visible = false;
     if (this.ps) {
       try {
