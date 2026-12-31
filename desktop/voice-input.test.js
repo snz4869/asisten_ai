@@ -46,6 +46,37 @@ test('VoiceInputManager reports expected environment fields', () => {
   }
 });
 
+test('VoiceInputManager refuses English fallback when language is id or auto without Whisper', async () => {
+  const mgr = new VoiceInputManager();
+  try {
+    mgr.getEnvironment = () => ({
+      pythonBin: 'python',
+      whisperReady: false,
+      winSpeechReady: true,
+      activeEngine: 'win-speech',
+    });
+    let winSpeechCalled = false;
+    mgr.transcribeWithWinSpeech = async () => {
+      winSpeechCalled = true;
+      return { ok: true, text: 'wrong english', engine: 'win-speech', language: 'en-US' };
+    };
+    const pcm = Buffer.alloc(16000, 0);
+    const resId = await mgr.transcribePcm(pcm, { sampleRate: 16000, language: 'id' });
+    assert.equal(resId.ok, false);
+    assert.equal(resId.needsWhisper, true);
+    assert.equal(resId.engine, 'none');
+    assert.equal(winSpeechCalled, false);
+
+    const resAuto = await mgr.transcribePcm(pcm, { sampleRate: 16000, language: 'auto' });
+    assert.equal(resAuto.ok, false);
+    assert.equal(resAuto.needsWhisper, true);
+    assert.equal(resAuto.engine, 'none');
+    assert.equal(winSpeechCalled, false);
+  } finally {
+    mgr.dispose();
+  }
+});
+
 test('VoiceInputManager.transcribeWithWinSpeech handles silent WAV cleanly on Windows', { skip: process.platform !== 'win32', timeout: 25000 }, async () => {
   const mgr = new VoiceInputManager();
   const wavPath = path.join(os.tmpdir(), `miku-voice-test-${Date.now()}.wav`);
@@ -58,6 +89,19 @@ test('VoiceInputManager.transcribeWithWinSpeech handles silent WAV cleanly on Wi
     assert.equal(typeof res.text, 'string');
   } finally {
     try { if (fs.existsSync(wavPath)) fs.unlinkSync(wavPath); } catch (_) {}
+    mgr.dispose();
+  }
+});
+
+test('VoiceInputManager transcribes Indonesian via faster-whisper worker when installed', { skip: !new VoiceInputManager().getEnvironment().whisperReady, timeout: 120000 }, async () => {
+  const mgr = new VoiceInputManager();
+  try {
+    const silentPcm = Buffer.alloc(16000, 0); // 0.5s @ 16kHz 16-bit mono
+    const res = await mgr.transcribePcm(silentPcm, { sampleRate: 16000, language: 'id', model: 'small' });
+    assert.equal(res.ok, true, `whisper failed: ${res.error || 'unknown'}`);
+    assert.equal(res.engine, 'whisper');
+    assert.equal(typeof res.text, 'string');
+  } finally {
     mgr.dispose();
   }
 });

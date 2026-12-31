@@ -216,6 +216,11 @@ contextBridge.exposeInMainWorld('mikuAPI', {
     ipcRenderer.on('bubble:voice-toggle', handler);
     return () => ipcRenderer.removeListener('bubble:voice-toggle', handler);
   },
+  onBubbleVoiceStatus: (cb) => {
+    const handler = (_, payload) => cb(payload || {});
+    ipcRenderer.on('bubble:voice-status', handler);
+    return () => ipcRenderer.removeListener('bubble:voice-status', handler);
+  },
   onGitChangesUpdate: (cb) => {
     const handler = (_, payload) => cb(payload);
     ipcRenderer.on('changes:update', handler);

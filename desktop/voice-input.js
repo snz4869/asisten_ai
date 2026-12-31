@@ -29,9 +29,11 @@ function toNodeBuffer(input) {
 }
 
 class VoiceInputManager {
-  constructor({ scriptPath = '' } = {}) {
+  constructor({ scriptPath = '', onStatus = null } = {}) {
     this.scriptPath = scriptPath || path.join(__dirname, 'whisper-worker.py');
+    this.onStatus = typeof onStatus === 'function' ? onStatus : () => {};
     this._envCache = null;
+    this._modelLoaded = false;
     this.proc = null;
     this.readyPromise = null;
     this.pending = new Map();
@@ -110,7 +112,12 @@ class VoiceInputManager {
             resolve();
             continue;
           }
+          if (msg.type === 'status') {
+            try { this.onStatus(msg); } catch (_) {}
+            continue;
+          }
           if (msg.id && this.pending.has(msg.id)) {
+            if (msg.ok) this._modelLoaded = true;
             const p = this.pending.get(msg.id);
             this.pending.delete(msg.id);
             clearTimeout(p.timer);
@@ -124,6 +131,7 @@ class VoiceInputManager {
         if (this.proc === child) {
           this.proc = null;
           this.readyPromise = null;
+          this._modelLoaded = false;
         }
         for (const [, p] of this.pending) {
           clearTimeout(p.timer);
@@ -139,16 +147,17 @@ class VoiceInputManager {
     return this.readyPromise;
   }
 
-  async _transcribeWithWhisper(wavPath, { model = 'base', language = 'id' } = {}) {
+  async _transcribeWithWhisper(wavPath, { model = 'small', language = 'id' } = {}) {
     await this._ensureWhisperWorker();
     const id = this.nextId++;
+    const timeoutMs = this._modelLoaded ? 60000 : 300000;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         if (this.pending.has(id)) {
           this.pending.delete(id);
-          resolve({ ok: false, error: 'Transkripsi Whisper timeout (>60s).' });
+          resolve({ ok: false, error: this._modelLoaded ? 'Transkripsi Whisper timeout (>60s).' : 'Download/load model Whisper timeout (>5 menit).' });
         }
-      }, 60000);
+      }, timeoutMs);
       this.pending.set(id, { resolve, timer });
       try {
         this.proc.stdin.write(JSON.stringify({ id, audio: wavPath, model, language }) + '\n');
@@ -225,7 +234,7 @@ class VoiceInputManager {
     });
   }
 
-  async transcribePcm(pcmBytes, { sampleRate = 16000, language = 'id', model = 'base' } = {}) {
+  async transcribePcm(pcmBytes, { sampleRate = 16000, language = 'id', model = 'small' } = {}) {
     let pcm = toNodeBuffer(pcmBytes);
     if (pcm.length < MIN_AUDIO_BYTES) {
       return { ok: false, error: 'Suara terlalu singkat — coba bicara lebih jelas.' };
@@ -239,6 +248,15 @@ class VoiceInputManager {
     }
 
     const env = this.getEnvironment();
+    if (!env.whisperReady && language !== 'en') {
+      return {
+        ok: false,
+        needsWhisper: true,
+        engine: 'none',
+        error: 'Bahasa Indonesia butuh faster-whisper (offline). Klik "Install Whisper" atau ganti bahasa ke EN.',
+      };
+    }
+
     const wavPath = path.join(os.tmpdir(), `miku-voice-${Date.now()}-${Math.random().toString(16).slice(2, 8)}.wav`);
     try {
       fs.writeFileSync(wavPath, encodePcm16ToWav(pcm, sampleRate));
@@ -261,12 +279,9 @@ class VoiceInputManager {
 
       if (env.winSpeechReady) {
         const res = await this.transcribeWithWinSpeech(wavPath);
-        const warning = language !== 'en'
-          ? 'Whisper belum terpasang — mode cadangan hanya mendukung Inggris (EN). Klik Install Whisper untuk Bahasa Indonesia.'
-          : '';
         return {
           ...res,
-          warning,
+          warning: '',
         };
       }
 

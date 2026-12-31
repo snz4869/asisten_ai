@@ -847,7 +847,15 @@ function dipToPhysicalRect(dipRect) {
 }
 
 function ensureVoiceInputManager() {
-  if (!voiceInput) voiceInput = new VoiceInputManager();
+  if (!voiceInput) {
+    voiceInput = new VoiceInputManager({
+      onStatus: (st) => {
+        if (bubbleWin && !bubbleWin.isDestroyed()) {
+          bubbleWin.webContents.send('bubble:voice-status', st);
+        }
+      },
+    });
+  }
   return voiceInput;
 }
 
@@ -3640,13 +3648,14 @@ function setupIPC() {
     const p = payload || {};
     const lang = ['id', 'en', 'auto'].includes(p.language) ? p.language : ((config && config.miniCmdVoiceLang) || 'id');
     const autoSubmit = typeof p.autoSubmit === 'boolean' ? p.autoSubmit : Boolean(config && config.miniCmdVoiceAutoSubmit);
-    const model = (config && config.miniCmdVoiceModel) || 'base';
+    const model = (config && config.miniCmdVoiceModel) || 'small';
     const sampleRate = Number(p.sampleRate) || 16000;
     const res = await ensureVoiceInputManager().transcribePcm(p.pcmBytes, { sampleRate, language: lang, model });
     if (!res || !res.ok) {
       return {
         ok: false,
         text: '',
+        needsWhisper: Boolean(res && res.needsWhisper),
         engine: (res && res.engine) || 'none',
         warning: (res && res.warning) || '',
         error: (res && res.error) || 'Gagal mentranskrip suara.',

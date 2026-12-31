@@ -1576,6 +1576,10 @@
       voiceTimerEl.textContent = '00:00';
       setVoiceUI('processing', 'Menyiapkan mikrofon...');
       await refreshVoiceEnv();
+      if (!voiceEnv.whisperReady && voiceLang !== 'en') {
+        setVoiceUI('idle', 'Bahasa Indonesia butuh Whisper — klik "Install Whisper" atau ganti ke EN', 'warn');
+        return;
+      }
 
       try {
         voiceStream = await navigator.mediaDevices.getUserMedia({
@@ -1612,9 +1616,9 @@
 
         voiceStartedAt = Date.now();
         const hint = voiceEnv.whisperReady
-          ? `Merekam (${voiceLang.toUpperCase()}) • Enter/⏹ kirim`
-          : (voiceLang === 'en' ? 'Merekam (EN fallback) • Enter kirim' : 'Merekam (mode cadangan EN) • Install Whisper utk ID');
-        setVoiceUI('recording', hint, voiceEnv.whisperReady || voiceLang === 'en' ? '' : 'warn');
+          ? `Merekam (${voiceLang.toUpperCase()} · Whisper) • Enter/⏹ kirim`
+          : 'Merekam (EN · Windows Speech) • Enter kirim';
+        setVoiceUI('recording', hint, '');
         animateVoiceMeter();
 
         voiceTickTimer = setInterval(() => {
@@ -1900,6 +1904,11 @@
       } else {
         if (voiceState === 'recording') stopAndTranscribeVoice();
         else if (voiceState === 'idle') startVoiceRecording();
+      }
+    });
+    window.mikuAPI.onBubbleVoiceStatus((st) => {
+      if (voiceState === 'processing' && st && st.message) {
+        setVoiceUI('processing', st.message);
       }
     });
     window.mikuAPI.onBubbleTabRename((tabId) => startInlineRename(tabId));
