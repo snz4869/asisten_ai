@@ -36,7 +36,13 @@ const {
 } = require('./config');
 const { AgyTranscriptWatcher } = require('./agy-watcher');
 const { guardWebContents } = require('./window-guard');
-const { MiniCmdController, formatDroppedPathsForTerminal, normalizeOcrTextForTerminal } = require('./mini-cmd');
+const {
+  MiniCmdController,
+  formatDroppedPathsForTerminal,
+  normalizeOcrTextForTerminal,
+  buildTerminalTabsSnapshot,
+  normalizeRestoredTabsSnapshot,
+} = require('./mini-cmd');
 const { VoiceInputManager } = require('./voice-input');
 const { CompanionManager } = require('./companion-manager');
 const { captureScreenRegion, cropAndOcr } = require('./snip-ocr');
@@ -192,6 +198,8 @@ let voiceInput = null;
 let terminalTabs = [];
 let activeTerminalTabId = '';
 let nextTerminalTabSeq = 1;
+const restoringTabIds = new Set();
+let pendingRestoreSwitchTabId = '';
 let terminalCustomPos = null;
 let isQuitting = false;
 let currentState = 'idle';
@@ -989,6 +997,28 @@ async function switchMiniCmdTab(tabId) {
   const target = terminalTabs.find((t) => t.id === tabId);
   if (!target) return { ok: false };
   if (!terminalMode || !bubbleWin || bubbleWin.isDestroyed()) return { ok: false };
+  if (miniCmd && !miniCmd.tabs.has(target.id)) {
+    if (restoringTabIds.has(target.id)) {
+      pendingRestoreSwitchTabId = target.id;
+      activeTerminalTabId = target.id;
+      emitBubbleState();
+      return { ok: true, pending: true };
+    }
+    if (terminalSearchOpen) terminalSearchOpen = false;
+    if (terminalVoiceOpen) terminalVoiceOpen = false;
+    return openMiniCmdMode({
+      tabId: target.id,
+      shellType: target.shellType || 'agy',
+      cwd: target.cwd,
+      autoYes: Boolean(target.autoYes),
+      remoteControl: Boolean(target.remoteControl),
+      agyMode: target.agyMode || '',
+      agyEffort: target.agyEffort || '',
+      resume: Boolean(target.conversationId || target._restoreContinueLast),
+      conversationId: target.conversationId || '',
+      continueLast: Boolean(target._restoreContinueLast),
+    });
+  }
   if (target.id === activeTerminalTabId && miniCmd && miniCmd.activeTabId === target.id) {
     const { headerRect, cmdDipRect } = computeTerminalLayout();
     bubbleWin.setBounds(headerRect);
@@ -1191,6 +1221,152 @@ function toggleMiniCmdFullscreen(forceState) {
   return { ok: true, fullscreen: terminalFullscreen };
 }
 
+async function openBackgroundRestoredTab(tab, usedConvIds) {
+  if (!tab || !terminalMode || !miniCmd || !bubbleWin || bubbleWin.isDestroyed()) return { ok: false };
+  if (miniCmd.tabs.has(tab.id) || restoringTabIds.has(tab.id)) return { ok: true };
+  if (!terminalTabs.some((t) => t.id === tab.id)) return { ok: false };
+
+  restoringTabIds.add(tab.id);
+  try {
+    const isAgy = (tab.shellType || 'agy') === 'agy';
+    const activeCwd = (tab.cwd && fs.existsSync(tab.cwd)) ? tab.cwd : getMiniCmdCwd();
+    let resumeConversationId = '';
+    let continueLast = false;
+    if (isAgy) {
+      if (tab.conversationId && conversationExistsInBrain(tab.conversationId)) {
+        resumeConversationId = tab.conversationId;
+        usedConvIds.add(resumeConversationId);
+      } else if (tab._restoreContinueLast) {
+        const latestId = watcher ? watcher.getLatestConversationId() : '';
+        if (!latestId || !usedConvIds.has(latestId)) {
+          continueLast = true;
+          if (latestId) usedConvIds.add(latestId);
+        }
+      }
+    }
+
+    const { cmdDipRect } = computeTerminalLayout();
+    const { theme } = getActiveThemeInfo();
+    const resolvedAgy = isAgy ? resolveAgyBinary(config) : { path: '' };
+    const res = await miniCmd.open({
+      tabId: tab.id,
+      activate: false,
+      shellType: tab.shellType || 'agy',
+      cwd: activeCwd,
+      agyPath: resolvedAgy.path,
+      rect: dipToPhysicalRect(cmdDipRect),
+      topmost: Boolean(config.alwaysOnTop),
+      restart: true,
+      autoYes: isAgy ? Boolean(tab.autoYes) : false,
+      remoteControl: isAgy ? Boolean(tab.remoteControl) : false,
+      agyMode: isAgy ? (tab.agyMode || '') : '',
+      agyEffort: isAgy ? (tab.agyEffort || '') : '',
+      resumeConversationId,
+      continueLast,
+      theme,
+      fontSize: (config && Number(config.miniCmdFontSize)) || 16,
+      clickToMoveCursor: config ? config.miniCmdClickCursor !== false : true,
+      ownerHwnd: getNativeHwndString(bubbleWin),
+    });
+
+    if (!terminalTabs.some((t) => t.id === tab.id)) {
+      if (res && res.ok) await miniCmd.closeTab(tab.id).catch(() => {});
+      return { ok: false };
+    }
+    if (res && res.ok) {
+      tab.cwd = activeCwd;
+      tab.loading = false;
+      tab.hasSession = true;
+      tab._restoreContinueLast = false;
+      emitBubbleState();
+      return { ok: true };
+    }
+    const idx = terminalTabs.findIndex((t) => t.id === tab.id);
+    if (idx !== -1) terminalTabs.splice(idx, 1);
+    emitBubbleState();
+    return { ok: false, error: res && res.error };
+  } catch (err) {
+    const idx = terminalTabs.findIndex((t) => t.id === tab.id);
+    if (idx !== -1) terminalTabs.splice(idx, 1);
+    emitBubbleState();
+    return { ok: false, error: err && err.message };
+  } finally {
+    restoringTabIds.delete(tab.id);
+    if (pendingRestoreSwitchTabId === tab.id) {
+      pendingRestoreSwitchTabId = '';
+      if (terminalTabs.some((t) => t.id === tab.id)) {
+        switchMiniCmdTab(tab.id).catch(() => {});
+      }
+    }
+  }
+}
+
+async function restoreMiniCmdTabs(rawSnapshot) {
+  if (!bubbleWin || bubbleWin.isDestroyed()) return { ok: false };
+  const restored = normalizeRestoredTabsSnapshot(rawSnapshot, {
+    defaultCwd: getMiniCmdCwd(),
+    maxTabs: MAX_MINI_CMD_TABS,
+  });
+  if (!restored || restored.tabs.length === 0) {
+    return openMiniCmdMode();
+  }
+
+  ensureMiniCmdController();
+  terminalTabs = restored.tabs.map((saved) => {
+    const safeCwd = (saved.cwd && fs.existsSync(saved.cwd)) ? saved.cwd : getMiniCmdCwd();
+    const entry = makeTerminalTabEntry({
+      cwd: safeCwd,
+      title: saved.title || '',
+      shellType: saved.shellType || 'agy',
+    });
+    entry.autoYes = entry.shellType === 'agy' ? Boolean(saved.autoYes) : false;
+    entry.remoteControl = entry.shellType === 'agy' ? Boolean(saved.remoteControl) : false;
+    entry.agyMode = entry.shellType === 'agy' ? (saved.agyMode || '') : '';
+    entry.agyEffort = entry.shellType === 'agy' ? (saved.agyEffort || '') : '';
+    entry.conversationId = entry.shellType === 'agy' ? (saved.conversationId || '') : '';
+    entry._restoreContinueLast = entry.shellType === 'agy' && !entry.conversationId && Boolean(saved.continueLast);
+    entry.loading = true;
+    entry.hasSession = false;
+    return entry;
+  });
+
+  const activeTab = terminalTabs[restored.activeIndex] || terminalTabs[0];
+  activeTerminalTabId = activeTab.id;
+
+  const usedConvIds = new Set();
+  for (const t of terminalTabs) {
+    if (t.shellType === 'agy' && t.conversationId && conversationExistsInBrain(t.conversationId)) {
+      usedConvIds.add(t.conversationId);
+    }
+  }
+
+  const activeRes = await openMiniCmdMode({
+    tabId: activeTab.id,
+    shellType: activeTab.shellType,
+    cwd: activeTab.cwd,
+    autoYes: activeTab.autoYes,
+    remoteControl: activeTab.remoteControl,
+    agyMode: activeTab.agyMode,
+    agyEffort: activeTab.agyEffort,
+    resume: Boolean(activeTab.conversationId || activeTab._restoreContinueLast),
+    conversationId: activeTab.conversationId,
+    continueLast: Boolean(activeTab._restoreContinueLast),
+  });
+  activeTab._restoreContinueLast = false;
+
+  if (!terminalMode || !activeRes || !activeRes.ok) {
+    return activeRes;
+  }
+
+  const bgTabs = terminalTabs.filter((t) => t.id !== activeTab.id);
+  for (const tab of bgTabs) {
+    if (!terminalMode) break;
+    if (!terminalTabs.some((t) => t.id === tab.id)) continue;
+    await openBackgroundRestoredTab(tab, usedConvIds);
+  }
+  return activeRes;
+}
+
 async function openMiniCmdMode({
   tabId = '',
   shellType = '',
@@ -1198,12 +1374,27 @@ async function openMiniCmdMode({
   cwd = null,
   autoYes = null,
   remoteControl = null,
+  agyMode = null,
+  agyEffort = null,
   resume = false,
   newSession = false,
   conversationId = '',
   continueLast = false,
 } = {}) {
   if (!bubbleWin || bubbleWin.isDestroyed()) return { ok: false };
+  if (
+    terminalTabs.length === 0 &&
+    !tabId &&
+    !newSession &&
+    !restart &&
+    pendingResumeAfterRestart &&
+    Array.isArray(pendingResumeAfterRestart.tabs) &&
+    pendingResumeAfterRestart.tabs.length > 0
+  ) {
+    const deferredSnap = pendingResumeAfterRestart;
+    pendingResumeAfterRestart = null;
+    return restoreMiniCmdTabs(deferredSnap);
+  }
   const shouldRestart = Boolean(restart || newSession);
   let configChanged = false;
   if (cwd && fs.existsSync(cwd)) {
@@ -1249,8 +1440,12 @@ async function openMiniCmdMode({
   recordRecentCwd(activeCwd);
   const activeAutoYes = isAgyTab ? (typeof autoYes === 'boolean' ? autoYes : Boolean(config.miniCmdAutoYes)) : false;
   const activeRemoteControl = isAgyTab ? (typeof remoteControl === 'boolean' ? remoteControl : Boolean(config.miniCmdRemoteControl)) : false;
-  const activeAgyMode = isAgyTab ? ((config && config.miniCmdAgyMode) || '') : '';
-  const activeAgyEffort = isAgyTab ? ((config && config.miniCmdAgyEffort) || '') : '';
+  const activeAgyMode = isAgyTab
+    ? (typeof agyMode === 'string' ? agyMode : ((config && config.miniCmdAgyMode) || ''))
+    : '';
+  const activeAgyEffort = isAgyTab
+    ? (typeof agyEffort === 'string' ? agyEffort : ((config && config.miniCmdAgyEffort) || ''))
+    : '';
   const { theme } = getActiveThemeInfo();
   const existingCtrlTab = ctrl.tabs.get(targetTab.id);
 
@@ -2764,24 +2959,31 @@ function resetMascotPosition() {
 
 function restartApp() {
   isQuitting = true;
-  const activeCwd = (miniCmd && miniCmd.cwd) || (pendingResumeAfterRestart && pendingResumeAfterRestart.cwd) || getMiniCmdCwd();
-  const hadSession = Boolean((miniCmd && miniCmd.hasSession) || pendingResumeAfterRestart);
-  if (config && config.miniCmdAutoResume !== false && (terminalMode || hadSession)) {
-    const activeForCwd = (activeConversationId && normalizeCwdKey(activeConversationCwd) === normalizeCwdKey(activeCwd))
-      ? activeConversationId
-      : '';
-    const deferredConvId = (pendingResumeAfterRestart && isValidConversationId(pendingResumeAfterRestart.conversationId))
-      ? pendingResumeAfterRestart.conversationId.trim()
-      : '';
-    const convId = activeForCwd || deferredConvId;
-    config.pendingRestartSession = {
-      openMiniCmd: Boolean(terminalMode),
-      wasFullscreen: Boolean(terminalFullscreen),
-      cwd: activeCwd,
-      conversationId: convId || '',
-      continueLast: !convId && !awaitingNewConversation,
-      savedAt: Date.now(),
-    };
+  if (config && config.miniCmdAutoResume !== false) {
+    let snap = null;
+    if (terminalTabs.length > 0) {
+      snap = buildTerminalTabsSnapshot({
+        tabs: terminalTabs,
+        activeTabId: activeTerminalTabId,
+        openMiniCmd: Boolean(terminalMode),
+        wasFullscreen: Boolean(terminalFullscreen),
+        maxTabs: MAX_MINI_CMD_TABS,
+      });
+    } else if (pendingResumeAfterRestart) {
+      snap = normalizeRestoredTabsSnapshot(pendingResumeAfterRestart, {
+        defaultCwd: getMiniCmdCwd(),
+        maxTabs: MAX_MINI_CMD_TABS,
+      });
+      if (snap) {
+        snap.openMiniCmd = Boolean(terminalMode);
+        snap.wasFullscreen = Boolean(terminalFullscreen);
+        snap.savedAt = Date.now();
+      }
+    }
+    config.pendingRestartSession = snap || null;
+    if (config.miniCmdSessionPersist === 'always' && snap) {
+      config.miniCmdSavedTabs = snap;
+    }
     saveConfig(app.getPath('userData'), config);
   } else if (config && config.pendingRestartSession) {
     config.pendingRestartSession = null;
@@ -4621,23 +4823,32 @@ app.whenReady().then(() => {
     config.miniCmdAutoResume !== false &&
     Date.now() - (pendingRestart.savedAt || 0) < 60000
   ) {
-    if (pendingRestart.openMiniCmd && bubbleWin && !bubbleWin.isDestroyed()) {
-      bubbleWin.webContents.once('did-finish-load', () => {
-        terminalFullscreen = Boolean(pendingRestart.wasFullscreen);
-        openMiniCmdMode({
-          cwd: pendingRestart.cwd || null,
-          resume: true,
-          conversationId: pendingRestart.conversationId || '',
-          continueLast: Boolean(pendingRestart.continueLast),
+    const restored = normalizeRestoredTabsSnapshot(pendingRestart, {
+      defaultCwd: getMiniCmdCwd(),
+      maxTabs: MAX_MINI_CMD_TABS,
+    });
+    if (restored) {
+      if (pendingRestart.openMiniCmd && bubbleWin && !bubbleWin.isDestroyed()) {
+        bubbleWin.webContents.once('did-finish-load', () => {
+          terminalFullscreen = Boolean(restored.wasFullscreen);
+          restoreMiniCmdTabs(restored);
         });
-      });
-    } else {
-      // Mini CMD was hidden with an active session before restart: resume once when opened next.
-      pendingResumeAfterRestart = {
-        cwd: pendingRestart.cwd || '',
-        conversationId: pendingRestart.conversationId || '',
-        continueLast: Boolean(pendingRestart.continueLast),
-      };
+      } else {
+        // Mini CMD was hidden with active tabs before restart: restore all once opened next.
+        pendingResumeAfterRestart = restored;
+      }
+    }
+  } else if (
+    config.miniCmdAutoResume !== false &&
+    config.miniCmdSessionPersist === 'always' &&
+    config.miniCmdSavedTabs
+  ) {
+    const restored = normalizeRestoredTabsSnapshot(config.miniCmdSavedTabs, {
+      defaultCwd: getMiniCmdCwd(),
+      maxTabs: MAX_MINI_CMD_TABS,
+    });
+    if (restored) {
+      pendingResumeAfterRestart = restored;
     }
   }
 
@@ -4716,6 +4927,25 @@ process.on('uncaughtException', (err) => {
 });
 
 app.on('will-quit', () => {
+  if (
+    config &&
+    config.miniCmdAutoResume !== false &&
+    config.miniCmdSessionPersist === 'always' &&
+    !config.pendingRestartSession &&
+    terminalTabs.length > 0
+  ) {
+    const snap = buildTerminalTabsSnapshot({
+      tabs: terminalTabs,
+      activeTabId: activeTerminalTabId,
+      openMiniCmd: false,
+      wasFullscreen: false,
+      maxTabs: MAX_MINI_CMD_TABS,
+    });
+    if (snap) {
+      config.miniCmdSavedTabs = snap;
+      saveConfig(app.getPath('userData'), config);
+    }
+  }
   clearDemoTimers();
   globalShortcut.unregisterAll();
   if (cursorTrackTimer) clearInterval(cursorTrackTimer);

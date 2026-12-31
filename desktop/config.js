@@ -77,6 +77,7 @@ function getDefaultConfig() {
     miniCmdAutoResume: true, // Auto-resume last AGY conversation
     miniCmdSessionPersist: 'restart', // 'restart' (only on Restart) | 'always' (also across Quit & Reopen)
     miniCmdLastSessions: {}, // Map of normalized cwd -> last AGY conversationId (used when persist === 'always')
+    miniCmdSavedTabs: null, // Multi-tab snapshot for quit & reopen when miniCmdSessionPersist === 'always'
     miniCmdSize: 'normal', // 'compact' | 'normal' | 'wide'
     miniCmdCustomPos: null, // { x, y } remembered Mini CMD position when dragged
     miniCmdAgyMode: '', // '' | 'auto' | 'plan' | 'accept-edits'

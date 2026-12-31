@@ -1400,6 +1400,7 @@ while ($true) {
       }
 
       $spParams = @{ FilePath = 'conhost.exe'; ArgumentList = $cmdArgs; PassThru = $true }
+      if (-not $activate) { $spParams.WindowStyle = 'Hidden' }
       if ($cwd -and (Test-Path $cwd)) { $spParams.WorkingDirectory = $cwd }
       $proc = Start-Process @spParams
 
@@ -2339,4 +2340,155 @@ function normalizeOcrTextForTerminal(text) {
   return text.trim().replace(/\r?\n+/g, ' ').replace(/[ \t]{2,}/g, ' ').trim();
 }
 
-module.exports = { MiniCmdController, formatDroppedPathsForTerminal, normalizeOcrTextForTerminal };
+const TAB_CONV_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
+
+function buildTerminalTabsSnapshot({
+  tabs = [],
+  activeTabId = '',
+  openMiniCmd = false,
+  wasFullscreen = false,
+  fallbackCwd = '',
+  fallbackConversationId = '',
+  fallbackContinueLast = false,
+  maxTabs = 8,
+} = {}) {
+  const limit = Math.max(1, Math.floor(Number(maxTabs) || 8));
+  const rawList = Array.isArray(tabs) ? tabs.slice(0, limit) : [];
+
+  const serialized = rawList.map((tab) => {
+    const shellType = ['agy', 'powershell', 'cmd'].includes(tab && tab.shellType) ? tab.shellType : 'agy';
+    const isAgy = shellType === 'agy';
+    const rawConv = isAgy && typeof tab.conversationId === 'string' ? tab.conversationId.trim() : '';
+    const conversationId = TAB_CONV_ID_RE.test(rawConv) ? rawConv : '';
+    const wantsContinue = isAgy && !conversationId && !tab.awaitingNewConversation && (tab.continueLast !== false);
+    return {
+      title: typeof (tab && tab.title) === 'string' ? tab.title.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 40) : '',
+      shellType,
+      cwd: typeof (tab && tab.cwd) === 'string' ? tab.cwd.trim() : '',
+      autoYes: isAgy ? Boolean(tab && tab.autoYes) : false,
+      remoteControl: isAgy ? Boolean(tab && tab.remoteControl) : false,
+      agyMode: isAgy && ['auto', 'plan', 'accept-edits'].includes(tab && tab.agyMode) ? tab.agyMode : '',
+      agyEffort: isAgy && ['low', 'medium', 'high', 'xhigh', 'max'].includes(tab && tab.agyEffort) ? tab.agyEffort : '',
+      conversationId,
+      continueLast: wantsContinue,
+    };
+  });
+
+  let activeIndex = rawList.findIndex((t) => t && t.id === activeTabId);
+  if (serialized.length === 0 && fallbackCwd) {
+    const cleanFallbackConv = typeof fallbackConversationId === 'string' && TAB_CONV_ID_RE.test(fallbackConversationId.trim())
+      ? fallbackConversationId.trim()
+      : '';
+    serialized.push({
+      title: '',
+      shellType: 'agy',
+      cwd: String(fallbackCwd).trim(),
+      autoYes: false,
+      remoteControl: false,
+      agyMode: '',
+      agyEffort: '',
+      conversationId: cleanFallbackConv,
+      continueLast: !cleanFallbackConv && Boolean(fallbackContinueLast),
+    });
+    activeIndex = 0;
+  }
+
+  if (serialized.length === 0) return null;
+  if (activeIndex < 0 || activeIndex >= serialized.length) activeIndex = 0;
+
+  // Ensure at most one AGY tab without a specific conversationId uses --continue (prefer the active tab).
+  let continueAssigned = false;
+  if (serialized[activeIndex].continueLast) {
+    continueAssigned = true;
+  }
+  for (let i = 0; i < serialized.length; i++) {
+    if (i === activeIndex) continue;
+    if (serialized[i].continueLast) {
+      if (continueAssigned) {
+        serialized[i].continueLast = false;
+      } else {
+        continueAssigned = true;
+      }
+    }
+  }
+
+  const active = serialized[activeIndex];
+  return {
+    openMiniCmd: Boolean(openMiniCmd),
+    wasFullscreen: Boolean(wasFullscreen),
+    activeIndex,
+    tabs: serialized,
+    cwd: active.cwd || '',
+    conversationId: active.conversationId || '',
+    continueLast: Boolean(active.continueLast),
+    savedAt: Date.now(),
+  };
+}
+
+function normalizeRestoredTabsSnapshot(snapshot, { defaultCwd = '', maxTabs = 8 } = {}) {
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  const limit = Math.max(1, Math.floor(Number(maxTabs) || 8));
+  const rawTabs = Array.isArray(snapshot.tabs) && snapshot.tabs.length > 0
+    ? snapshot.tabs.slice(0, limit)
+    : (snapshot.cwd || snapshot.conversationId || snapshot.continueLast
+      ? [{
+          title: '',
+          shellType: 'agy',
+          cwd: snapshot.cwd || defaultCwd,
+          conversationId: snapshot.conversationId || '',
+          continueLast: Boolean(snapshot.continueLast),
+        }]
+      : []);
+
+  if (rawTabs.length === 0) return null;
+
+  const tabs = rawTabs.map((item) => {
+    const shellType = ['agy', 'powershell', 'cmd'].includes(item && item.shellType) ? item.shellType : 'agy';
+    const isAgy = shellType === 'agy';
+    const rawConv = isAgy && typeof item.conversationId === 'string' ? item.conversationId.trim() : '';
+    const conversationId = TAB_CONV_ID_RE.test(rawConv) ? rawConv : '';
+    return {
+      title: typeof (item && item.title) === 'string' ? item.title.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 40) : '',
+      shellType,
+      cwd: (typeof (item && item.cwd) === 'string' && item.cwd.trim()) ? item.cwd.trim() : String(defaultCwd || ''),
+      autoYes: isAgy ? Boolean(item && item.autoYes) : false,
+      remoteControl: isAgy ? Boolean(item && item.remoteControl) : false,
+      agyMode: isAgy && ['auto', 'plan', 'accept-edits'].includes(item && item.agyMode) ? item.agyMode : '',
+      agyEffort: isAgy && ['low', 'medium', 'high', 'xhigh', 'max'].includes(item && item.agyEffort) ? item.agyEffort : '',
+      conversationId,
+      continueLast: isAgy && !conversationId && Boolean(item && item.continueLast),
+    };
+  });
+
+  let activeIndex = Number.isInteger(snapshot.activeIndex) ? snapshot.activeIndex : 0;
+  if (activeIndex < 0 || activeIndex >= tabs.length) activeIndex = 0;
+
+  let continueAssigned = false;
+  if (tabs[activeIndex].continueLast) continueAssigned = true;
+  for (let i = 0; i < tabs.length; i++) {
+    if (i === activeIndex) continue;
+    if (tabs[i].continueLast) {
+      if (continueAssigned) tabs[i].continueLast = false;
+      else continueAssigned = true;
+    }
+  }
+
+  return {
+    openMiniCmd: Boolean(snapshot.openMiniCmd),
+    wasFullscreen: Boolean(snapshot.wasFullscreen),
+    activeIndex,
+    tabs,
+    cwd: tabs[activeIndex].cwd || '',
+    conversationId: tabs[activeIndex].conversationId || '',
+    continueLast: Boolean(tabs[activeIndex].continueLast),
+    savedAt: Number(snapshot.savedAt) || Date.now(),
+  };
+}
+
+module.exports = {
+  MiniCmdController,
+  formatDroppedPathsForTerminal,
+  normalizeOcrTextForTerminal,
+  buildTerminalTabsSnapshot,
+  normalizeRestoredTabsSnapshot,
+};

@@ -4,6 +4,8 @@ const {
   MiniCmdController,
   formatDroppedPathsForTerminal,
   normalizeOcrTextForTerminal,
+  buildTerminalTabsSnapshot,
+  normalizeRestoredTabsSnapshot,
 } = require('./mini-cmd');
 
 function sleep(ms) {
@@ -179,6 +181,90 @@ test('MiniCmdController opens PowerShell and CMD tabs side by side with isolated
     const psAgain = await ctrl.search('PS_TAB_7701');
     assert.equal(psAgain.ok, true);
     assert.ok(psAgain.count >= 1, `expected PS_TAB_7701 intact after switching back`);
+  } finally {
+    await ctrl.close().catch(() => {});
+    ctrl.dispose();
+  }
+});
+
+test('buildTerminalTabsSnapshot and normalizeRestoredTabsSnapshot preserve all tabs and deduplicate continueLast', () => {
+  const snap = buildTerminalTabsSnapshot({
+    activeTabId: 't2',
+    openMiniCmd: true,
+    wasFullscreen: true,
+    tabs: [
+      { id: 't1', title: 'Main AGY', shellType: 'agy', cwd: 'D:\\proj-a', autoYes: true, agyMode: 'plan', agyEffort: 'high', conversationId: '' },
+      { id: 't2', title: 'Active AGY', shellType: 'agy', cwd: 'D:\\proj-b', remoteControl: true, conversationId: '' },
+      { id: 't3', title: 'Dev Server', shellType: 'powershell', cwd: 'D:\\proj-a', autoYes: true },
+      { id: 't4', title: '', shellType: 'cmd', cwd: 'D:\\proj-c', conversationId: 'should-ignore-1234' },
+      { id: 't5', title: 'Pinned', shellType: 'agy', cwd: 'D:\\proj-d', conversationId: 'conv_abcd1234' },
+    ],
+  });
+  assert.ok(snap);
+  assert.equal(snap.openMiniCmd, true);
+  assert.equal(snap.wasFullscreen, true);
+  assert.equal(snap.activeIndex, 1);
+  assert.equal(snap.tabs.length, 5);
+  assert.equal(snap.tabs[0].continueLast, false); // active tab t2 gets the sole --continue
+  assert.equal(snap.tabs[1].continueLast, true);
+  assert.equal(snap.tabs[2].shellType, 'powershell');
+  assert.equal(snap.tabs[2].autoYes, false); // non-AGY flags cleared
+  assert.equal(snap.tabs[3].conversationId, ''); // non-AGY conv cleared
+  assert.equal(snap.tabs[4].conversationId, 'conv_abcd1234');
+  assert.equal(snap.tabs[4].continueLast, false);
+
+  // Legacy single-tab snapshot still normalizes cleanly
+  const legacy = normalizeRestoredTabsSnapshot({
+    openMiniCmd: true,
+    wasFullscreen: false,
+    cwd: 'D:\\legacy',
+    conversationId: 'conv_legacy99',
+    continueLast: false,
+  });
+  assert.ok(legacy);
+  assert.equal(legacy.tabs.length, 1);
+  assert.equal(legacy.activeIndex, 0);
+  assert.equal(legacy.tabs[0].cwd, 'D:\\legacy');
+  assert.equal(legacy.tabs[0].conversationId, 'conv_legacy99');
+});
+
+test('MiniCmdController spawns background restored tab hidden without disrupting active tab', { skip: process.platform !== 'win32', timeout: 40000 }, async () => {
+  const ctrl = new MiniCmdController();
+  const rect = { x: -2400, y: -2400, width: 640, height: 360 };
+  try {
+    const r1 = await ctrl.open({
+      tabId: 'tab-active',
+      activate: true,
+      shellType: 'cmd',
+      cwd: process.cwd(),
+      rect,
+      topmost: false,
+    });
+    assert.equal(r1.ok, true);
+    await sleep(300);
+    await ctrl.sendText('echo ACTIVE^_RESTORE_1', { submit: true });
+    await sleep(400);
+
+    const rBg = await ctrl.open({
+      tabId: 'tab-bg',
+      activate: false,
+      shellType: 'cmd',
+      cwd: process.cwd(),
+      rect,
+      topmost: false,
+    });
+    assert.equal(rBg.ok, true, `background hidden spawn failed: ${rBg.error || 'unknown'}`);
+    assert.equal(ctrl.activeTabId, 'tab-active');
+    assert.equal(ctrl.tabs.size, 2);
+
+    const activeCheck = await ctrl.search('ACTIVE_RESTORE_1');
+    assert.equal(activeCheck.ok, true);
+    assert.ok(activeCheck.count >= 1);
+
+    const swBg = await ctrl.switchTab('tab-bg', { rect, topmost: false, focus: true });
+    assert.equal(swBg.ok, true);
+    assert.equal(swBg.alive, true);
+    assert.equal(ctrl.activeTabId, 'tab-bg');
   } finally {
     await ctrl.close().catch(() => {});
     ctrl.dispose();
