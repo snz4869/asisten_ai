@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // Keep drag-and-drop from navigating a window to foreign content; editable fields still accept drops.
 function isEditableDropTarget(target) {
@@ -27,8 +27,29 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   openMiniCmd: (opts) => ipcRenderer.invoke('minicmd:open', opts),
   newMiniCmdTab: (opts) => ipcRenderer.invoke('minicmd:tab-new', opts || {}),
   switchMiniCmdTab: (tabId) => ipcRenderer.invoke('minicmd:tab-switch', tabId),
+  switchMiniCmdTabIndex: (index) => ipcRenderer.invoke('minicmd:tab-switch-index', index),
+  renameMiniCmdTab: (tabId, title) => ipcRenderer.invoke('minicmd:tab-rename', { tabId, title }),
   closeMiniCmdTab: (tabId) => ipcRenderer.invoke('minicmd:tab-close', tabId),
   cycleMiniCmdTab: (delta) => ipcRenderer.invoke('minicmd:tab-cycle', delta),
+  showNewTabMenu: () => ipcRenderer.send('minicmd:show-new-tab-menu'),
+  showTabContextMenu: (tabId) => ipcRenderer.send('minicmd:show-tab-menu', tabId),
+  getDroppedFilePaths: (fileList) => {
+    const out = [];
+    if (!fileList) return out;
+    for (const file of fileList) {
+      try {
+        const p = webUtils && typeof webUtils.getPathForFile === 'function'
+          ? webUtils.getPathForFile(file)
+          : (file && file.path) || '';
+        if (p) out.push(p);
+      } catch (_) {
+        if (file && file.path) out.push(file.path);
+      }
+    }
+    return out;
+  },
+  dropFilesToMiniCmd: (paths) => ipcRenderer.invoke('minicmd:drop-files', paths),
+  sendOcrToMiniCmd: (text) => ipcRenderer.invoke('minicmd:send-ocr', text),
   pickMiniCmdCwd: () => ipcRenderer.invoke('minicmd:pick-cwd'),
   showCwdMenu: () => ipcRenderer.send('minicmd:show-cwd-menu'),
   showSessionsMenu: () => ipcRenderer.send('minicmd:show-sessions-menu'),
@@ -177,6 +198,11 @@ contextBridge.exposeInMainWorld('mikuAPI', {
     const handler = () => cb();
     ipcRenderer.on('bubble:search-focus', handler);
     return () => ipcRenderer.removeListener('bubble:search-focus', handler);
+  },
+  onBubbleTabRename: (cb) => {
+    const handler = (_, tabId) => cb(tabId);
+    ipcRenderer.on('bubble:tab-rename', handler);
+    return () => ipcRenderer.removeListener('bubble:tab-rename', handler);
   },
   onGitChangesUpdate: (cb) => {
     const handler = (_, payload) => cb(payload);

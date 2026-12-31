@@ -1,6 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { MiniCmdController } = require('./mini-cmd');
+const {
+  MiniCmdController,
+  formatDroppedPathsForTerminal,
+  normalizeOcrTextForTerminal,
+} = require('./mini-cmd');
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -81,6 +85,100 @@ test('MiniCmdController keeps existing tab alive when opening, switching, and cl
     assert.equal(s1AfterClose.ok, true);
     assert.equal(s1AfterClose.alive, true);
     assert.ok(s1AfterClose.count >= 1, `expected tab-1 still alive after closing tab-2`);
+  } finally {
+    await ctrl.close().catch(() => {});
+    ctrl.dispose();
+  }
+});
+
+test('formatDroppedPathsForTerminal quotes unsafe paths and joins cleanly', () => {
+  assert.equal(formatDroppedPathsForTerminal([]), '');
+  assert.equal(formatDroppedPathsForTerminal(['', '   ', null]), '');
+  assert.equal(
+    formatDroppedPathsForTerminal(['D:\\proj\\index.js']),
+    'D:\\proj\\index.js '
+  );
+  assert.equal(
+    formatDroppedPathsForTerminal(['C:\\My Docs\\file (1).png']),
+    '"C:\\My Docs\\file (1).png" '
+  );
+  assert.equal(
+    formatDroppedPathsForTerminal(['D:\\a&b\\x.txt', 'D:\\plain.js']),
+    '"D:\\a&b\\x.txt" D:\\plain.js '
+  );
+  assert.equal(
+    formatDroppedPathsForTerminal(['D:\\weird"name.txt']),
+    '"D:\\weird\\"name.txt" '
+  );
+});
+
+test('normalizeOcrTextForTerminal collapses newlines and repeated whitespace', () => {
+  assert.equal(normalizeOcrTextForTerminal(''), '');
+  assert.equal(normalizeOcrTextForTerminal(null), '');
+  assert.equal(
+    normalizeOcrTextForTerminal('  Error:\r\n  Cannot read\t\tproperty\nof undefined  '),
+    'Error: Cannot read property of undefined'
+  );
+});
+
+test('MiniCmdController opens PowerShell and CMD tabs side by side with isolated buffers', { skip: process.platform !== 'win32', timeout: 45000 }, async () => {
+  const ctrl = new MiniCmdController();
+  const rect = { x: -2400, y: -2400, width: 640, height: 360 };
+  try {
+    const openPs = await ctrl.open({
+      tabId: 'tab-ps',
+      activate: true,
+      shellType: 'powershell',
+      cwd: process.cwd(),
+      agyPath: '',
+      rect,
+      topmost: false,
+      theme: 'mao',
+    });
+    assert.equal(openPs.ok, true, `open powershell tab failed: ${openPs.error || 'unknown'}`);
+    assert.equal(ctrl.shellType, 'powershell');
+
+    await sleep(900);
+    await ctrl.sendText('Write-Output ("PS_" + "TAB_7701")', { submit: true });
+    await sleep(700);
+
+    const psHit = await ctrl.search('PS_TAB_7701');
+    assert.equal(psHit.ok, true);
+    assert.ok(psHit.count >= 1, `expected PS_TAB_7701 in PowerShell tab, got ${psHit.count}`);
+
+    const openCmd = await ctrl.open({
+      tabId: 'tab-cmd',
+      activate: true,
+      shellType: 'cmd',
+      cwd: process.cwd(),
+      agyPath: '',
+      rect,
+      topmost: false,
+      theme: 'mao',
+    });
+    assert.equal(openCmd.ok, true, `open cmd tab failed: ${openCmd.error || 'unknown'}`);
+    assert.equal(ctrl.shellType, 'cmd');
+
+    await sleep(350);
+    await ctrl.sendText('echo CMD^_TAB_7702', { submit: true });
+    await sleep(500);
+
+    const cmdHit = await ctrl.search('CMD_TAB_7702');
+    assert.equal(cmdHit.ok, true);
+    assert.ok(cmdHit.count >= 1, `expected CMD_TAB_7702 in CMD tab, got ${cmdHit.count}`);
+
+    const cmdCross = await ctrl.search('PS_TAB_7701');
+    assert.equal(cmdCross.ok, true);
+    assert.equal(cmdCross.count, 0, `expected CMD tab NOT to contain PS_TAB_7701`);
+
+    const swPs = await ctrl.switchTab('tab-ps', { rect, topmost: false, focus: true });
+    assert.equal(swPs.ok, true);
+    assert.equal(swPs.alive, true);
+    assert.equal(ctrl.shellType, 'powershell');
+
+    const psAgain = await ctrl.search('PS_TAB_7701');
+    assert.equal(psAgain.ok, true);
+    assert.ok(psAgain.count >= 1, `expected PS_TAB_7701 intact after switching back`);
   } finally {
     await ctrl.close().catch(() => {});
     ctrl.dispose();

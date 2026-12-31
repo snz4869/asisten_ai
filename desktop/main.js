@@ -36,7 +36,7 @@ const {
 } = require('./config');
 const { AgyTranscriptWatcher } = require('./agy-watcher');
 const { guardWebContents } = require('./window-guard');
-const { MiniCmdController } = require('./mini-cmd');
+const { MiniCmdController, formatDroppedPathsForTerminal, normalizeOcrTextForTerminal } = require('./mini-cmd');
 const { CompanionManager } = require('./companion-manager');
 const { captureScreenRegion, cropAndOcr } = require('./snip-ocr');
 const { captureDesktopWindows, applyWindowPreset } = require('./windows-workflow');
@@ -582,6 +582,8 @@ function serializeTabsForBubble() {
       label,
       cwd: tab.cwd,
       cwdName,
+      shellType: tab.shellType || 'agy',
+      hasCustomTitle: Boolean(tab.title),
       active: tab.id === activeTerminalTabId,
       loading: Boolean(tab.loading),
       autoYes: Boolean(tab.autoYes),
@@ -598,6 +600,7 @@ function buildBubblePayload(overrides = {}) {
     title: `${assistantName} // MINI CMD`,
     cwd: activeCwd,
     cwdName: path.basename(activeCwd) || activeCwd,
+    shellType: activeTab ? (activeTab.shellType || 'agy') : 'agy',
     loading: activeTab ? Boolean(activeTab.loading) : false,
     fullscreen: terminalFullscreen,
     searchOpen: terminalSearchOpen,
@@ -850,30 +853,74 @@ function ensureMiniCmdController() {
       refreshTrayMenu();
     },
     onSearchShortcut: () => openMiniCmdSearch(),
-    onTabShortcut: (action) => handleMiniCmdTabShortcut(action),
+    onTabShortcut: (action, index) => handleMiniCmdTabShortcut(action, index),
   });
   return miniCmd;
 }
 
-function handleMiniCmdTabShortcut(action) {
+function handleMiniCmdTabShortcut(action, index = -1) {
   if (!terminalMode) return;
-  if (action === 'new') createMiniCmdTab({ newSession: true });
+  if (action === 'new') createMiniCmdTab({ shellType: 'agy', newSession: true });
   else if (action === 'close') closeMiniCmdTab();
   else if (action === 'next') cycleMiniCmdTab(1);
   else if (action === 'prev') cycleMiniCmdTab(-1);
+  else if (action === 'index') switchMiniCmdTabByIndex(index);
 }
 
-function makeTerminalTabEntry({ cwd, title = '', id = '' } = {}) {
+function switchMiniCmdTabByIndex(index) {
+  if (!Number.isInteger(index) || index < 0 || index >= terminalTabs.length) return { ok: false };
+  return switchMiniCmdTab(terminalTabs[index].id);
+}
+
+function renameMiniCmdTab(tabId, title) {
+  const target = terminalTabs.find((t) => t.id === tabId);
+  if (!target) return { ok: false };
+  const cleaned = typeof title === 'string'
+    ? title.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 40)
+    : '';
+  target.title = cleaned;
+  emitBubbleState();
+  return { ok: true, title: cleaned };
+}
+
+function duplicateMiniCmdTab(tabId = '') {
+  const src = (tabId && terminalTabs.find((t) => t.id === tabId)) || getActiveTerminalTab();
+  if (!src) return createMiniCmdTab({ shellType: 'agy', newSession: true });
+  return createMiniCmdTab({
+    cwd: src.cwd,
+    shellType: src.shellType || 'agy',
+    newSession: true,
+  });
+}
+
+async function closeOtherMiniCmdTabs(keepTabId) {
+  if (!terminalTabs.some((t) => t.id === keepTabId)) return { ok: false };
+  const toClose = terminalTabs.filter((t) => t.id !== keepTabId).map((t) => t.id);
+  for (const tid of toClose) {
+    if (miniCmd) await miniCmd.closeTab(tid).catch(() => {});
+  }
+  terminalTabs = terminalTabs.filter((t) => t.id === keepTabId);
+  if (activeTerminalTabId !== keepTabId) {
+    await switchMiniCmdTab(keepTabId);
+  } else {
+    emitBubbleState();
+  }
+  return { ok: true, remaining: terminalTabs.length };
+}
+
+function makeTerminalTabEntry({ cwd, title = '', id = '', shellType = 'agy' } = {}) {
   const seq = nextTerminalTabSeq++;
+  const safeShell = ['agy', 'powershell', 'cmd'].includes(shellType) ? shellType : 'agy';
   return {
     id: id || `tab-${seq}`,
     seq,
+    shellType: safeShell,
     title: typeof title === 'string' ? title : '',
     cwd: cwd && fs.existsSync(cwd) ? cwd : getMiniCmdCwd(),
-    autoYes: Boolean(config.miniCmdAutoYes),
-    remoteControl: Boolean(config.miniCmdRemoteControl),
-    agyMode: (config && config.miniCmdAgyMode) || '',
-    agyEffort: (config && config.miniCmdAgyEffort) || '',
+    autoYes: safeShell === 'agy' ? Boolean(config.miniCmdAutoYes) : false,
+    remoteControl: safeShell === 'agy' ? Boolean(config.miniCmdRemoteControl) : false,
+    agyMode: safeShell === 'agy' ? ((config && config.miniCmdAgyMode) || '') : '',
+    agyEffort: safeShell === 'agy' ? ((config && config.miniCmdAgyEffort) || '') : '',
     conversationId: '',
     awaitingNewConversation: false,
     loading: false,
@@ -881,7 +928,7 @@ function makeTerminalTabEntry({ cwd, title = '', id = '' } = {}) {
   };
 }
 
-async function createMiniCmdTab({ cwd = null, newSession = true, resume = false, conversationId = '', title = '' } = {}) {
+async function createMiniCmdTab({ cwd = null, shellType = 'agy', newSession = true, resume = false, conversationId = '', title = '' } = {}) {
   if (terminalTabs.length >= MAX_MINI_CMD_TABS) {
     emitMascotEvent({ type: 'info', text: `Maksimal ${MAX_MINI_CMD_TABS} tab Mini CMD.` });
     return { ok: false, error: `Maksimal ${MAX_MINI_CMD_TABS} tab.` };
@@ -889,20 +936,22 @@ async function createMiniCmdTab({ cwd = null, newSession = true, resume = false,
   if (terminalSearchOpen) {
     terminalSearchOpen = false;
   }
+  const safeShell = ['agy', 'powershell', 'cmd'].includes(shellType) ? shellType : 'agy';
   const activeTab = getActiveTerminalTab();
   const targetCwd = (cwd && fs.existsSync(cwd))
     ? cwd
     : ((activeTab && activeTab.cwd && fs.existsSync(activeTab.cwd)) ? activeTab.cwd : getMiniCmdCwd());
-  const tab = makeTerminalTabEntry({ cwd: targetCwd, title });
+  const tab = makeTerminalTabEntry({ cwd: targetCwd, title, shellType: safeShell });
   terminalTabs.push(tab);
   activeTerminalTabId = tab.id;
   return openMiniCmdMode({
     tabId: tab.id,
+    shellType: safeShell,
     restart: true,
     cwd: targetCwd,
-    newSession,
-    resume,
-    conversationId,
+    newSession: safeShell === 'agy' ? newSession : false,
+    resume: safeShell === 'agy' ? resume : false,
+    conversationId: safeShell === 'agy' ? conversationId : '',
   });
 }
 
@@ -1067,6 +1116,7 @@ function toggleMiniCmdFullscreen(forceState) {
 
 async function openMiniCmdMode({
   tabId = '',
+  shellType = '',
   restart = false,
   cwd = null,
   autoYes = null,
@@ -1105,25 +1155,34 @@ async function openMiniCmdMode({
     targetTab = makeTerminalTabEntry({
       cwd: (cwd && fs.existsSync(cwd)) ? cwd : getMiniCmdCwd(),
       id: tabId || '',
+      shellType: ['agy', 'powershell', 'cmd'].includes(shellType) ? shellType : 'agy',
     });
     terminalTabs.push(targetTab);
   }
   activeTerminalTabId = targetTab.id;
 
+  const resolvedShellType = ['agy', 'powershell', 'cmd'].includes(shellType)
+    ? shellType
+    : (targetTab.shellType || 'agy');
+  const isAgyTab = resolvedShellType === 'agy';
+
   const activeCwd = (cwd && fs.existsSync(cwd))
     ? cwd
     : ((targetTab.cwd && fs.existsSync(targetTab.cwd)) ? targetTab.cwd : getMiniCmdCwd());
   recordRecentCwd(activeCwd);
-  const activeAutoYes = typeof autoYes === 'boolean' ? autoYes : Boolean(config.miniCmdAutoYes);
-  const activeRemoteControl = typeof remoteControl === 'boolean' ? remoteControl : Boolean(config.miniCmdRemoteControl);
-  const activeAgyMode = (config && config.miniCmdAgyMode) || '';
-  const activeAgyEffort = (config && config.miniCmdAgyEffort) || '';
+  const activeAutoYes = isAgyTab ? (typeof autoYes === 'boolean' ? autoYes : Boolean(config.miniCmdAutoYes)) : false;
+  const activeRemoteControl = isAgyTab ? (typeof remoteControl === 'boolean' ? remoteControl : Boolean(config.miniCmdRemoteControl)) : false;
+  const activeAgyMode = isAgyTab ? ((config && config.miniCmdAgyMode) || '') : '';
+  const activeAgyEffort = isAgyTab ? ((config && config.miniCmdAgyEffort) || '') : '';
   const { theme } = getActiveThemeInfo();
   const existingCtrlTab = ctrl.tabs.get(targetTab.id);
 
   let resumeConversationId = '';
   let shouldContinueLast = false;
-  if (newSession) {
+  if (!isAgyTab) {
+    targetTab.awaitingNewConversation = false;
+    awaitingNewConversation = false;
+  } else if (newSession) {
     // Only clear persisted last session when resetting the sole existing tab; parallel new tabs must preserve it.
     if (existingCtrlTab || terminalTabs.length <= 1) {
       clearActiveConversation(activeCwd);
@@ -1173,18 +1232,19 @@ async function openMiniCmdMode({
   const willSpawnFreshProcess =
     !existingCtrlTab ||
     shouldRestart ||
+    existingCtrlTab.shellType !== resolvedShellType ||
     existingCtrlTab.cwd !== activeCwd ||
     existingCtrlTab.autoYes !== activeAutoYes ||
     existingCtrlTab.remoteControl !== activeRemoteControl ||
     existingCtrlTab.agyMode !== activeAgyMode ||
     existingCtrlTab.agyEffort !== activeAgyEffort;
-  if (newSession) {
+  if (isAgyTab && newSession) {
     latestTokenUsage = null;
-  } else if (resumeConversationId && watcher) {
+  } else if (isAgyTab && resumeConversationId && watcher) {
     latestTokenUsage = watcher.getConversationUsage(resumeConversationId) || latestTokenUsage;
-  } else if (shouldContinueLast && watcher) {
+  } else if (isAgyTab && shouldContinueLast && watcher) {
     latestTokenUsage = watcher.getConversationUsage(watcher.getLatestConversationId()) || latestTokenUsage;
-  } else if (willSpawnFreshProcess) {
+  } else if (isAgyTab && willSpawnFreshProcess) {
     latestTokenUsage = null;
   }
 
@@ -1192,6 +1252,7 @@ async function openMiniCmdMode({
     terminalSearchOpen = false;
   }
 
+  targetTab.shellType = resolvedShellType;
   targetTab.cwd = activeCwd;
   targetTab.autoYes = activeAutoYes;
   targetTab.remoteControl = activeRemoteControl;
@@ -1208,12 +1269,13 @@ async function openMiniCmdMode({
   refreshGitChanges({ forceEmit: true });
   refreshTrayMenu();
 
-  const resolvedAgy = resolveAgyBinary(config);
+  const resolvedAgy = isAgyTab ? resolveAgyBinary(config) : { path: '' };
   let res;
   try {
     res = await ctrl.open({
       tabId: targetTab.id,
       activate: true,
+      shellType: resolvedShellType,
       cwd: activeCwd,
       agyPath: resolvedAgy.path,
       rect: dipToPhysicalRect(cmdDipRect),
@@ -2137,7 +2199,7 @@ async function startQuickSnip(defaultMode = 'ocr') {
       if (snipWin && !snipWin.isDestroyed()) {
         snipWin.webContents.send('snip:init', {
           theme,
-          defaultMode: ['ocr', 'ocr-note', 'image'].includes(defaultMode) ? defaultMode : 'ocr',
+          defaultMode: ['ocr', 'ocr-note', 'ocr-cmd', 'image', 'image-cmd'].includes(defaultMode) ? defaultMode : 'ocr',
           imageUrl: toMikuAssetUrl(fullPath),
           imageWidth: cap.width,
           imageHeight: cap.height,
@@ -2159,6 +2221,43 @@ async function startQuickSnip(defaultMode = 'ocr') {
   } finally {
     snipStarting = false;
   }
+}
+
+function savePersistentSnipImage(srcPath) {
+  const dir = path.join(app.getPath('userData'), 'snips');
+  fs.mkdirSync(dir, { recursive: true });
+  const destPath = path.join(dir, `snip-${Date.now()}.png`);
+  fs.copyFileSync(srcPath, destPath);
+  try {
+    const files = fs.readdirSync(dir)
+      .filter((f) => /^snip-\d+\.png$/.test(f))
+      .sort();
+    if (files.length > 30) {
+      for (const old of files.slice(0, files.length - 30)) {
+        try { fs.unlinkSync(path.join(dir, old)); } catch (_) {}
+      }
+    }
+  } catch (_) {}
+  return destPath;
+}
+
+async function sendDroppedFilesToMiniCmd(filePaths) {
+  const formatted = formatDroppedPathsForTerminal(filePaths);
+  if (!formatted) return { ok: false, count: 0 };
+  if (!terminalMode) await openMiniCmdMode();
+  if (!miniCmd || !miniCmd.hasSession) return { ok: false, count: 0 };
+  syncTerminalBounds({ focus: true });
+  const res = await miniCmd.sendText(formatted, { submit: false });
+  return { ok: Boolean(res && res.ok), count: Array.isArray(filePaths) ? filePaths.filter((p) => typeof p === 'string' && p.trim()).length : 0 };
+}
+
+async function sendOcrTextToMiniCmd(rawText) {
+  const normalized = normalizeOcrTextForTerminal(rawText);
+  if (!normalized) return { ok: false };
+  if (!terminalMode) await openMiniCmdMode();
+  if (!miniCmd || !miniCmd.hasSession) return { ok: false };
+  syncTerminalBounds({ focus: true });
+  return miniCmd.sendText(normalized, { submit: false });
 }
 
 async function handleSnipSubmit(sel) {
@@ -2185,6 +2284,7 @@ async function handleSnipSubmit(sel) {
   const cropPath = path.join(os.tmpdir(), `miku-snip-crop-${Date.now()}.png`);
 
   try {
+    const isImageMode = mode === 'image' || mode === 'image-cmd';
     const res = await cropAndOcr({
       sourcePath: sess.fullPath,
       x: cropX,
@@ -2192,7 +2292,7 @@ async function handleSnipSubmit(sel) {
       width: cropW,
       height: cropH,
       outCropPath: cropPath,
-      doOcr: mode !== 'image',
+      doOcr: !isImageMode,
     });
 
     if (!res || !res.ok) {
@@ -2200,11 +2300,25 @@ async function handleSnipSubmit(sel) {
       return;
     }
 
-    if (mode === 'image') {
+    if (isImageMode) {
       const img = nativeImage.createFromPath(res.cropPath);
       if (!img.isEmpty()) {
         clipboard.writeImage(img);
-        emitMascotEvent({ type: 'celebrate', text: `📷 Screenshot (${res.width}×${res.height}) disalin!` });
+        if (mode === 'image-cmd') {
+          try {
+            const savedPath = savePersistentSnipImage(res.cropPath);
+            if (!terminalMode) await openMiniCmdMode();
+            else syncTerminalBounds({ focus: true });
+            if (miniCmd && miniCmd.hasSession) {
+              await miniCmd.sendText(formatDroppedPathsForTerminal([savedPath]), { submit: false });
+            }
+            emitMascotEvent({ type: 'celebrate', text: '📎 Screenshot masuk ke Terminal!' });
+          } catch (err) {
+            emitMascotEvent({ type: 'idle-nudge', text: `Gagal kirim gambar: ${err.message}` });
+          }
+        } else {
+          emitMascotEvent({ type: 'celebrate', text: `📷 Screenshot (${res.width}×${res.height}) disalin!` });
+        }
       }
       return;
     }
@@ -2231,11 +2345,17 @@ async function handleSnipSubmit(sel) {
       }
     }
 
+    if (mode === 'ocr-cmd') {
+      await sendOcrTextToMiniCmd(cleanText);
+    }
+
     const oneLine = cleanText.replace(/\s+/g, ' ');
     const snippet = oneLine.length > 38 ? oneLine.slice(0, 36) + '…' : oneLine;
-    const msg = mode === 'ocr-note'
-      ? `📝 OCR disalin & masuk Note: "${snippet}"`
-      : `🔍 OCR disalin: "${snippet}"`;
+    const msg = mode === 'ocr-cmd'
+      ? `⌨ OCR masuk ke Terminal: "${snippet}"`
+      : mode === 'ocr-note'
+        ? `📝 OCR disalin & masuk Note: "${snippet}"`
+        : `🔍 OCR disalin: "${snippet}"`;
     emitMascotEvent({ type: 'celebrate', text: msg });
   } finally {
     try { if (sess.fullPath && fs.existsSync(sess.fullPath)) fs.unlinkSync(sess.fullPath); } catch (_) {}
@@ -3146,6 +3266,96 @@ function showSessionsMenu(parentWin = null) {
   Menu.buildFromTemplate(template).popup({ window: win });
 }
 
+function showNewTabMenu(parentWin = null) {
+  const win = parentWin || (bubbleWin && !bubbleWin.isDestroyed() ? bubbleWin : mascotWin);
+  if (!win || win.isDestroyed()) return;
+  const canAdd = terminalTabs.length < MAX_MINI_CMD_TABS;
+  const template = [
+    {
+      label: '✦ Tab AGY Baru (Ctrl+Shift+T)',
+      enabled: canAdd,
+      click: () => createMiniCmdTab({ shellType: 'agy', newSession: true }),
+    },
+    {
+      label: '❯_ Tab PowerShell Baru',
+      enabled: canAdd,
+      click: () => createMiniCmdTab({ shellType: 'powershell', newSession: true }),
+    },
+    {
+      label: '>_ Tab CMD Baru',
+      enabled: canAdd,
+      click: () => createMiniCmdTab({ shellType: 'cmd', newSession: true }),
+    },
+    { type: 'separator' },
+    {
+      label: 'Buka Folder di Tab Baru...',
+      enabled: canAdd,
+      click: async () => {
+        const res = await dialog.showOpenDialog(win, {
+          title: 'Pilih Folder untuk Tab Mini CMD Baru',
+          defaultPath: getMiniCmdCwd(),
+          properties: ['openDirectory'],
+        });
+        if (!res.canceled && res.filePaths[0]) {
+          await createMiniCmdTab({ cwd: res.filePaths[0], shellType: 'agy', newSession: true });
+        }
+      },
+    },
+  ];
+  Menu.buildFromTemplate(template).popup({ window: win });
+}
+
+function showTabContextMenu(parentWin = null, tabId = '') {
+  const win = parentWin || (bubbleWin && !bubbleWin.isDestroyed() ? bubbleWin : mascotWin);
+  if (!win || win.isDestroyed()) return;
+  const target = (tabId && terminalTabs.find((t) => t.id === tabId)) || getActiveTerminalTab();
+  if (!target) return;
+  const canAdd = terminalTabs.length < MAX_MINI_CMD_TABS;
+  const template = [
+    {
+      label: 'Ganti Nama Tab',
+      click: () => {
+        if (bubbleWin && !bubbleWin.isDestroyed()) {
+          bubbleWin.focus();
+          bubbleWin.webContents.send('bubble:tab-rename', target.id);
+        }
+      },
+    },
+    {
+      label: 'Duplikat Tab',
+      enabled: canAdd,
+      click: () => duplicateMiniCmdTab(target.id),
+    },
+    { type: 'separator' },
+    {
+      label: '✦ Tab AGY Baru',
+      enabled: canAdd,
+      click: () => createMiniCmdTab({ shellType: 'agy', newSession: true }),
+    },
+    {
+      label: '❯_ Tab PowerShell Baru',
+      enabled: canAdd,
+      click: () => createMiniCmdTab({ shellType: 'powershell', newSession: true }),
+    },
+    {
+      label: '>_ Tab CMD Baru',
+      enabled: canAdd,
+      click: () => createMiniCmdTab({ shellType: 'cmd', newSession: true }),
+    },
+    { type: 'separator' },
+    {
+      label: 'Tutup Tab Ini (Ctrl+Shift+W)',
+      click: () => closeMiniCmdTab(target.id),
+    },
+    {
+      label: 'Tutup Tab Lainnya',
+      enabled: terminalTabs.length > 1,
+      click: () => closeOtherMiniCmdTabs(target.id),
+    },
+  ];
+  Menu.buildFromTemplate(template).popup({ window: win });
+}
+
 function showToolsMenu(parentWin = null) {
   const win = parentWin || (bubbleWin && !bubbleWin.isDestroyed() ? bubbleWin : mascotWin);
   if (!win || win.isDestroyed()) return;
@@ -3174,6 +3384,25 @@ function showToolsMenu(parentWin = null) {
       label: 'Tab Baru (Ctrl+Shift+T)',
       enabled: terminalTabs.length < MAX_MINI_CMD_TABS,
       click: () => createMiniCmdTab({ newSession: true }),
+    },
+    {
+      label: 'Tab PowerShell Baru',
+      enabled: terminalTabs.length < MAX_MINI_CMD_TABS,
+      click: () => createMiniCmdTab({ shellType: 'powershell', newSession: true }),
+    },
+    {
+      label: 'Tab CMD Baru',
+      enabled: terminalTabs.length < MAX_MINI_CMD_TABS,
+      click: () => createMiniCmdTab({ shellType: 'cmd', newSession: true }),
+    },
+    { type: 'separator' },
+    {
+      label: 'Quick Snip OCR → Terminal',
+      click: () => startQuickSnip('ocr-cmd'),
+    },
+    {
+      label: 'Quick Snip Gambar → Terminal',
+      click: () => startQuickSnip('image-cmd'),
     },
     {
       label: 'Cari Teks di Terminal (Ctrl+F)',
@@ -3252,8 +3481,24 @@ function setupIPC() {
   ipcMain.handle('minicmd:open', (_, opts) => openMiniCmdMode(opts || {}));
   ipcMain.handle('minicmd:tab-new', (_, opts) => createMiniCmdTab(opts || {}));
   ipcMain.handle('minicmd:tab-switch', (_, tabId) => switchMiniCmdTab(String(tabId || '')));
+  ipcMain.handle('minicmd:tab-switch-index', (_, index) => switchMiniCmdTabByIndex(Number(index)));
+  ipcMain.handle('minicmd:tab-rename', (_, payload) => {
+    const tabId = payload && typeof payload.tabId === 'string' ? payload.tabId : '';
+    const title = payload && typeof payload.title === 'string' ? payload.title : '';
+    return renameMiniCmdTab(tabId, title);
+  });
   ipcMain.handle('minicmd:tab-close', (_, tabId) => closeMiniCmdTab(String(tabId || '')));
   ipcMain.handle('minicmd:tab-cycle', (_, delta) => cycleMiniCmdTab(Number(delta) || 1));
+  ipcMain.on('minicmd:show-new-tab-menu', (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    showNewTabMenu(win);
+  });
+  ipcMain.on('minicmd:show-tab-menu', (e, tabId) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    showTabContextMenu(win, String(tabId || ''));
+  });
+  ipcMain.handle('minicmd:drop-files', (_, paths) => sendDroppedFilesToMiniCmd(paths));
+  ipcMain.handle('minicmd:send-ocr', (_, text) => sendOcrTextToMiniCmd(text));
   ipcMain.handle('minicmd:pick-cwd', () => pickMiniCmdCwdDialog());
   ipcMain.on('minicmd:show-cwd-menu', (e) => {
     const win = BrowserWindow.fromWebContents(e.sender);

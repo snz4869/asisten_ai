@@ -1247,6 +1247,7 @@
             <div style="display:flex;gap:5px;">
               <button id="btn-ocr-copy" class="btn btn-sm" type="button">📋 Salin</button>
               <button id="btn-ocr-to-note" class="btn btn-sm" type="button">📝 Ke Note</button>
+              <button id="btn-ocr-to-cmd" class="btn btn-sm" type="button">⌨ Ke Terminal</button>
             </div>
           </div>
         </div>
@@ -2313,6 +2314,12 @@
       if (!txt) return;
       await window.mikuAPI.workflowSendOcrToNote({ scope: noteScope, text: txt });
       wfMsg.textContent = '✓ Ditambahkan ke Quick Note';
+    });
+    document.getElementById('btn-ocr-to-cmd').addEventListener('click', async () => {
+      const txt = (ocrPreview.value || '').trim();
+      if (!txt) return;
+      await window.mikuAPI.sendOcrToMiniCmd(txt);
+      wfMsg.textContent = '✓ Teks OCR dikirim ke Mini CMD';
     });
     btnTogglePrivacy.addEventListener('click', () => {
       window.mikuAPI.workflowTogglePrivacy();

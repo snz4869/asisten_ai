@@ -246,6 +246,81 @@
       opacity: 0.35;
       cursor: default;
     }
+    .tab-shell-badge {
+      font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+      font-size: 9px;
+      font-weight: 800;
+      padding: 0 4px;
+      border-radius: 3px;
+      line-height: 14px;
+      flex-shrink: 0;
+      letter-spacing: 0.2px;
+    }
+    .tab-shell-badge.ps {
+      background: rgba(56, 189, 248, 0.2);
+      color: #7DD3FC;
+    }
+    .tab-shell-badge.cmd {
+      background: rgba(248, 201, 119, 0.2);
+      color: #FCD34D;
+    }
+    .tab-rename-input {
+      flex: 1 1 auto;
+      min-width: 48px;
+      max-width: 120px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 3px;
+      border: 1px solid var(--accent);
+      background: rgba(5, 8, 20, 0.85);
+      color: var(--text-main);
+      font: inherit;
+      font-size: 11px;
+      outline: none;
+    }
+    .tab-new-menu-btn {
+      width: 16px;
+      height: 22px;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-dim);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: all 0.14s ease;
+    }
+    .tab-new-menu-btn:hover:not(:disabled) {
+      border-color: var(--border-subtle);
+      color: var(--accent);
+      background: var(--hover-bg);
+    }
+    .tab-new-menu-btn:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
+    .drop-overlay {
+      display: none;
+      position: fixed;
+      inset: 2px;
+      z-index: 60;
+      border-radius: 10px;
+      border: 2px dashed var(--accent);
+      background: rgba(11, 16, 36, 0.82);
+      color: var(--accent);
+      font-size: 12.5px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+    .header-card.drag-over .drop-overlay {
+      display: flex;
+    }
     .cmd-search-bar {
       display: none;
       height: 38px;
@@ -651,6 +726,9 @@
           <span class="hdr-sep" aria-hidden="true"></span>
 
           <div class="hdr-group icon-group">
+            <button id="btn-cmd-snip" type="button" class="icon-btn" aria-label="Snip OCR ke terminal" title="Quick Snip & OCR → Terminal (Ctrl+Shift+O)">
+              <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2v9h9M2 5h9v9"/></svg>
+            </button>
             <button id="btn-cmd-search" type="button" class="icon-btn" aria-label="Cari teks di terminal" title="Cari teks di terminal (Ctrl+F)">
               <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.5 13.5"/></svg>
             </button>
@@ -677,10 +755,14 @@
       </div>
       <div id="cmd-tab-bar" class="cmd-tab-bar" aria-label="Tab sesi terminal">
         <div id="cmd-tab-list" class="cmd-tab-list" role="tablist"></div>
-        <button id="btn-tab-new" type="button" class="tab-new-btn" aria-label="Tab baru" title="Tab Baru tanpa mengganggu sesi aktif (Ctrl+Shift+T)">
+        <button id="btn-tab-new" type="button" class="tab-new-btn" aria-label="Tab baru" title="Tab AGY Baru tanpa mengganggu sesi aktif (Ctrl+Shift+T)">
           <svg width="12.5" height="12.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
         </button>
+        <button id="btn-tab-new-menu" type="button" class="tab-new-menu-btn" aria-label="Pilih tipe tab baru" title="Tab AGY / PowerShell / CMD">
+          <svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5L6 7.5L9 4.5"/></svg>
+        </button>
       </div>
+      <div id="drop-overlay" class="drop-overlay">Lepas file di sini untuk memasukkan path ke terminal</div>
       <div id="cmd-search-bar" class="cmd-search-bar" role="search" aria-label="Pencarian teks terminal">
         <div class="search-input-wrap">
           <svg class="search-input-icon" width="12.5" height="12.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.5 13.5"/></svg>
@@ -722,12 +804,18 @@
     const chkCmdAutoYes = document.getElementById('chk-cmd-autoyes');
     const lblCmdRemote = document.getElementById('lbl-cmd-remote');
     const chkCmdRemote = document.getElementById('chk-cmd-remote');
+    const btnCmdSnip = document.getElementById('btn-cmd-snip');
     const btnCmdSearch = document.getElementById('btn-cmd-search');
     const btnCmdNew = document.getElementById('btn-cmd-new');
     const cmdTabList = document.getElementById('cmd-tab-list');
     const btnTabNew = document.getElementById('btn-tab-new');
+    const btnTabNewMenu = document.getElementById('btn-tab-new-menu');
     const btnCmdFullscreen = document.getElementById('btn-cmd-fullscreen');
     const btnClose = document.getElementById('btn-close');
+
+    let lastRenderedTabs = [];
+    let renamingTabId = '';
+    let dragDepth = 0;
     const searchInput = document.getElementById('search-input');
     const searchCount = document.getElementById('search-count');
     const btnSearchCase = document.getElementById('btn-search-case');
@@ -793,15 +881,22 @@
         ? `${changesCount} file berubah belum di-commit — Klik untuk lihat diff (Ctrl+Shift+G)`
         : 'Belum ada perubahan Git — Klik untuk buka panel Changes (Ctrl+Shift+G)';
 
-      chkCmdAutoYes.checked = isAutoYes;
-      chkCmdAutoYes.disabled = isLoading;
-      lblCmdAutoYes.classList.toggle('active', isAutoYes);
-      lblCmdAutoYes.classList.toggle('disabled', isLoading);
+      const isAgyTab = !data.shellType || data.shellType === 'agy';
+      chkCmdAutoYes.checked = isAgyTab && isAutoYes;
+      chkCmdAutoYes.disabled = isLoading || !isAgyTab;
+      lblCmdAutoYes.classList.toggle('active', isAgyTab && isAutoYes);
+      lblCmdAutoYes.classList.toggle('disabled', isLoading || !isAgyTab);
+      lblCmdAutoYes.title = isAgyTab
+        ? 'Auto Yes: jalankan AGY dengan --dangerously-skip-permissions (tetap melanjutkan chat terakhir)'
+        : 'Auto Yes hanya berlaku untuk tab AGY';
 
-      chkCmdRemote.checked = isRemoteControl;
-      chkCmdRemote.disabled = isLoading;
-      lblCmdRemote.classList.toggle('active', isRemoteControl);
-      lblCmdRemote.classList.toggle('disabled', isLoading);
+      chkCmdRemote.checked = isAgyTab && isRemoteControl;
+      chkCmdRemote.disabled = isLoading || !isAgyTab;
+      lblCmdRemote.classList.toggle('active', isAgyTab && isRemoteControl);
+      lblCmdRemote.classList.toggle('disabled', isLoading || !isAgyTab);
+      lblCmdRemote.title = isAgyTab
+        ? 'Remote Control: jalankan AGY dengan --remote-control (tetap melanjutkan chat terakhir)'
+        : 'Remote Control hanya berlaku untuk tab AGY';
 
       btnCmdFullscreen.innerHTML = isFullscreen ? ICON_RESTORE : ICON_FULLSCREEN;
       btnCmdFullscreen.title = isFullscreen ? 'Keluar Fullscreen (F11 / Esc)' : 'Fullscreen Mini CMD (F11)';
@@ -810,7 +905,18 @@
       const canAddTab = data.canAddTab !== false;
       btnCmdNew.disabled = !canAddTab;
       btnTabNew.disabled = !canAddTab;
-      renderTabs(tabs);
+      btnTabNewMenu.disabled = !canAddTab;
+      lastRenderedTabs = tabs;
+      if (!renamingTabId) {
+        renderTabs(tabs);
+      }
+    }
+
+    function startInlineRename(tabId) {
+      const targetTab = lastRenderedTabs.find((t) => t.id === tabId);
+      if (!targetTab) return;
+      renamingTabId = tabId;
+      renderTabs(lastRenderedTabs);
     }
 
     function renderTabs(tabs) {
@@ -820,16 +926,60 @@
         el.className = 'cmd-tab-item' + (tab.active ? ' active' : '') + (tab.loading ? ' loading' : '');
         el.setAttribute('role', 'tab');
         el.setAttribute('aria-selected', String(Boolean(tab.active)));
-        el.title = `${tab.cwd || tab.label}\nKlik untuk pindah tab • Tengah-klik untuk tutup`;
+        const shellHint = tab.shellType === 'powershell' ? ' [PowerShell]' : (tab.shellType === 'cmd' ? ' [CMD]' : '');
+        el.title = `${tab.cwd || tab.label}${shellHint}\nKlik untuk pindah • Dobel-klik rename • Klik kanan menu • Tengah-klik tutup`;
 
         const dot = document.createElement('span');
         dot.className = 'tab-dot';
         el.appendChild(dot);
 
-        const label = document.createElement('span');
-        label.className = 'tab-label';
-        label.textContent = tab.label || tab.cwdName || 'Terminal';
-        el.appendChild(label);
+        if (tab.shellType === 'powershell' || tab.shellType === 'cmd') {
+          const badge = document.createElement('span');
+          badge.className = 'tab-shell-badge ' + (tab.shellType === 'powershell' ? 'ps' : 'cmd');
+          badge.textContent = tab.shellType === 'powershell' ? 'PS' : 'CMD';
+          el.appendChild(badge);
+        }
+
+        if (renamingTabId === tab.id) {
+          const inp = document.createElement('input');
+          inp.type = 'text';
+          inp.className = 'tab-rename-input';
+          inp.maxLength = 40;
+          inp.value = tab.label || tab.cwdName || '';
+          let done = false;
+          const finish = async (save) => {
+            if (done) return;
+            done = true;
+            const nextVal = inp.value.trim();
+            renamingTabId = '';
+            if (save) {
+              await window.mikuAPI.renameMiniCmdTab(tab.id, nextVal);
+            } else {
+              renderTabs(lastRenderedTabs);
+            }
+          };
+          inp.addEventListener('click', (e) => e.stopPropagation());
+          inp.addEventListener('dblclick', (e) => e.stopPropagation());
+          inp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              e.stopPropagation();
+              finish(true);
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              finish(false);
+            }
+          });
+          inp.addEventListener('blur', () => finish(true));
+          el.appendChild(inp);
+          setTimeout(() => { inp.focus(); inp.select(); }, 0);
+        } else {
+          const label = document.createElement('span');
+          label.className = 'tab-label';
+          label.textContent = tab.label || tab.cwdName || 'Terminal';
+          el.appendChild(label);
+        }
 
         if (tabs.length > 1 || !tab.active) {
           const closeBtn = document.createElement('button');
@@ -846,9 +996,20 @@
         }
 
         el.addEventListener('click', () => {
+          if (renamingTabId === tab.id) return;
           if (!tab.active) {
             window.mikuAPI.switchMiniCmdTab(tab.id);
           }
+        });
+        el.addEventListener('dblclick', (e) => {
+          if (e.target.closest('button, input')) return;
+          e.stopPropagation();
+          startInlineRename(tab.id);
+        });
+        el.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          window.mikuAPI.showTabContextMenu(tab.id);
         });
         el.addEventListener('auxclick', (e) => {
           if (e.button === 1) {
@@ -1041,12 +1202,25 @@
       closeSearch();
     });
 
+    btnCmdSnip.addEventListener('click', () => {
+      window.mikuAPI.startSnip('ocr-cmd');
+    });
+
     btnCmdNew.addEventListener('click', () => {
       window.mikuAPI.newMiniCmdTab({ newSession: true });
     });
 
     btnTabNew.addEventListener('click', () => {
       window.mikuAPI.newMiniCmdTab({ newSession: true });
+    });
+
+    btnTabNew.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      window.mikuAPI.showNewTabMenu();
+    });
+
+    btnTabNewMenu.addEventListener('click', () => {
+      window.mikuAPI.showNewTabMenu();
     });
 
     btnCmdFullscreen.addEventListener('click', () => {
@@ -1093,7 +1267,40 @@
       window.mikuAPI.showToolsMenu();
     });
 
+    window.addEventListener('dragenter', (e) => {
+      if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+        e.preventDefault();
+        dragDepth++;
+        card.classList.add('drag-over');
+      }
+    });
+    window.addEventListener('dragover', (e) => {
+      if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      }
+    });
+    window.addEventListener('dragleave', () => {
+      if (dragDepth > 0) dragDepth--;
+      if (dragDepth === 0) card.classList.remove('drag-over');
+    });
+    window.addEventListener('drop', (e) => {
+      dragDepth = 0;
+      card.classList.remove('drag-over');
+      if (!e.dataTransfer || !e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+      e.preventDefault();
+      const paths = window.mikuAPI.getDroppedFilePaths(e.dataTransfer.files);
+      if (paths.length > 0) {
+        window.mikuAPI.dropFilesToMiniCmd(paths);
+      }
+    });
+
     window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key >= '1' && e.key <= '8') {
+        e.preventDefault();
+        window.mikuAPI.switchMiniCmdTabIndex(Number(e.key) - 1);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 't' || e.key === 'T')) {
         e.preventDefault();
         window.mikuAPI.newMiniCmdTab({ newSession: true });
@@ -1129,6 +1336,9 @@
         return;
       }
       if (e.key === 'Escape') {
+        if (renamingTabId) {
+          return;
+        }
         if (card.classList.contains('search-open')) {
           e.preventDefault();
           closeSearch();
@@ -1140,6 +1350,7 @@
       }
     });
 
+    window.mikuAPI.onBubbleTabRename((tabId) => startInlineRename(tabId));
     window.mikuAPI.onBubbleSearchFocus(() => focusSearchInput());
     window.mikuAPI.onBubbleUpdate((payload) => renderPayload(payload));
     window.mikuAPI.getBubbleData().then((payload) => renderPayload(payload));

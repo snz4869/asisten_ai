@@ -472,6 +472,58 @@ public class MikuWin32 {
     return found;
   }
 
+  [StructLayout(LayoutKind.Explicit, CharSet = CharSet.Unicode)]
+  public struct KEY_EVENT_RECORD {
+    [FieldOffset(0)] public bool bKeyDown;
+    [FieldOffset(4)] public ushort wRepeatCount;
+    [FieldOffset(6)] public ushort wVirtualKeyCode;
+    [FieldOffset(8)] public ushort wVirtualScanCode;
+    [FieldOffset(10)] public char UnicodeChar;
+    [FieldOffset(12)] public uint dwControlKeyState;
+  }
+  [StructLayout(LayoutKind.Explicit)]
+  public struct INPUT_RECORD {
+    [FieldOffset(0)] public ushort EventType;
+    [FieldOffset(4)] public KEY_EVENT_RECORD KeyEvent;
+  }
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  public static extern bool WriteConsoleInput(IntPtr hConsoleInput, INPUT_RECORD[] lpBuffer, uint nLength, out uint lpNumberOfEventsWritten);
+
+  public static bool WriteTextToConsoleInput(uint pid, string text, bool submit) {
+    if (pid == 0) return false;
+    FreeConsole();
+    if (!AttachConsole(pid)) return false;
+    try {
+      IntPtr hIn = CreateFile("CONIN$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+      if (hIn == new IntPtr(-1)) return false;
+      try {
+        var recs = new List<INPUT_RECORD>();
+        if (!string.IsNullOrEmpty(text)) {
+          foreach (char ch in text) {
+            if (ch == '\\r') continue;
+            char c = ch == '\\n' ? '\\r' : ch;
+            ushort vk = c == '\\r' ? (ushort)0x0D : (ushort)0;
+            recs.Add(new INPUT_RECORD { EventType = 1, KeyEvent = new KEY_EVENT_RECORD { bKeyDown = true, wRepeatCount = 1, wVirtualKeyCode = vk, UnicodeChar = c } });
+            recs.Add(new INPUT_RECORD { EventType = 1, KeyEvent = new KEY_EVENT_RECORD { bKeyDown = false, wRepeatCount = 1, wVirtualKeyCode = vk, UnicodeChar = c } });
+          }
+        }
+        if (submit) {
+          recs.Add(new INPUT_RECORD { EventType = 1, KeyEvent = new KEY_EVENT_RECORD { bKeyDown = true, wRepeatCount = 1, wVirtualKeyCode = 0x0D, UnicodeChar = '\\r' } });
+          recs.Add(new INPUT_RECORD { EventType = 1, KeyEvent = new KEY_EVENT_RECORD { bKeyDown = false, wRepeatCount = 1, wVirtualKeyCode = 0x0D, UnicodeChar = '\\r' } });
+        }
+        if (recs.Count == 0) return true;
+        const int chunkSize = 128;
+        for (int offset = 0; offset < recs.Count; offset += chunkSize) {
+          int count = Math.Min(chunkSize, recs.Count - offset);
+          var chunk = recs.GetRange(offset, count).ToArray();
+          uint written = 0;
+          if (!WriteConsoleInput(hIn, chunk, (uint)count, out written)) return false;
+        }
+        return true;
+      } finally { CloseHandle(hIn); }
+    } finally { FreeConsole(); }
+  }
+
   public static bool SendTextToConsole(IntPtr hWnd, string text, bool submit) {
     if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
     const uint WM_CHAR = 0x0102;
@@ -537,6 +589,7 @@ public class MikuPasteBridge {
   const int HOTKEY_CLOSE_TAB_ID = 0x4D57;
   const int HOTKEY_NEXT_TAB_ID = 0x4D09;
   const int HOTKEY_PREV_TAB_ID = 0x4D0A;
+  const int HOTKEY_TAB_1_ID = 0x4D31;
   const uint MOD_CONTROL = 0x0002;
   const uint MOD_SHIFT = 0x0004;
   const uint MOD_NOREPEAT = 0x4000;
@@ -545,6 +598,7 @@ public class MikuPasteBridge {
   const uint VK_T = 0x54;
   const uint VK_W = 0x57;
   const uint VK_TAB = 0x09;
+  const uint VK_1 = 0x31;
   const uint WM_HOTKEY = 0x0312;
   const uint WM_QUIT = 0x0012;
   const uint WM_APP_SYNC = 0x8001;
@@ -563,6 +617,7 @@ public class MikuPasteBridge {
   static bool _closeTabReg = false;
   static bool _nextTabReg = false;
   static bool _prevTabReg = false;
+  static readonly bool[] _tabNumReg = new bool[8];
   static WinEventDelegate _winEventCb = null;
 
   public static void SetTarget(IntPtr hWnd) {
@@ -600,6 +655,9 @@ public class MikuPasteBridge {
     if (_closeTabReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_CLOSE_TAB_ID); _closeTabReg = false; }
     if (_nextTabReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_NEXT_TAB_ID); _nextTabReg = false; }
     if (_prevTabReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_PREV_TAB_ID); _prevTabReg = false; }
+    for (int i = 0; i < 8; i++) {
+      if (_tabNumReg[i]) { UnregisterHotKey(IntPtr.Zero, HOTKEY_TAB_1_ID + i); _tabNumReg[i] = false; }
+    }
   }
 
   static void SyncHotkey() {
@@ -613,6 +671,9 @@ public class MikuPasteBridge {
       if (!_closeTabReg) _closeTabReg = RegisterHotKey(IntPtr.Zero, HOTKEY_CLOSE_TAB_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_W);
       if (!_nextTabReg) _nextTabReg = RegisterHotKey(IntPtr.Zero, HOTKEY_NEXT_TAB_ID, MOD_CONTROL | MOD_NOREPEAT, VK_TAB);
       if (!_prevTabReg) _prevTabReg = RegisterHotKey(IntPtr.Zero, HOTKEY_PREV_TAB_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_TAB);
+      for (int i = 0; i < 8; i++) {
+        if (!_tabNumReg[i]) _tabNumReg[i] = RegisterHotKey(IntPtr.Zero, HOTKEY_TAB_1_ID + i, MOD_CONTROL | MOD_NOREPEAT, VK_1 + (uint)i);
+      }
     } else {
       UnregisterAll();
     }
@@ -652,6 +713,9 @@ public class MikuPasteBridge {
             MikuWin32.WriteJsonLine("{\\\"event\\\":\\\"tab-shortcut\\\",\\\"action\\\":\\\"next\\\"}");
           } else if (hkId == HOTKEY_PREV_TAB_ID) {
             MikuWin32.WriteJsonLine("{\\\"event\\\":\\\"tab-shortcut\\\",\\\"action\\\":\\\"prev\\\"}");
+          } else if (hkId >= HOTKEY_TAB_1_ID && hkId < HOTKEY_TAB_1_ID + 8) {
+            int tabIdx = hkId - HOTKEY_TAB_1_ID;
+            MikuWin32.WriteJsonLine("{\\\"event\\\":\\\"tab-shortcut\\\",\\\"action\\\":\\\"index\\\",\\\"index\\\":" + tabIdx + "}");
           }
         } else {
           SyncHotkey();
@@ -894,7 +958,12 @@ while ($true) {
         $resumeFlag = ' --continue'
       }
 
-      $cmdArgs = if ($agy) {
+      $shellType = if ($cmd.shellType) { [string]$cmd.shellType } else { 'agy' }
+      $cmdArgs = if ($shellType -eq 'powershell') {
+        'powershell.exe -NoLogo -NoExit -Command "$Host.UI.RawUI.WindowTitle = ''' + $tag + '''"'
+      } elseif ($shellType -eq 'cmd') {
+        'cmd.exe /k "title ' + $tag + '"'
+      } elseif ($agy) {
         'cmd.exe /k "title ' + $tag + ' & call %MIKU_CMD_AGY_Q%' + $autoYesFlag + $remoteControlFlag + $modeFlag + $effortFlag + $resumeFlag + '"'
       } else {
         'cmd.exe /k "title ' + $tag + '"'
@@ -1080,7 +1149,13 @@ while ($true) {
       $sent = $false
       if ($alive) {
         [MikuWin32]::SetForegroundWindow($entry.hwnd) | Out-Null
-        $sent = [bool]([MikuWin32]::SendTextToConsole($entry.hwnd, [string]$cmd.text, [bool]$cmd.submit))
+        $apid = Get-TabAttachPid $entry
+        if ($apid -gt 0) {
+          $sent = [bool]([MikuWin32]::WriteTextToConsoleInput($apid, [string]$cmd.text, [bool]$cmd.submit))
+        }
+        if (-not $sent) {
+          $sent = [bool]([MikuWin32]::SendTextToConsole($entry.hwnd, [string]$cmd.text, [bool]$cmd.submit))
+        }
       }
       Send-Resp @{ id = $id; ok = $sent; alive = $alive }
     }
@@ -1214,6 +1289,7 @@ class MiniCmdController {
     this.remoteControl = false;
     this.agyMode = '';
     this.agyEffort = '';
+    this.shellType = 'agy';
     this.pollTimer = null;
     this.quickEditTimers = new Map();
   }
@@ -1228,6 +1304,7 @@ class MiniCmdController {
       this.remoteControl = Boolean(active.remoteControl);
       this.agyMode = active.agyMode || '';
       this.agyEffort = active.agyEffort || '';
+      this.shellType = active.shellType || 'agy';
     } else {
       this.activeTabId = '';
       this.cwd = '';
@@ -1235,6 +1312,7 @@ class MiniCmdController {
       this.remoteControl = false;
       this.agyMode = '';
       this.agyEffort = '';
+      this.shellType = 'agy';
     }
   }
 
@@ -1330,7 +1408,7 @@ class MiniCmdController {
             continue;
           }
           if (msg.event === 'tab-shortcut') {
-            this.onTabShortcut(String(msg.action || ''));
+            this.onTabShortcut(String(msg.action || ''), typeof msg.index === 'number' ? msg.index : -1);
             continue;
           }
           if (msg.id && this.pending.has(msg.id)) {
@@ -1432,6 +1510,7 @@ class MiniCmdController {
   async open({
     tabId = 'tab-1',
     activate = true,
+    shellType = 'agy',
     cwd,
     agyPath,
     rect,
@@ -1448,17 +1527,19 @@ class MiniCmdController {
   }) {
     const resolvedTabId = String(tabId || 'tab-1');
     const shouldActivate = activate !== false;
+    const resolvedShellType = ['agy', 'powershell', 'cmd'].includes(shellType) ? shellType : 'agy';
     const themeChanged = Boolean(theme && theme !== this.theme);
     this.theme = theme;
     const resolvedCwd = cwd && fs.existsSync(cwd) ? cwd : path.resolve(__dirname, '..');
-    const resolvedAutoYes = Boolean(autoYes);
-    const resolvedRemoteControl = Boolean(remoteControl);
-    const resolvedMode = ['auto', 'plan', 'accept-edits'].includes(agyMode) ? agyMode : '';
-    const resolvedEffort = ['low', 'medium', 'high', 'xhigh', 'max'].includes(agyEffort) ? agyEffort : '';
+    const resolvedAutoYes = resolvedShellType === 'agy' ? Boolean(autoYes) : false;
+    const resolvedRemoteControl = resolvedShellType === 'agy' ? Boolean(remoteControl) : false;
+    const resolvedMode = resolvedShellType === 'agy' && ['auto', 'plan', 'accept-edits'].includes(agyMode) ? agyMode : '';
+    const resolvedEffort = resolvedShellType === 'agy' && ['low', 'medium', 'high', 'xhigh', 'max'].includes(agyEffort) ? agyEffort : '';
     const existing = this.tabs.get(resolvedTabId);
     if (
       existing &&
       !restart &&
+      existing.shellType === resolvedShellType &&
       resolvedCwd === existing.cwd &&
       resolvedAutoYes === existing.autoYes &&
       resolvedRemoteControl === existing.remoteControl &&
@@ -1478,7 +1559,7 @@ class MiniCmdController {
       }
     }
 
-    const safeResumeId = typeof resumeConversationId === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(resumeConversationId.trim())
+    const safeResumeId = resolvedShellType === 'agy' && typeof resumeConversationId === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(resumeConversationId.trim())
       ? resumeConversationId.trim()
       : '';
     const tag = `MIKU_CMD_${crypto.randomBytes(4).toString('hex')}`;
@@ -1486,15 +1567,16 @@ class MiniCmdController {
       op: 'open',
       tabId: resolvedTabId,
       activate: shouldActivate,
+      shellType: resolvedShellType,
       tag,
       cwd: resolvedCwd,
-      agy: agyPath || '',
+      agy: resolvedShellType === 'agy' ? (agyPath || '') : '',
       autoYes: resolvedAutoYes,
       remoteControl: resolvedRemoteControl,
       agyMode: resolvedMode,
       agyEffort: resolvedEffort,
       resumeConversationId: safeResumeId,
-      continueLast: Boolean(!safeResumeId && continueLast),
+      continueLast: resolvedShellType === 'agy' && Boolean(!safeResumeId && continueLast),
       x: Math.round(rect.x),
       y: Math.round(rect.y),
       w: Math.round(rect.width),
@@ -1507,6 +1589,7 @@ class MiniCmdController {
     if (res.ok) {
       this.tabs.set(resolvedTabId, {
         id: resolvedTabId,
+        shellType: resolvedShellType,
         cwd: resolvedCwd,
         autoYes: resolvedAutoYes,
         remoteControl: resolvedRemoteControl,
@@ -1699,4 +1782,25 @@ class MiniCmdController {
   }
 }
 
-module.exports = { MiniCmdController };
+function formatDroppedPathsForTerminal(paths) {
+  if (!Array.isArray(paths)) return '';
+  const formatted = [];
+  for (const raw of paths) {
+    if (typeof raw !== 'string') continue;
+    const p = raw.trim();
+    if (!p) continue;
+    if (/[ \t&();'"`$#@,^!=%]/.test(p)) {
+      formatted.push(`"${p.replace(/"/g, '\\"')}"`);
+    } else {
+      formatted.push(p);
+    }
+  }
+  return formatted.length > 0 ? formatted.join(' ') + ' ' : '';
+}
+
+function normalizeOcrTextForTerminal(text) {
+  if (typeof text !== 'string') return '';
+  return text.trim().replace(/\r?\n+/g, ' ').replace(/[ \t]{2,}/g, ' ').trim();
+}
+
+module.exports = { MiniCmdController, formatDroppedPathsForTerminal, normalizeOcrTextForTerminal };

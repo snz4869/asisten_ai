@@ -148,7 +148,9 @@
   <div id="toolbar" class="toolbar">
     <button class="mode-btn active" data-mode="ocr" type="button">🔍 OCR Salin Teks</button>
     <button class="mode-btn" data-mode="ocr-note" type="button">📝 OCR + Quick Note</button>
+    <button class="mode-btn" data-mode="ocr-cmd" type="button">⌨ OCR → CMD</button>
     <button class="mode-btn" data-mode="image" type="button">📷 Salin Gambar</button>
+    <button class="mode-btn" data-mode="image-cmd" type="button">📎 Img → CMD</button>
     <span class="tb-sep"></span>
     <span class="tb-hint">Drag area layar • Esc batal</span>
     <button id="btn-cancel" class="cancel-btn" type="button">✕</button>
@@ -170,7 +172,7 @@
     let curRect = null;
 
     function setMode(next) {
-      if (!['ocr', 'ocr-note', 'image'].includes(next)) return;
+      if (!['ocr', 'ocr-note', 'ocr-cmd', 'image', 'image-cmd'].includes(next)) return;
       mode = next;
       document.querySelectorAll('.mode-btn').forEach((b) => {
         b.classList.toggle('active', b.dataset.mode === mode);
@@ -264,6 +266,8 @@
       else if (e.key === '1') setMode('ocr');
       else if (e.key === '2') setMode('ocr-note');
       else if (e.key === '3') setMode('image');
+      else if (e.key === '4') setMode('ocr-cmd');
+      else if (e.key === '5') setMode('image-cmd');
     });
 
     window.mikuAPI.onSnipInit((payload) => {
