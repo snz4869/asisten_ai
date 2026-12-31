@@ -635,6 +635,7 @@ class MeetingNotulenManager {
 
 module.exports = {
   MeetingNotulenManager,
+  buildWavHeader,
   detectPythonBinary,
   checkWhisperEnv,
 };

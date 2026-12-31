@@ -118,11 +118,12 @@
       border-bottom: 1px solid var(--border-subtle);
       user-select: none;
     }
-    .header-card.fullscreen:not(.search-open) .cmd-tab-bar {
+    .header-card.fullscreen:not(.search-open):not(.voice-open) .cmd-tab-bar {
       flex: 1;
       border-bottom: none;
     }
-    .header-card.fullscreen.search-open .cmd-tab-bar {
+    .header-card.fullscreen.search-open .cmd-tab-bar,
+    .header-card.fullscreen.voice-open .cmd-tab-bar {
       height: 30px;
       border-bottom: 1px solid var(--border-subtle);
     }
@@ -685,6 +686,153 @@
       color: #FFB3C6;
       background: rgba(255, 65, 110, 0.22);
     }
+    @keyframes voicePulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(255, 92, 122, 0.55); }
+      50% { box-shadow: 0 0 0 4px rgba(255, 92, 122, 0.08); }
+    }
+    .icon-btn.voice-recording {
+      border-color: #FF5C7A;
+      color: #FF9EB0;
+      background: rgba(255, 72, 108, 0.22);
+      animation: voicePulse 1.1s ease-in-out infinite;
+    }
+    .icon-btn.voice-processing {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--hover-bg);
+    }
+    .cmd-voice-bar {
+      display: none;
+      height: 38px;
+      flex-shrink: 0;
+      padding: 0 10px;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--pill-bg);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .header-card.voice-open .cmd-voice-bar {
+      display: flex;
+    }
+    .header-card.fullscreen.voice-open .cmd-voice-bar {
+      flex: 1;
+      border-bottom: none;
+    }
+    .voice-status-group {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .voice-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--text-dim);
+      flex-shrink: 0;
+    }
+    .cmd-voice-bar.recording .voice-dot {
+      background: #FF5C7A;
+      box-shadow: 0 0 8px #FF5C7A;
+      animation: tabPulse 0.9s ease-in-out infinite;
+    }
+    .cmd-voice-bar.processing .voice-dot {
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+      animation: tabPulse 0.7s ease-in-out infinite;
+    }
+    .voice-meter {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      height: 16px;
+      flex-shrink: 0;
+    }
+    .voice-meter-bar {
+      width: 3px;
+      height: 4px;
+      border-radius: 2px;
+      background: var(--accent);
+      transition: height 0.08s linear;
+    }
+    .cmd-voice-bar.recording .voice-meter-bar {
+      background: #FF7B93;
+    }
+    .voice-timer {
+      font-size: 11px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-main);
+      flex-shrink: 0;
+    }
+    .voice-status {
+      font-size: 11.5px;
+      color: var(--text-dim);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    .voice-status.warn {
+      color: #FBBF24;
+    }
+    .voice-status.err {
+      color: #FB7185;
+    }
+    .voice-controls {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .voice-pill {
+      height: 24px;
+      padding: 0 7px;
+      border-radius: 5px;
+      border: 1px solid var(--border-subtle);
+      background: transparent;
+      color: var(--text-dim);
+      font: inherit;
+      font-size: 10.5px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+      transition: all 0.14s ease;
+    }
+    .voice-pill:hover:not(:disabled) {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--hover-bg);
+    }
+    .voice-pill.active {
+      border-color: var(--accent);
+      color: #0B1020;
+      background: var(--accent);
+    }
+    .voice-pill.primary {
+      border-color: var(--accent);
+      color: #0B1020;
+      background: var(--accent);
+    }
+    .voice-pill.primary:hover:not(:disabled) {
+      filter: brightness(1.08);
+      color: #0B1020;
+      background: var(--accent);
+    }
+    .voice-pill.install {
+      border-color: rgba(251, 191, 36, 0.6);
+      color: #FCD34D;
+      background: rgba(251, 191, 36, 0.12);
+    }
+    .voice-pill:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
   </style>
 </head>
 <body data-theme="mao">
@@ -726,6 +874,9 @@
           <span class="hdr-sep" aria-hidden="true"></span>
 
           <div class="hdr-group icon-group">
+            <button id="btn-cmd-voice" type="button" class="icon-btn" aria-label="Voice input ke terminal" title="Voice Input — dikte suara ke terminal (Alt+M)">
+              <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="2" width="5" height="7.5" rx="2.5"/><path d="M3.2 7.5a4.8 4.8 0 0 0 9.6 0M8 12.3V14.2M5.8 14.2h4.4"/></svg>
+            </button>
             <button id="btn-cmd-snip" type="button" class="icon-btn" aria-label="Snip OCR ke terminal" title="Quick Snip & OCR → Terminal (Ctrl+Shift+O)">
               <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2v9h9M2 5h9v9"/></svg>
             </button>
@@ -785,6 +936,29 @@
           <svg width="11.5" height="11.5" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 3l8 8M11 3l-8 8"/></svg>
         </button>
       </div>
+      <div id="cmd-voice-bar" class="cmd-voice-bar" aria-label="Voice input terminal">
+        <div class="voice-status-group">
+          <span id="voice-dot" class="voice-dot"></span>
+          <div id="voice-meter" class="voice-meter" aria-hidden="true">
+            <span class="voice-meter-bar"></span>
+            <span class="voice-meter-bar"></span>
+            <span class="voice-meter-bar"></span>
+            <span class="voice-meter-bar"></span>
+            <span class="voice-meter-bar"></span>
+          </div>
+          <span id="voice-timer" class="voice-timer">00:00</span>
+          <span id="voice-status" class="voice-status">Siap merekam</span>
+        </div>
+        <div class="voice-controls">
+          <button id="btn-voice-lang" type="button" class="voice-pill" title="Bahasa transkripsi (ID / EN / AUTO)">ID</button>
+          <button id="btn-voice-autosubmit" type="button" class="voice-pill" title="Otomatis tekan Enter setelah transkripsi">Auto ↵</button>
+          <button id="btn-voice-install" type="button" class="voice-pill install" style="display:none;" title="Install faster-whisper agar mendukung Bahasa Indonesia 100% offline">Install Whisper</button>
+          <button id="btn-voice-action" type="button" class="voice-pill primary" title="Mulai / Kirim rekaman (Enter / Alt+M)">🎤 Rekam</button>
+          <button id="btn-voice-close" type="button" class="icon-btn close" aria-label="Tutup voice input" title="Batal & tutup (Esc)">
+            <svg width="11.5" height="11.5" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 3l8 8M11 3l-8 8"/></svg>
+          </button>
+        </div>
+      </div>
       <div id="cmd-body-slot" class="cmd-body-slot"></div>
     </div>
   </div>
@@ -804,7 +978,90 @@
     const chkCmdAutoYes = document.getElementById('chk-cmd-autoyes');
     const lblCmdRemote = document.getElementById('lbl-cmd-remote');
     const chkCmdRemote = document.getElementById('chk-cmd-remote');
+    const btnCmdVoice = document.getElementById('btn-cmd-voice');
     const btnCmdSnip = document.getElementById('btn-cmd-snip');
+    const cmdVoiceBar = document.getElementById('cmd-voice-bar');
+    const voiceMeterBars = Array.from(document.querySelectorAll('#voice-meter .voice-meter-bar'));
+    const voiceTimerEl = document.getElementById('voice-timer');
+    const voiceStatusEl = document.getElementById('voice-status');
+    const btnVoiceLang = document.getElementById('btn-voice-lang');
+    const btnVoiceAutoSubmit = document.getElementById('btn-voice-autosubmit');
+    const btnVoiceInstall = document.getElementById('btn-voice-install');
+    const btnVoiceAction = document.getElementById('btn-voice-action');
+    const btnVoiceClose = document.getElementById('btn-voice-close');
+
+    let voiceState = 'idle'; // 'idle' | 'recording' | 'processing' | 'installing'
+    let voiceLang = 'id';
+    let voiceAutoSubmit = false;
+    let voiceEnv = { whisperReady: false, winSpeechReady: true, activeEngine: 'win-speech' };
+    let voiceAudioCtx = null;
+    let voiceStream = null;
+    let voiceAnalyser = null;
+    let voiceWorkletNode = null;
+    let voiceWorkletBlobUrl = '';
+    let voiceMeterRaf = 0;
+    let voiceTickTimer = null;
+    let voiceStartedAt = 0;
+    let voicePcmChunks = [];
+    const VOICE_SAMPLE_RATE = 16000;
+    const VOICE_MAX_SECONDS = 60;
+
+    const VOICE_PCM_WORKLET = `
+      class Pcm16DownsamplerProcessor extends AudioWorkletProcessor {
+        constructor(options) {
+          super();
+          const opts = (options && options.processorOptions) || {};
+          this.targetRate = opts.targetRate || 16000;
+          this.chunkSamples = opts.chunkSamples || 4096;
+          this.ratio = Math.max(1, sampleRate / this.targetRate);
+          this.phase = 0;
+          this.acc = 0;
+          this.accCount = 0;
+          this.outBuf = new Int16Array(this.chunkSamples);
+          this.outLen = 0;
+          this.port.onmessage = (e) => {
+            if (e.data && e.data.type === 'flush') this.flush();
+          };
+        }
+        flush() {
+          if (this.outLen > 0) {
+            const slice = this.outBuf.slice(0, this.outLen);
+            this.port.postMessage(slice.buffer, [slice.buffer]);
+            this.outLen = 0;
+          }
+        }
+        process(inputs) {
+          const input = inputs[0];
+          if (!input || !input[0] || input[0].length === 0) return true;
+          const chCount = input.length;
+          const frames = input[0].length;
+          for (let i = 0; i < frames; i++) {
+            let s = 0;
+            for (let c = 0; c < chCount; c++) s += input[c][i];
+            s /= chCount;
+            this.acc += s;
+            this.accCount++;
+            this.phase += 1;
+            if (this.phase >= this.ratio) {
+              this.phase -= this.ratio;
+              const avg = this.accCount > 0 ? this.acc / this.accCount : 0;
+              this.acc = 0;
+              this.accCount = 0;
+              const clamped = Math.max(-1, Math.min(1, avg));
+              this.outBuf[this.outLen++] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
+              if (this.outLen >= this.chunkSamples) {
+                const out = this.outBuf;
+                this.port.postMessage(out.buffer, [out.buffer]);
+                this.outBuf = new Int16Array(this.chunkSamples);
+                this.outLen = 0;
+              }
+            }
+          }
+          return true;
+        }
+      }
+      registerProcessor('pcm16-downsampler', Pcm16DownsamplerProcessor);
+    `;
     const btnCmdSearch = document.getElementById('btn-cmd-search');
     const btnCmdNew = document.getElementById('btn-cmd-new');
     const cmdTabList = document.getElementById('cmd-tab-list');
@@ -848,13 +1105,27 @@
 
       const isFullscreen = Boolean(data.fullscreen);
       const isSearchOpen = Boolean(data.searchOpen);
+      const isVoiceOpen = Boolean(data.voiceOpen);
       const isAutoYes = Boolean(data.autoYes);
       const isRemoteControl = Boolean(data.remoteControl);
       const isLoading = Boolean(data.loading);
 
+      if (typeof data.voiceLang === 'string' && ['id', 'en', 'auto'].includes(data.voiceLang)) {
+        voiceLang = data.voiceLang;
+      }
+      if (typeof data.voiceAutoSubmit === 'boolean') {
+        voiceAutoSubmit = data.voiceAutoSubmit;
+      }
+      updateVoicePrefUI();
+
       card.classList.toggle('fullscreen', isFullscreen);
       card.classList.toggle('search-open', isSearchOpen);
+      card.classList.toggle('voice-open', isVoiceOpen);
       btnCmdSearch.classList.toggle('active', isSearchOpen);
+      if (!isVoiceOpen && voiceState === 'recording') {
+        cleanupVoiceAudio();
+        setVoiceUI('idle', 'Siap merekam');
+      }
       if (!isSearchOpen && searchDebounce) {
         clearTimeout(searchDebounce);
         searchDebounce = null;
@@ -1202,6 +1473,265 @@
       closeSearch();
     });
 
+    function fmtVoiceTimer(sec) {
+      const s = Math.max(0, Math.floor(sec || 0));
+      const mm = String(Math.floor(s / 60)).padStart(2, '0');
+      const ss = String(s % 60).padStart(2, '0');
+      return `${mm}:${ss}`;
+    }
+
+    function updateVoicePrefUI() {
+      btnVoiceLang.textContent = voiceLang.toUpperCase();
+      btnVoiceAutoSubmit.classList.toggle('active', voiceAutoSubmit);
+      btnVoiceInstall.style.display = voiceEnv && !voiceEnv.whisperReady ? 'inline-flex' : 'none';
+    }
+
+    function setVoiceUI(nextState, message = '', tone = '') {
+      voiceState = nextState;
+      cmdVoiceBar.classList.toggle('recording', nextState === 'recording');
+      cmdVoiceBar.classList.toggle('processing', nextState === 'processing' || nextState === 'installing');
+      btnCmdVoice.classList.toggle('voice-recording', nextState === 'recording');
+      btnCmdVoice.classList.toggle('voice-processing', nextState === 'processing' || nextState === 'installing');
+
+      if (nextState === 'recording') {
+        btnVoiceAction.textContent = '⏹ Kirim';
+        btnVoiceAction.disabled = false;
+      } else if (nextState === 'processing') {
+        btnVoiceAction.textContent = '⏳ Proses...';
+        btnVoiceAction.disabled = true;
+      } else if (nextState === 'installing') {
+        btnVoiceAction.textContent = '⏳ Install...';
+        btnVoiceAction.disabled = true;
+      } else {
+        btnVoiceAction.textContent = '🎤 Rekam';
+        btnVoiceAction.disabled = false;
+        voiceMeterBars.forEach((b) => { b.style.height = '4px'; });
+      }
+
+      if (message) {
+        voiceStatusEl.textContent = message;
+        voiceStatusEl.className = 'voice-status' + (tone ? ' ' + tone : '');
+      }
+    }
+
+    function cleanupVoiceAudio() {
+      if (voiceMeterRaf) {
+        cancelAnimationFrame(voiceMeterRaf);
+        voiceMeterRaf = 0;
+      }
+      if (voiceTickTimer) {
+        clearInterval(voiceTickTimer);
+        voiceTickTimer = null;
+      }
+      if (voiceWorkletNode) {
+        try { voiceWorkletNode.disconnect(); } catch (_) {}
+        voiceWorkletNode = null;
+      }
+      if (voiceStream) {
+        voiceStream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
+        voiceStream = null;
+      }
+      if (voiceAudioCtx) {
+        try { voiceAudioCtx.close(); } catch (_) {}
+        voiceAudioCtx = null;
+      }
+      voiceAnalyser = null;
+      if (voiceWorkletBlobUrl) {
+        try { URL.revokeObjectURL(voiceWorkletBlobUrl); } catch (_) {}
+        voiceWorkletBlobUrl = '';
+      }
+    }
+
+    function animateVoiceMeter() {
+      if (voiceState !== 'recording' || !voiceAnalyser) return;
+      const data = new Uint8Array(voiceAnalyser.frequencyBinCount);
+      voiceAnalyser.getByteFrequencyData(data);
+      const step = Math.max(1, Math.floor(data.length / voiceMeterBars.length));
+      for (let i = 0; i < voiceMeterBars.length; i++) {
+        let sum = 0;
+        for (let j = 0; j < step; j++) sum += data[i * step + j] || 0;
+        const avg = sum / step;
+        const h = Math.max(4, Math.min(16, Math.round(4 + (avg / 255) * 14)));
+        voiceMeterBars[i].style.height = `${h}px`;
+      }
+      voiceMeterRaf = requestAnimationFrame(animateVoiceMeter);
+    }
+
+    async function refreshVoiceEnv() {
+      try {
+        const env = await window.mikuAPI.getMiniCmdVoiceEnv();
+        if (env) {
+          voiceEnv = env;
+          if (env.lang && ['id', 'en', 'auto'].includes(env.lang)) voiceLang = env.lang;
+          if (typeof env.autoSubmit === 'boolean') voiceAutoSubmit = env.autoSubmit;
+          updateVoicePrefUI();
+        }
+      } catch (_) {}
+    }
+
+    async function startVoiceRecording() {
+      if (voiceState === 'recording' || voiceState === 'processing' || voiceState === 'installing') return;
+      cleanupVoiceAudio();
+      voicePcmChunks = [];
+      voiceTimerEl.textContent = '00:00';
+      setVoiceUI('processing', 'Menyiapkan mikrofon...');
+      await refreshVoiceEnv();
+
+      try {
+        voiceStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        voiceAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const src = voiceAudioCtx.createMediaStreamSource(voiceStream);
+        voiceAnalyser = voiceAudioCtx.createAnalyser();
+        voiceAnalyser.fftSize = 256;
+        src.connect(voiceAnalyser);
+
+        voiceWorkletBlobUrl = URL.createObjectURL(new Blob([VOICE_PCM_WORKLET], { type: 'application/javascript' }));
+        await voiceAudioCtx.audioWorklet.addModule(voiceWorkletBlobUrl);
+        voiceWorkletNode = new AudioWorkletNode(voiceAudioCtx, 'pcm16-downsampler', {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          channelCount: 1,
+          processorOptions: { targetRate: VOICE_SAMPLE_RATE, chunkSamples: 4096 },
+        });
+        voiceWorkletNode.port.onmessage = (e) => {
+          if (e.data instanceof ArrayBuffer) {
+            voicePcmChunks.push(new Int16Array(e.data));
+          }
+        };
+        const silentGain = voiceAudioCtx.createGain();
+        silentGain.gain.value = 0;
+        src.connect(voiceWorkletNode);
+        voiceWorkletNode.connect(silentGain);
+        silentGain.connect(voiceAudioCtx.destination);
+
+        voiceStartedAt = Date.now();
+        const hint = voiceEnv.whisperReady
+          ? `Merekam (${voiceLang.toUpperCase()}) • Enter/⏹ kirim`
+          : (voiceLang === 'en' ? 'Merekam (EN fallback) • Enter kirim' : 'Merekam (mode cadangan EN) • Install Whisper utk ID');
+        setVoiceUI('recording', hint, voiceEnv.whisperReady || voiceLang === 'en' ? '' : 'warn');
+        animateVoiceMeter();
+
+        voiceTickTimer = setInterval(() => {
+          const elapsed = (Date.now() - voiceStartedAt) / 1000;
+          voiceTimerEl.textContent = fmtVoiceTimer(elapsed);
+          if (elapsed >= VOICE_MAX_SECONDS) {
+            stopAndTranscribeVoice();
+          }
+        }, 250);
+      } catch (err) {
+        cleanupVoiceAudio();
+        setVoiceUI('idle', `Mic gagal: ${(err && err.message) || 'akses ditolak'}`, 'err');
+      }
+    }
+
+    async function stopAndTranscribeVoice() {
+      if (voiceState !== 'recording') return;
+      if (voiceWorkletNode) {
+        try { voiceWorkletNode.port.postMessage({ type: 'flush' }); } catch (_) {}
+      }
+      await new Promise((r) => setTimeout(r, 60));
+      const chunks = voicePcmChunks.slice();
+      voicePcmChunks = [];
+      cleanupVoiceAudio();
+
+      let totalSamples = 0;
+      for (const ch of chunks) totalSamples += ch.length;
+      const merged = new Int16Array(totalSamples);
+      let off = 0;
+      for (const ch of chunks) {
+        merged.set(ch, off);
+        off += ch.length;
+      }
+      const pcmBytes = new Uint8Array(merged.buffer);
+
+      setVoiceUI('processing', voiceEnv.whisperReady ? 'Mentranskrip (Whisper)...' : 'Mentranskrip (Windows Speech)...');
+      try {
+        const res = await window.mikuAPI.transcribeMiniCmdVoice({
+          pcmBytes,
+          sampleRate: VOICE_SAMPLE_RATE,
+          language: voiceLang,
+          autoSubmit: voiceAutoSubmit,
+        });
+        if (res && res.ok) {
+          setVoiceUI('idle', 'Siap merekam');
+        } else {
+          const msg = (res && (res.error || res.warning)) || 'Tidak ada teks terdeteksi.';
+          setVoiceUI('idle', msg, (res && res.warning) ? 'warn' : 'err');
+        }
+      } catch (err) {
+        setVoiceUI('idle', `Gagal transkrip: ${(err && err.message) || 'error'}`, 'err');
+      }
+    }
+
+    function cancelVoiceRecording() {
+      voicePcmChunks = [];
+      cleanupVoiceAudio();
+      setVoiceUI('idle', 'Siap merekam');
+      window.mikuAPI.closeMiniCmdVoice();
+    }
+
+    async function handleVoiceButtonClick() {
+      if (voiceState === 'recording') {
+        await stopAndTranscribeVoice();
+      } else if (voiceState === 'idle') {
+        await window.mikuAPI.openMiniCmdVoice();
+      }
+    }
+
+    btnCmdVoice.addEventListener('click', () => {
+      handleVoiceButtonClick();
+    });
+
+    btnVoiceAction.addEventListener('click', () => {
+      if (voiceState === 'recording') stopAndTranscribeVoice();
+      else if (voiceState === 'idle') startVoiceRecording();
+    });
+
+    btnVoiceClose.addEventListener('click', () => {
+      cancelVoiceRecording();
+    });
+
+    btnVoiceLang.addEventListener('click', async () => {
+      const order = ['id', 'en', 'auto'];
+      const next = order[(order.indexOf(voiceLang) + 1) % order.length];
+      voiceLang = next;
+      updateVoicePrefUI();
+      await window.mikuAPI.setMiniCmdVoicePrefs({ lang: next });
+    });
+
+    btnVoiceAutoSubmit.addEventListener('click', async () => {
+      voiceAutoSubmit = !voiceAutoSubmit;
+      updateVoicePrefUI();
+      await window.mikuAPI.setMiniCmdVoicePrefs({ autoSubmit: voiceAutoSubmit });
+    });
+
+    btnVoiceInstall.addEventListener('click', async () => {
+      if (voiceState === 'installing') return;
+      cleanupVoiceAudio();
+      setVoiceUI('installing', 'Memasang faster-whisper (butuh koneksi)...');
+      btnVoiceInstall.disabled = true;
+      try {
+        const res = await window.mikuAPI.installMiniCmdWhisper();
+        if (res && res.ok) {
+          if (res.env) voiceEnv = res.env;
+          updateVoicePrefUI();
+          setVoiceUI('idle', 'Whisper siap! Klik Rekam.');
+        } else {
+          setVoiceUI('idle', (res && res.error) || 'Gagal install Whisper.', 'err');
+        }
+      } catch (err) {
+        setVoiceUI('idle', `Gagal install: ${(err && err.message) || 'error'}`, 'err');
+      } finally {
+        btnVoiceInstall.disabled = false;
+      }
+    });
+
     btnCmdSnip.addEventListener('click', () => {
       window.mikuAPI.startSnip('ocr-cmd');
     });
@@ -1296,6 +1826,16 @@
     });
 
     window.addEventListener('keydown', (e) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'm' || e.key === 'M')) {
+        e.preventDefault();
+        handleVoiceButtonClick();
+        return;
+      }
+      if (e.key === 'Enter' && voiceState === 'recording' && !e.target.closest('input, textarea')) {
+        e.preventDefault();
+        stopAndTranscribeVoice();
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key >= '1' && e.key <= '8') {
         e.preventDefault();
         window.mikuAPI.switchMiniCmdTabIndex(Number(e.key) - 1);
@@ -1339,7 +1879,10 @@
         if (renamingTabId) {
           return;
         }
-        if (card.classList.contains('search-open')) {
+        if (card.classList.contains('voice-open')) {
+          e.preventDefault();
+          cancelVoiceRecording();
+        } else if (card.classList.contains('search-open')) {
           e.preventDefault();
           closeSearch();
         } else if (card.classList.contains('fullscreen')) {
@@ -1350,6 +1893,15 @@
       }
     });
 
+    window.mikuAPI.onBubbleVoiceToggle((payload) => {
+      const action = payload && payload.action ? payload.action : 'toggle';
+      if (action === 'start') {
+        if (voiceState === 'idle') startVoiceRecording();
+      } else {
+        if (voiceState === 'recording') stopAndTranscribeVoice();
+        else if (voiceState === 'idle') startVoiceRecording();
+      }
+    });
     window.mikuAPI.onBubbleTabRename((tabId) => startInlineRename(tabId));
     window.mikuAPI.onBubbleSearchFocus(() => focusSearchInput());
     window.mikuAPI.onBubbleUpdate((payload) => renderPayload(payload));

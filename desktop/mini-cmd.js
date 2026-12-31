@@ -590,6 +590,8 @@ public class MikuPasteBridge {
   const int HOTKEY_NEXT_TAB_ID = 0x4D09;
   const int HOTKEY_PREV_TAB_ID = 0x4D0A;
   const int HOTKEY_TAB_1_ID = 0x4D31;
+  const int HOTKEY_VOICE_ID = 0x4D4D;
+  const uint MOD_ALT = 0x0001;
   const uint MOD_CONTROL = 0x0002;
   const uint MOD_SHIFT = 0x0004;
   const uint MOD_NOREPEAT = 0x4000;
@@ -597,6 +599,7 @@ public class MikuPasteBridge {
   const uint VK_F = 0x46;
   const uint VK_T = 0x54;
   const uint VK_W = 0x57;
+  const uint VK_M = 0x4D;
   const uint VK_TAB = 0x09;
   const uint VK_1 = 0x31;
   const uint WM_HOTKEY = 0x0312;
@@ -617,6 +620,7 @@ public class MikuPasteBridge {
   static bool _closeTabReg = false;
   static bool _nextTabReg = false;
   static bool _prevTabReg = false;
+  static bool _voiceReg = false;
   static readonly bool[] _tabNumReg = new bool[8];
   static WinEventDelegate _winEventCb = null;
 
@@ -655,6 +659,7 @@ public class MikuPasteBridge {
     if (_closeTabReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_CLOSE_TAB_ID); _closeTabReg = false; }
     if (_nextTabReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_NEXT_TAB_ID); _nextTabReg = false; }
     if (_prevTabReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_PREV_TAB_ID); _prevTabReg = false; }
+    if (_voiceReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_VOICE_ID); _voiceReg = false; }
     for (int i = 0; i < 8; i++) {
       if (_tabNumReg[i]) { UnregisterHotKey(IntPtr.Zero, HOTKEY_TAB_1_ID + i); _tabNumReg[i] = false; }
     }
@@ -671,6 +676,7 @@ public class MikuPasteBridge {
       if (!_closeTabReg) _closeTabReg = RegisterHotKey(IntPtr.Zero, HOTKEY_CLOSE_TAB_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_W);
       if (!_nextTabReg) _nextTabReg = RegisterHotKey(IntPtr.Zero, HOTKEY_NEXT_TAB_ID, MOD_CONTROL | MOD_NOREPEAT, VK_TAB);
       if (!_prevTabReg) _prevTabReg = RegisterHotKey(IntPtr.Zero, HOTKEY_PREV_TAB_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_TAB);
+      if (!_voiceReg) _voiceReg = RegisterHotKey(IntPtr.Zero, HOTKEY_VOICE_ID, MOD_ALT | MOD_NOREPEAT, VK_M);
       for (int i = 0; i < 8; i++) {
         if (!_tabNumReg[i]) _tabNumReg[i] = RegisterHotKey(IntPtr.Zero, HOTKEY_TAB_1_ID + i, MOD_CONTROL | MOD_NOREPEAT, VK_1 + (uint)i);
       }
@@ -713,6 +719,8 @@ public class MikuPasteBridge {
             MikuWin32.WriteJsonLine("{\\\"event\\\":\\\"tab-shortcut\\\",\\\"action\\\":\\\"next\\\"}");
           } else if (hkId == HOTKEY_PREV_TAB_ID) {
             MikuWin32.WriteJsonLine("{\\\"event\\\":\\\"tab-shortcut\\\",\\\"action\\\":\\\"prev\\\"}");
+          } else if (hkId == HOTKEY_VOICE_ID) {
+            MikuWin32.WriteJsonLine("{\\\"event\\\":\\\"voice-shortcut\\\"}");
           } else if (hkId >= HOTKEY_TAB_1_ID && hkId < HOTKEY_TAB_1_ID + 8) {
             int tabIdx = hkId - HOTKEY_TAB_1_ID;
             MikuWin32.WriteJsonLine("{\\\"event\\\":\\\"tab-shortcut\\\",\\\"action\\\":\\\"index\\\",\\\"index\\\":" + tabIdx + "}");
@@ -1271,11 +1279,12 @@ function themePayload(theme) {
 }
 
 class MiniCmdController {
-  constructor({ onExited, onTabExited, onSearchShortcut, onTabShortcut } = {}) {
+  constructor({ onExited, onTabExited, onSearchShortcut, onTabShortcut, onVoiceShortcut } = {}) {
     this.onExited = onExited || (() => {});
     this.onTabExited = onTabExited || (() => {});
     this.onSearchShortcut = onSearchShortcut || (() => {});
     this.onTabShortcut = onTabShortcut || (() => {});
+    this.onVoiceShortcut = onVoiceShortcut || (() => {});
     this.ps = null;
     this.readyPromise = null;
     this.pending = new Map();
@@ -1405,6 +1414,10 @@ class MiniCmdController {
           }
           if (msg.event === 'search-shortcut') {
             this.onSearchShortcut();
+            continue;
+          }
+          if (msg.event === 'voice-shortcut') {
+            this.onVoiceShortcut();
             continue;
           }
           if (msg.event === 'tab-shortcut') {

@@ -37,6 +37,7 @@ const {
 const { AgyTranscriptWatcher } = require('./agy-watcher');
 const { guardWebContents } = require('./window-guard');
 const { MiniCmdController, formatDroppedPathsForTerminal, normalizeOcrTextForTerminal } = require('./mini-cmd');
+const { VoiceInputManager } = require('./voice-input');
 const { CompanionManager } = require('./companion-manager');
 const { captureScreenRegion, cropAndOcr } = require('./snip-ocr');
 const { captureDesktopWindows, applyWindowPreset } = require('./windows-workflow');
@@ -114,6 +115,7 @@ const QUICK_PROMPTS = [
 const BUBBLE_TERMINAL_HEADER_HEIGHT = 48;
 const BUBBLE_TERMINAL_TAB_HEIGHT = 30;
 const BUBBLE_TERMINAL_SEARCH_HEIGHT = 38;
+const BUBBLE_TERMINAL_VOICE_HEIGHT = 38;
 const MAX_MINI_CMD_TABS = 8;
 const MINI_CMD_BORDER = 2;
 
@@ -185,6 +187,8 @@ let snipStarting = false;
 let terminalMode = false;
 let terminalFullscreen = false;
 let terminalSearchOpen = false;
+let terminalVoiceOpen = false;
+let voiceInput = null;
 let terminalTabs = [];
 let activeTerminalTabId = '';
 let nextTerminalTabSeq = 1;
@@ -604,6 +608,9 @@ function buildBubblePayload(overrides = {}) {
     loading: activeTab ? Boolean(activeTab.loading) : false,
     fullscreen: terminalFullscreen,
     searchOpen: terminalSearchOpen,
+    voiceOpen: terminalVoiceOpen,
+    voiceLang: (config && config.miniCmdVoiceLang) || 'id',
+    voiceAutoSubmit: Boolean(config && config.miniCmdVoiceAutoSubmit),
     autoYes: activeTab ? Boolean(activeTab.autoYes) : Boolean(config.miniCmdAutoYes),
     remoteControl: activeTab ? Boolean(activeTab.remoteControl) : Boolean(config.miniCmdRemoteControl),
     agyMode: activeTab ? (activeTab.agyMode || '') : ((config && config.miniCmdAgyMode) || ''),
@@ -746,7 +753,9 @@ function emitTokenUsageToBubble(usage) {
 function computeTerminalLayout() {
   const tabH = BUBBLE_TERMINAL_TAB_HEIGHT;
   const searchH = terminalSearchOpen ? BUBBLE_TERMINAL_SEARCH_HEIGHT : 0;
-  const headerH = BUBBLE_TERMINAL_HEADER_HEIGHT + tabH + searchH;
+  const voiceH = terminalVoiceOpen ? BUBBLE_TERMINAL_VOICE_HEIGHT : 0;
+  const extraBarH = searchH + voiceH;
+  const headerH = BUBBLE_TERMINAL_HEADER_HEIGHT + tabH + extraBarH;
 
   if (terminalFullscreen) {
     const display = (bubbleWin && !bubbleWin.isDestroyed())
@@ -768,7 +777,7 @@ function computeTerminalLayout() {
 
   const makeDockedRects = (x, y) => ({
     headerRect: { x, y, width, height: totalH },
-    cmdDipRect: { x: x + b, y: y + headerH, width: width - b * 2, height: Math.max(120, cmdHeight - searchH) },
+    cmdDipRect: { x: x + b, y: y + headerH, width: width - b * 2, height: Math.max(120, cmdHeight - extraBarH) },
   });
 
   if (terminalCustomPos) {
@@ -837,6 +846,11 @@ function dipToPhysicalRect(dipRect) {
   };
 }
 
+function ensureVoiceInputManager() {
+  if (!voiceInput) voiceInput = new VoiceInputManager();
+  return voiceInput;
+}
+
 function ensureMiniCmdController() {
   if (miniCmd) return miniCmd;
   miniCmd = new MiniCmdController({
@@ -848,12 +862,14 @@ function ensureMiniCmdController() {
       terminalMode = false;
       terminalFullscreen = false;
       terminalSearchOpen = false;
+      terminalVoiceOpen = false;
       if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
       updateGitChangesPolling();
       refreshTrayMenu();
     },
     onSearchShortcut: () => openMiniCmdSearch(),
     onTabShortcut: (action, index) => handleMiniCmdTabShortcut(action, index),
+    onVoiceShortcut: () => toggleMiniCmdVoice(),
   });
   return miniCmd;
 }
@@ -936,6 +952,9 @@ async function createMiniCmdTab({ cwd = null, shellType = 'agy', newSession = tr
   if (terminalSearchOpen) {
     terminalSearchOpen = false;
   }
+  if (terminalVoiceOpen) {
+    terminalVoiceOpen = false;
+  }
   const safeShell = ['agy', 'powershell', 'cmd'].includes(shellType) ? shellType : 'agy';
   const activeTab = getActiveTerminalTab();
   const targetCwd = (cwd && fs.existsSync(cwd))
@@ -967,6 +986,9 @@ async function switchMiniCmdTab(tabId) {
   }
   if (terminalSearchOpen) {
     terminalSearchOpen = false;
+  }
+  if (terminalVoiceOpen) {
+    terminalVoiceOpen = false;
   }
   activeTerminalTabId = target.id;
   activeConversationId = target.conversationId || '';
@@ -1054,18 +1076,62 @@ async function closeMiniCmdTab(tabId = '') {
 
 function openMiniCmdSearch() {
   if (!terminalMode || !bubbleWin || bubbleWin.isDestroyed()) return { ok: false };
+  if (terminalVoiceOpen) {
+    terminalVoiceOpen = false;
+  }
   if (!terminalSearchOpen) {
     terminalSearchOpen = true;
     syncTerminalBounds({ focus: false });
-    if (latestHeaderPayload) {
-      latestHeaderPayload = { ...latestHeaderPayload, searchOpen: true };
-      bubbleWin.webContents.send('bubble:update', latestHeaderPayload);
-    }
+    emitBubbleState();
+  } else {
+    emitBubbleState();
   }
   if (!bubbleWin.isVisible()) bubbleWin.show();
   bubbleWin.focus();
   bubbleWin.webContents.send('bubble:search-focus');
   return { ok: true, searchOpen: true };
+}
+
+function openMiniCmdVoice({ autoStart = true } = {}) {
+  if (!terminalMode || !bubbleWin || bubbleWin.isDestroyed()) return { ok: false };
+  if (terminalSearchOpen) {
+    terminalSearchOpen = false;
+    if (miniCmd && miniCmd.hasSession) {
+      miniCmd.clearSearch().catch(() => {});
+    }
+  }
+  if (!terminalVoiceOpen) {
+    terminalVoiceOpen = true;
+    syncTerminalBounds({ focus: false });
+  }
+  emitBubbleState();
+  if (!bubbleWin.isVisible()) bubbleWin.show();
+  bubbleWin.focus();
+  if (autoStart) {
+    bubbleWin.webContents.send('bubble:voice-toggle', { action: 'start' });
+  }
+  return { ok: true, voiceOpen: true };
+}
+
+async function closeMiniCmdVoice({ focusCmd = true } = {}) {
+  if (terminalVoiceOpen) {
+    terminalVoiceOpen = false;
+    emitBubbleState();
+    if (terminalMode && bubbleWin && !bubbleWin.isDestroyed()) {
+      syncTerminalBounds({ focus: Boolean(focusCmd) });
+    }
+  }
+  return { ok: true, voiceOpen: false };
+}
+
+function toggleMiniCmdVoice() {
+  if (!terminalMode || !bubbleWin || bubbleWin.isDestroyed()) return { ok: false };
+  if (!terminalVoiceOpen) {
+    return openMiniCmdVoice({ autoStart: true });
+  }
+  bubbleWin.focus();
+  bubbleWin.webContents.send('bubble:voice-toggle', { action: 'toggle' });
+  return { ok: true, voiceOpen: true };
 }
 
 async function closeMiniCmdSearch({ focusCmd = true } = {}) {
@@ -1250,6 +1316,7 @@ async function openMiniCmdMode({
 
   if (willSpawnFreshProcess) {
     terminalSearchOpen = false;
+    terminalVoiceOpen = false;
   }
 
   targetTab.shellType = resolvedShellType;
@@ -1317,6 +1384,7 @@ async function openMiniCmdMode({
     terminalMode = false;
     terminalFullscreen = false;
     terminalSearchOpen = false;
+    terminalVoiceOpen = false;
     if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.hide();
     updateGitChangesPolling();
     refreshTrayMenu();
@@ -1361,6 +1429,7 @@ function hideMiniCmd() {
     terminalMode = false;
     terminalFullscreen = false;
     terminalSearchOpen = false;
+    terminalVoiceOpen = false;
     if (miniCmd) {
       miniCmd.clearSearch().catch(() => {});
       miniCmd.hide();
@@ -3405,6 +3474,11 @@ function showToolsMenu(parentWin = null) {
       click: () => startQuickSnip('image-cmd'),
     },
     {
+      label: 'Voice Input (Alt+M)',
+      enabled: Boolean(miniCmd && miniCmd.hasSession),
+      click: () => toggleMiniCmdVoice(),
+    },
+    {
       label: 'Cari Teks di Terminal (Ctrl+F)',
       enabled: Boolean(miniCmd && miniCmd.hasSession),
       click: () => openMiniCmdSearch(),
@@ -3536,6 +3610,81 @@ function setupIPC() {
   ipcMain.handle('minicmd:search-clear', () => {
     if (!miniCmd || !miniCmd.hasSession) return { ok: true, alive: false };
     return miniCmd.clearSearch();
+  });
+  ipcMain.handle('minicmd:voice-open', () => openMiniCmdVoice({ autoStart: true }));
+  ipcMain.handle('minicmd:voice-toggle', () => toggleMiniCmdVoice());
+  ipcMain.handle('minicmd:voice-close', () => closeMiniCmdVoice({ focusCmd: true }));
+  ipcMain.handle('minicmd:voice-env', () => ({
+    ...ensureVoiceInputManager().getEnvironment(),
+    lang: (config && config.miniCmdVoiceLang) || 'id',
+    autoSubmit: Boolean(config && config.miniCmdVoiceAutoSubmit),
+  }));
+  ipcMain.handle('minicmd:voice-set-prefs', (_, partial) => {
+    if (partial && typeof partial === 'object') {
+      if (['id', 'en', 'auto'].includes(partial.lang)) {
+        config.miniCmdVoiceLang = partial.lang;
+      }
+      if (typeof partial.autoSubmit === 'boolean') {
+        config.miniCmdVoiceAutoSubmit = partial.autoSubmit;
+      }
+      saveConfig(app.getPath('userData'), config);
+      emitBubbleState();
+    }
+    return {
+      ok: true,
+      lang: (config && config.miniCmdVoiceLang) || 'id',
+      autoSubmit: Boolean(config && config.miniCmdVoiceAutoSubmit),
+    };
+  });
+  ipcMain.handle('minicmd:voice-transcribe', async (_, payload) => {
+    const p = payload || {};
+    const lang = ['id', 'en', 'auto'].includes(p.language) ? p.language : ((config && config.miniCmdVoiceLang) || 'id');
+    const autoSubmit = typeof p.autoSubmit === 'boolean' ? p.autoSubmit : Boolean(config && config.miniCmdVoiceAutoSubmit);
+    const model = (config && config.miniCmdVoiceModel) || 'base';
+    const sampleRate = Number(p.sampleRate) || 16000;
+    const res = await ensureVoiceInputManager().transcribePcm(p.pcmBytes, { sampleRate, language: lang, model });
+    if (!res || !res.ok) {
+      return {
+        ok: false,
+        text: '',
+        engine: (res && res.engine) || 'none',
+        warning: (res && res.warning) || '',
+        error: (res && res.error) || 'Gagal mentranskrip suara.',
+      };
+    }
+    const cleanText = normalizeOcrTextForTerminal(res.text || '');
+    if (!cleanText) {
+      return {
+        ok: false,
+        text: '',
+        engine: res.engine,
+        warning: res.warning || '',
+        error: res.warning || 'Tidak ada ucapan terdeteksi — coba bicara lebih dekat ke mikrofon.',
+      };
+    }
+    await closeMiniCmdVoice({ focusCmd: true });
+    if (miniCmd && miniCmd.hasSession) {
+      await miniCmd.sendText(cleanText, { submit: autoSubmit });
+    }
+    const snippet = cleanText.length > 38 ? cleanText.slice(0, 36) + '…' : cleanText;
+    emitMascotEvent({ type: 'celebrate', text: `🎤 "${snippet}"` });
+    return {
+      ok: true,
+      text: cleanText,
+      engine: res.engine,
+      warning: res.warning || '',
+    };
+  });
+  ipcMain.handle('minicmd:voice-install-whisper', async () => {
+    try {
+      const mgr = ensureNotulenManager();
+      const res = await mgr.installWhisper();
+      ensureVoiceInputManager().invalidateEnv();
+      const env = ensureVoiceInputManager().getEnvironment({ forceRefresh: true });
+      return { ok: Boolean(res && res.ok), env, error: (res && res.error) || '' };
+    } catch (err) {
+      return { ok: false, error: (err && err.message) || 'Gagal memasang faster-whisper.' };
+    }
   });
 
   ipcMain.on('changes:toggle', () => toggleChangesWindow());
@@ -4488,6 +4637,7 @@ app.on('will-quit', () => {
   if (companion) companion.stop();
   if (watcher) watcher.stop();
   if (miniCmd) miniCmd.dispose();
+  if (voiceInput) voiceInput.dispose();
   if (voiceEngine && typeof voiceEngine.shutdown === 'function') voiceEngine.shutdown();
 });
 

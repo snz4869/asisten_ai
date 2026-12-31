@@ -81,6 +81,9 @@ function getDefaultConfig() {
     miniCmdCustomPos: null, // { x, y } remembered Mini CMD position when dragged
     miniCmdAgyMode: '', // '' | 'auto' | 'plan' | 'accept-edits'
     miniCmdAgyEffort: '', // '' | 'low' | 'medium' | 'high' | 'max'
+    miniCmdVoiceLang: 'id', // 'id' | 'en' | 'auto'
+    miniCmdVoiceAutoSubmit: false, // Auto-press Enter after voice transcription
+    miniCmdVoiceModel: 'base', // Whisper model for quick voice dictation
     pendingRestartSession: null, // Temporary one-shot handoff across "Restart Miku Companion"
     lastKnownGoodAppCommit: null, // { hash, shortHash, subject, savedAt } last verified stable Miku commit
     avatarMode: 'live2d', // 'live2d' | 'anime2d'

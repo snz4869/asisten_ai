@@ -60,6 +60,13 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   searchMiniCmd: (payload) => ipcRenderer.invoke('minicmd:search', payload || {}),
   navigateMiniCmdSearch: (delta) => ipcRenderer.invoke('minicmd:search-nav', delta),
   clearMiniCmdSearch: () => ipcRenderer.invoke('minicmd:search-clear'),
+  openMiniCmdVoice: () => ipcRenderer.invoke('minicmd:voice-open'),
+  toggleMiniCmdVoice: () => ipcRenderer.invoke('minicmd:voice-toggle'),
+  closeMiniCmdVoice: () => ipcRenderer.invoke('minicmd:voice-close'),
+  getMiniCmdVoiceEnv: () => ipcRenderer.invoke('minicmd:voice-env'),
+  setMiniCmdVoicePrefs: (partial) => ipcRenderer.invoke('minicmd:voice-set-prefs', partial || {}),
+  transcribeMiniCmdVoice: (payload) => ipcRenderer.invoke('minicmd:voice-transcribe', payload || {}),
+  installMiniCmdWhisper: () => ipcRenderer.invoke('minicmd:voice-install-whisper'),
   setMiniCmdAutoYes: (enabled) => ipcRenderer.invoke('minicmd:set-autoyes', enabled),
   setMiniCmdRemoteControl: (enabled) => ipcRenderer.invoke('minicmd:set-remote-control', enabled),
   toggleMiniCmdFullscreen: () => ipcRenderer.invoke('minicmd:toggle-fullscreen'),
@@ -203,6 +210,11 @@ contextBridge.exposeInMainWorld('mikuAPI', {
     const handler = (_, tabId) => cb(tabId);
     ipcRenderer.on('bubble:tab-rename', handler);
     return () => ipcRenderer.removeListener('bubble:tab-rename', handler);
+  },
+  onBubbleVoiceToggle: (cb) => {
+    const handler = (_, payload) => cb(payload || {});
+    ipcRenderer.on('bubble:voice-toggle', handler);
+    return () => ipcRenderer.removeListener('bubble:voice-toggle', handler);
   },
   onGitChangesUpdate: (cb) => {
     const handler = (_, payload) => cb(payload);
