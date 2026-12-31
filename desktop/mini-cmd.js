@@ -427,6 +427,7 @@ while ($true) {
       $env:MIKU_CMD_AGY = $agy
       $env:MIKU_CMD_AGY_Q = if ($agy) { '"' + $agy + '"' } else { '' }
       $autoYesFlag = if ($cmd.autoYes) { ' --dangerously-skip-permissions' } else { '' }
+      $remoteControlFlag = if ($cmd.remoteControl) { ' --remote-control' } else { '' }
       $modeFlag = ''
       if ($cmd.agyMode -and (@('auto', 'plan', 'accept-edits') -contains [string]$cmd.agyMode)) {
         $modeFlag = ' --mode ' + [string]$cmd.agyMode
@@ -443,7 +444,7 @@ while ($true) {
       }
 
       $cmdArgs = if ($agy) {
-        'cmd.exe /k "title ' + $tag + ' & call %MIKU_CMD_AGY_Q%' + $autoYesFlag + $modeFlag + $effortFlag + $resumeFlag + '"'
+        'cmd.exe /k "title ' + $tag + ' & call %MIKU_CMD_AGY_Q%' + $autoYesFlag + $remoteControlFlag + $modeFlag + $effortFlag + $resumeFlag + '"'
       } else {
         'cmd.exe /k "title ' + $tag + '"'
       }
@@ -614,6 +615,7 @@ class MiniCmdController {
     this.visible = false;
     this.cwd = '';
     this.autoYes = false;
+    this.remoteControl = false;
     this.agyMode = '';
     this.agyEffort = '';
     this.pollTimer = null;
@@ -780,6 +782,7 @@ class MiniCmdController {
     topmost = true,
     restart = false,
     autoYes = false,
+    remoteControl = false,
     agyMode = '',
     agyEffort = '',
     resumeConversationId = '',
@@ -791,6 +794,7 @@ class MiniCmdController {
     this.theme = theme;
     const resolvedCwd = cwd && fs.existsSync(cwd) ? cwd : path.resolve(__dirname, '..');
     const resolvedAutoYes = Boolean(autoYes);
+    const resolvedRemoteControl = Boolean(remoteControl);
     const resolvedMode = ['auto', 'plan', 'accept-edits'].includes(agyMode) ? agyMode : '';
     const resolvedEffort = ['low', 'medium', 'high', 'xhigh', 'max'].includes(agyEffort) ? agyEffort : '';
     if (
@@ -798,6 +802,7 @@ class MiniCmdController {
       !restart &&
       resolvedCwd === this.cwd &&
       resolvedAutoYes === this.autoYes &&
+      resolvedRemoteControl === this.remoteControl &&
       resolvedMode === this.agyMode &&
       resolvedEffort === this.agyEffort
     ) {
@@ -818,6 +823,7 @@ class MiniCmdController {
       cwd: resolvedCwd,
       agy: agyPath || '',
       autoYes: resolvedAutoYes,
+      remoteControl: resolvedRemoteControl,
       agyMode: resolvedMode,
       agyEffort: resolvedEffort,
       resumeConversationId: safeResumeId,
@@ -836,6 +842,7 @@ class MiniCmdController {
       this.visible = true;
       this.cwd = resolvedCwd;
       this.autoYes = resolvedAutoYes;
+      this.remoteControl = resolvedRemoteControl;
       this.agyMode = resolvedMode;
       this.agyEffort = resolvedEffort;
       this._startPolling();

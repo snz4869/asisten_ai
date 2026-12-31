@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   showToolsMenu: () => ipcRenderer.send('minicmd:show-tools-menu'),
   sendMiniCmdText: (text, opts) => ipcRenderer.invoke('minicmd:send-text', { text, ...(opts || {}) }),
   setMiniCmdAutoYes: (enabled) => ipcRenderer.invoke('minicmd:set-autoyes', enabled),
+  setMiniCmdRemoteControl: (enabled) => ipcRenderer.invoke('minicmd:set-remote-control', enabled),
   toggleMiniCmdFullscreen: () => ipcRenderer.invoke('minicmd:toggle-fullscreen'),
   dragMiniCmd: (delta) => ipcRenderer.send('minicmd:drag', delta),
   dragMiniCmdEnd: () => ipcRenderer.send('minicmd:drag-end'),

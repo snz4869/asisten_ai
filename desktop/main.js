@@ -795,6 +795,7 @@ async function openMiniCmdMode({
   restart = false,
   cwd = null,
   autoYes = null,
+  remoteControl = null,
   resume = false,
   newSession = false,
   conversationId = '',
@@ -811,6 +812,10 @@ async function openMiniCmdMode({
     config.miniCmdAutoYes = autoYes;
     configChanged = true;
   }
+  if (typeof remoteControl === 'boolean') {
+    config.miniCmdRemoteControl = remoteControl;
+    configChanged = true;
+  }
   if (configChanged) {
     saveConfig(app.getPath('userData'), config);
   }
@@ -819,6 +824,7 @@ async function openMiniCmdMode({
   const activeCwd = getMiniCmdCwd();
   recordRecentCwd(activeCwd);
   const activeAutoYes = Boolean(config.miniCmdAutoYes);
+  const activeRemoteControl = Boolean(config.miniCmdRemoteControl);
   const activeAgyMode = (config && config.miniCmdAgyMode) || '';
   const activeAgyEffort = (config && config.miniCmdAgyEffort) || '';
   const { theme, assistantName } = getActiveThemeInfo();
@@ -867,6 +873,7 @@ async function openMiniCmdMode({
     shouldRestart ||
     ctrl.cwd !== activeCwd ||
     ctrl.autoYes !== activeAutoYes ||
+    ctrl.remoteControl !== activeRemoteControl ||
     ctrl.agyMode !== activeAgyMode ||
     ctrl.agyEffort !== activeAgyEffort;
   if (newSession) {
@@ -888,6 +895,7 @@ async function openMiniCmdMode({
     loading: willSpawnFreshProcess,
     fullscreen: terminalFullscreen,
     autoYes: activeAutoYes,
+    remoteControl: activeRemoteControl,
     agyMode: activeAgyMode,
     agyEffort: activeAgyEffort,
     miniCmdSize: config.miniCmdSize || 'normal',
@@ -915,6 +923,7 @@ async function openMiniCmdMode({
       topmost: Boolean(config.alwaysOnTop),
       restart: shouldRestart,
       autoYes: activeAutoYes,
+      remoteControl: activeRemoteControl,
       agyMode: activeAgyMode,
       agyEffort: activeAgyEffort,
       resumeConversationId,
@@ -954,6 +963,7 @@ async function openMiniCmdMode({
       openFallbackCmd({
         cwd: activeCwd,
         autoYes: activeAutoYes,
+        remoteControl: activeRemoteControl,
         agyMode: activeAgyMode,
         agyEffort: activeAgyEffort,
         resumeConversationId,
@@ -972,6 +982,7 @@ async function openMiniCmdMode({
     loading: false,
     fullscreen: terminalFullscreen,
     autoYes: Boolean(config.miniCmdAutoYes),
+    remoteControl: Boolean(config.miniCmdRemoteControl),
     changesCount: (lastChangesSummary && lastChangesSummary.cwd === activeCwd && lastChangesSummary.isRepo)
       ? lastChangesSummary.totalCount
       : 0,
@@ -1174,6 +1185,7 @@ function updateGitChangesPolling() {
 function openFallbackCmd({
   cwd = null,
   autoYes = null,
+  remoteControl = null,
   agyMode = null,
   agyEffort = null,
   resumeConversationId = '',
@@ -1186,11 +1198,13 @@ function openFallbackCmd({
     const activeCwd = (cwd && fs.existsSync(cwd)) ? cwd : getMiniCmdCwd();
     const resolvedAgy = resolveAgyBinary(config);
     const useAutoYes = typeof autoYes === 'boolean' ? autoYes : Boolean(config && config.miniCmdAutoYes);
+    const useRemoteControl = typeof remoteControl === 'boolean' ? remoteControl : Boolean(config && config.miniCmdRemoteControl);
     const useMode = agyMode !== null ? agyMode : ((config && config.miniCmdAgyMode) || '');
     const useEffort = agyEffort !== null ? agyEffort : ((config && config.miniCmdAgyEffort) || '');
 
     const flags = [];
     if (useAutoYes) flags.push('--dangerously-skip-permissions');
+    if (useRemoteControl) flags.push('--remote-control');
     if (['auto', 'plan', 'accept-edits'].includes(useMode)) flags.push(`--mode ${useMode}`);
     if (['low', 'medium', 'high', 'xhigh', 'max'].includes(useEffort)) flags.push(`--effort ${useEffort}`);
     if (isValidConversationId(resumeConversationId)) {
@@ -3090,6 +3104,20 @@ function setupIPC() {
     }
     return { ok: true, autoYes: next };
   });
+  ipcMain.handle('minicmd:set-remote-control', async (_, enabled) => {
+    const next = Boolean(enabled);
+    config.miniCmdRemoteControl = next;
+    saveConfig(app.getPath('userData'), config);
+    if (terminalMode) {
+      return openMiniCmdMode({
+        restart: true,
+        remoteControl: next,
+        resume: config.miniCmdAutoResume !== false,
+        continueLast: config.miniCmdAutoResume !== false,
+      });
+    }
+    return { ok: true, remoteControl: next };
+  });
   ipcMain.handle('minicmd:toggle-fullscreen', () => toggleMiniCmdFullscreen());
   ipcMain.on('minicmd:drag', (_, { dx, dy }) => {
     if (!terminalMode || terminalFullscreen || !bubbleWin || bubbleWin.isDestroyed()) return;
@@ -3147,6 +3175,7 @@ function setupIPC() {
       loading: false,
       fullscreen: terminalFullscreen,
       autoYes: Boolean(config.miniCmdAutoYes),
+      remoteControl: Boolean(config.miniCmdRemoteControl),
       agyMode: config.miniCmdAgyMode || '',
       agyEffort: config.miniCmdAgyEffort || '',
       miniCmdSize: config.miniCmdSize || 'normal',

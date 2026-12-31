@@ -8,6 +8,9 @@
       /* Default: Mao Starry Alchemist Theme (Midnight Indigo + Sunset Gold + Sky Blue) */
       --accent: #F4BC66;
       --amber: #F8C977;
+      --remote: #57B5F9;
+      --remote-bg: rgba(87, 181, 249, 0.16);
+      --remote-glow: rgba(87, 181, 249, 0.24);
       --bg-card: rgba(23, 25, 56, 0.96);
       --terminal-bg: #1B1E42;
       --bg-card-grad-1: rgba(244, 169, 91, 0.13);
@@ -27,6 +30,9 @@
     body[data-theme="miku"] {
       --accent: #00E8FF;
       --amber: #FFC94D;
+      --remote: #00E8FF;
+      --remote-bg: rgba(0, 232, 255, 0.16);
+      --remote-glow: rgba(0, 232, 255, 0.24);
       --bg-card: rgba(11, 17, 34, 0.95);
       --terminal-bg: #0A1C2E;
       --bg-card-grad-1: rgba(0, 232, 255, 0.1);
@@ -226,7 +232,7 @@
       flex-shrink: 0;
     }
 
-    /* Status pills (Token, Git Changes, Auto Yes) */
+    /* Status pills (Git Changes, Auto Yes, Remote) */
     .status-pill {
       height: 24px;
       padding: 0 7px;
@@ -254,26 +260,6 @@
       flex-shrink: 0;
     }
 
-    .token-pill.has-usage {
-      color: var(--accent);
-      border-color: rgba(244, 188, 102, 0.45);
-      background: rgba(244, 188, 102, 0.1);
-    }
-    body[data-theme="miku"] .token-pill.has-usage {
-      border-color: rgba(0, 232, 255, 0.42);
-      background: rgba(0, 232, 255, 0.1);
-    }
-    .token-pill.warn {
-      color: #FCD34D;
-      border-color: rgba(251, 191, 36, 0.65);
-      background: rgba(251, 191, 36, 0.16);
-    }
-    .token-pill.danger {
-      color: #FDA4AF;
-      border-color: rgba(244, 63, 94, 0.72);
-      background: rgba(244, 63, 94, 0.2);
-    }
-
     .changes-btn.has-changes {
       border-color: rgba(74, 222, 128, 0.52);
       color: #86EFAC;
@@ -285,13 +271,15 @@
       background: rgba(74, 222, 128, 0.22);
     }
 
-    /* Sleek Auto Yes Toggle Pill */
-    .autoyes-toggle {
+    /* Sleek Auto Yes & Remote Toggle Pills */
+    .autoyes-toggle,
+    .remote-toggle {
       position: relative;
       gap: 5px;
       user-select: none;
     }
-    .autoyes-toggle:focus-within {
+    .autoyes-toggle:focus-within,
+    .remote-toggle:focus-within {
       outline: 1px solid var(--accent);
       outline-offset: 1px;
     }
@@ -301,7 +289,14 @@
       background: rgba(248, 201, 119, 0.16);
       box-shadow: 0 0 8px rgba(248, 201, 119, 0.2);
     }
-    .autoyes-toggle.disabled {
+    .remote-toggle.active {
+      border-color: var(--remote);
+      color: var(--remote);
+      background: var(--remote-bg);
+      box-shadow: 0 0 8px var(--remote-glow);
+    }
+    .autoyes-toggle.disabled,
+    .remote-toggle.disabled {
       opacity: 0.45;
       pointer-events: none;
     }
@@ -319,6 +314,12 @@
       border-color: var(--amber);
       opacity: 1;
       box-shadow: 0 0 6px var(--amber);
+    }
+    .remote-toggle.active .toggle-dot {
+      background: var(--remote);
+      border-color: var(--remote);
+      opacity: 1;
+      box-shadow: 0 0 6px var(--remote);
     }
     .sr-only {
       position: absolute;
@@ -393,10 +394,6 @@
 
         <div class="header-actions">
           <div class="hdr-group">
-            <button id="token-pill" type="button" class="status-pill token-pill" aria-label="Pemakaian token" title="Pemakaian token & context window AGY (klik untuk Quick Prompts / /compact)">
-              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 1.5L3.5 9h4.3L7 14.5 12.5 7H8.2L9 1.5Z"/></svg>
-              <span id="token-text">0 · 0%</span>
-            </button>
             <button id="btn-cmd-changes" type="button" class="status-pill changes-btn" aria-label="Perubahan Git" title="Lihat perubahan Git yang belum di-commit (Ctrl+Shift+G)">
               <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3.2v5.6M5.2 6h5.6M5.2 12.2h5.6"/></svg>
               <span id="changes-badge">0</span>
@@ -405,6 +402,11 @@
               <input id="chk-cmd-autoyes" class="sr-only" type="checkbox" />
               <span class="toggle-dot"></span>
               <span>Auto Yes</span>
+            </label>
+            <label id="lbl-cmd-remote" class="status-pill remote-toggle" title="Remote Control: jalankan AGY dengan --remote-control (tetap melanjutkan chat terakhir)">
+              <input id="chk-cmd-remote" class="sr-only" type="checkbox" />
+              <span class="toggle-dot"></span>
+              <span>Remote</span>
             </label>
           </div>
 
@@ -441,8 +443,6 @@
     const cmdHeader = document.getElementById('cmd-header');
     const cmdBodySlot = document.getElementById('cmd-body-slot');
     const headerTitle = document.getElementById('header-title');
-    const tokenPill = document.getElementById('token-pill');
-    const tokenText = document.getElementById('token-text');
     const btnCmdCwd = document.getElementById('btn-cmd-cwd');
     const cwdNameEl = document.getElementById('cwd-name');
     const btnCmdSessions = document.getElementById('btn-cmd-sessions');
@@ -451,6 +451,8 @@
     const changesBadge = document.getElementById('changes-badge');
     const lblCmdAutoYes = document.getElementById('lbl-cmd-autoyes');
     const chkCmdAutoYes = document.getElementById('chk-cmd-autoyes');
+    const lblCmdRemote = document.getElementById('lbl-cmd-remote');
+    const chkCmdRemote = document.getElementById('chk-cmd-remote');
     const btnCmdNew = document.getElementById('btn-cmd-new');
     const btnCmdFullscreen = document.getElementById('btn-cmd-fullscreen');
     const btnClose = document.getElementById('btn-close');
@@ -459,44 +461,6 @@
     const ICON_RESTORE = '<svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2v3H2M12 5H9V2M9 12V9h3M2 9h3v3"/></svg>';
 
     let currentAssistantName = 'MAO';
-
-    function formatCompactTokens(n) {
-      const num = Number(n) || 0;
-      if (num >= 1000000) return `${(num / 1000000).toFixed(2)}M`;
-      if (num >= 100000) return `${Math.round(num / 1000)}k`;
-      if (num >= 1000) return `${(num / 1000).toFixed(1)}k`;
-      return String(num);
-    }
-
-    function formatFullTokens(n) {
-      return (Number(n) || 0).toLocaleString('id-ID');
-    }
-
-    function renderTokenUsage(usage) {
-      tokenPill.classList.remove('has-usage', 'warn', 'danger');
-      if (!usage || !usage.contextTokens) {
-        tokenText.textContent = '0 · 0%';
-        tokenPill.title = 'Belum ada pemakaian token di sesi ini.\nAkan otomatis ter-update setelah kamu mengirim prompt ke AGY.';
-        return;
-      }
-      const pct = Number(usage.contextPercent) || 0;
-      const pctLabel = `${pct.toFixed(1)}%`;
-      tokenText.textContent = `${formatCompactTokens(usage.contextTokens)} · ${pctLabel}`;
-      tokenPill.classList.add('has-usage');
-      if (pct >= 85) {
-        tokenPill.classList.add('danger');
-      } else if (pct >= 60) {
-        tokenPill.classList.add('warn');
-      }
-
-      const lines = [
-        `Context: ${formatFullTokens(usage.contextTokens)} / ${formatFullTokens(usage.contextLimit)} token (${pctLabel})`,
-        `Turn terakhir: +${formatFullTokens(usage.turnInputTokens)} input · ${formatFullTokens(usage.turnOutputTokens)} output (${formatFullTokens(usage.cacheReadTokens)} cache)`,
-      ];
-      if (usage.model) lines.push(`Model: ${usage.model}`);
-      if (pct >= 80) lines.push('Tip: Context hampir penuh — klik untuk /compact atau tombol + untuk chat baru.');
-      tokenPill.title = lines.join('\n');
-    }
 
     function renderPayload(data) {
       if (!data) return;
@@ -509,6 +473,7 @@
 
       const isFullscreen = Boolean(data.fullscreen);
       const isAutoYes = Boolean(data.autoYes);
+      const isRemoteControl = Boolean(data.remoteControl);
       const isLoading = Boolean(data.loading);
 
       card.classList.toggle('fullscreen', isFullscreen);
@@ -527,8 +492,6 @@
         ? `Quick Prompts, Restart AGY & Opsi (${modeBits.join(' • ')})\nShortcut: Ctrl+Shift+P`
         : 'Quick Prompts, Restart AGY, Ukuran & Mode/Effort (Ctrl+Shift+P)';
 
-      renderTokenUsage(data.tokenUsage);
-
       const changesCount = Number(data.changesCount) || 0;
       changesBadge.textContent = String(changesCount);
       btnCmdChanges.classList.toggle('has-changes', changesCount > 0);
@@ -540,6 +503,11 @@
       chkCmdAutoYes.disabled = isLoading;
       lblCmdAutoYes.classList.toggle('active', isAutoYes);
       lblCmdAutoYes.classList.toggle('disabled', isLoading);
+
+      chkCmdRemote.checked = isRemoteControl;
+      chkCmdRemote.disabled = isLoading;
+      lblCmdRemote.classList.toggle('active', isRemoteControl);
+      lblCmdRemote.classList.toggle('disabled', isLoading);
 
       btnCmdFullscreen.innerHTML = isFullscreen ? ICON_RESTORE : ICON_FULLSCREEN;
       btnCmdFullscreen.title = isFullscreen ? 'Keluar Fullscreen (F11 / Esc)' : 'Fullscreen Mini CMD (F11)';
@@ -557,10 +525,6 @@
       window.mikuAPI.showToolsMenu();
     });
 
-    tokenPill.addEventListener('click', () => {
-      window.mikuAPI.showToolsMenu();
-    });
-
     btnCmdChanges.addEventListener('click', () => {
       window.mikuAPI.toggleChanges();
     });
@@ -569,6 +533,12 @@
       const enabled = chkCmdAutoYes.checked;
       lblCmdAutoYes.classList.toggle('active', enabled);
       window.mikuAPI.setMiniCmdAutoYes(enabled);
+    });
+
+    chkCmdRemote.addEventListener('change', () => {
+      const enabled = chkCmdRemote.checked;
+      lblCmdRemote.classList.toggle('active', enabled);
+      window.mikuAPI.setMiniCmdRemoteControl(enabled);
     });
 
     btnCmdNew.addEventListener('click', () => {

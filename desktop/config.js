@@ -73,6 +73,7 @@ function getDefaultConfig() {
     miniCmdCwd: '', // Empty = workspace root; remembered when user picks folder in Mini CMD
     miniCmdRecentCwds: [], // Up to 8 recent workspace directories for quick switching
     miniCmdAutoYes: false, // Launch AGY in Mini CMD with --dangerously-skip-permissions
+    miniCmdRemoteControl: false, // Launch AGY in Mini CMD with --remote-control
     miniCmdAutoResume: true, // Auto-resume last AGY conversation
     miniCmdSessionPersist: 'restart', // 'restart' (only on Restart) | 'always' (also across Quit & Reopen)
     miniCmdLastSessions: {}, // Map of normalized cwd -> last AGY conversationId (used when persist === 'always')
