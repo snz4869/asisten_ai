@@ -616,6 +616,8 @@ function buildBubblePayload(overrides = {}) {
     agyMode: activeTab ? (activeTab.agyMode || '') : ((config && config.miniCmdAgyMode) || ''),
     agyEffort: activeTab ? (activeTab.agyEffort || '') : ((config && config.miniCmdAgyEffort) || ''),
     miniCmdSize: (config && config.miniCmdSize) || 'normal',
+    fontSize: (config && Number(config.miniCmdFontSize)) || 16,
+    clickToMoveCursor: config ? config.miniCmdClickCursor !== false : true,
     tabs: serializeTabsForBubble(),
     activeTabId: activeTab ? activeTab.id : '',
     canAddTab: terminalTabs.length < MAX_MINI_CMD_TABS,
@@ -878,6 +880,7 @@ function ensureMiniCmdController() {
     onSearchShortcut: () => openMiniCmdSearch(),
     onTabShortcut: (action, index) => handleMiniCmdTabShortcut(action, index),
     onVoiceShortcut: () => toggleMiniCmdVoice(),
+    onZoomShortcut: (action) => zoomMiniCmdFont(action),
   });
   return miniCmd;
 }
@@ -1363,6 +1366,8 @@ async function openMiniCmdMode({
       resumeConversationId,
       continueLast: shouldContinueLast,
       theme,
+      fontSize: (config && Number(config.miniCmdFontSize)) || 16,
+      clickToMoveCursor: config ? config.miniCmdClickCursor !== false : true,
       ownerHwnd: getNativeHwndString(bubbleWin),
     });
   } catch (err) {
@@ -3163,6 +3168,64 @@ function applyMiniCmdSize(sizeKey) {
   refreshTrayMenu();
 }
 
+async function applyMiniCmdFontSize(nextSize) {
+  const clamped = Math.max(10, Math.min(32, Math.round(Number(nextSize) || 16)));
+  config.miniCmdFontSize = clamped;
+  saveConfig(app.getPath('userData'), config);
+  if (miniCmd && miniCmd.hasSession) {
+    await miniCmd.setFontSize(clamped);
+  }
+  emitBubbleState();
+  emitMascotEvent({ type: 'info', text: `🔎 Font terminal: ${clamped}px` });
+  return { ok: true, fontSize: clamped };
+}
+
+function zoomMiniCmdFont(action) {
+  const cur = (config && Number(config.miniCmdFontSize)) || 16;
+  if (action === 'in') return applyMiniCmdFontSize(cur + 2);
+  if (action === 'out') return applyMiniCmdFontSize(cur - 2);
+  return applyMiniCmdFontSize(16);
+}
+
+async function copyMiniCmdOutput({ lastLines = 0 } = {}) {
+  if (!miniCmd || !miniCmd.hasSession) return { ok: false, error: 'Mini CMD belum terbuka.' };
+  const res = await miniCmd.readOutput({ lastLines });
+  if (!res || !res.ok) return { ok: false, error: 'Gagal membaca output terminal.' };
+  clipboard.writeText(res.text || '');
+  const label = lastLines > 0 ? `${res.lineCount} baris terakhir` : `${res.lineCount} baris output`;
+  emitMascotEvent({ type: 'celebrate', text: `📋 Disalin ${label} terminal!` });
+  return { ok: true, lineCount: res.lineCount };
+}
+
+async function exportMiniCmdOutput() {
+  if (!miniCmd || !miniCmd.hasSession) return { ok: false, error: 'Mini CMD belum terbuka.' };
+  const res = await miniCmd.readOutput({ lastLines: 0 });
+  if (!res || !res.ok) return { ok: false, error: 'Gagal membaca output terminal.' };
+  const cwdName = (path.basename(getMiniCmdCwd()) || 'terminal').replace(/[^a-zA-Z0-9_-]+/g, '-');
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const parent = (bubbleWin && !bubbleWin.isDestroyed()) ? bubbleWin : mascotWin;
+  const pick = await dialog.showSaveDialog(parent, {
+    title: 'Export Output Terminal ke .txt',
+    defaultPath: path.join(getMiniCmdCwd(), `terminal-${cwdName}-${stamp}.txt`),
+    filters: [{ name: 'Text File', extensions: ['txt', 'log'] }],
+  });
+  if (pick.canceled || !pick.filePath) return { canceled: true };
+  fs.writeFileSync(pick.filePath, res.text || '', 'utf8');
+  emitMascotEvent({ type: 'celebrate', text: `💾 Output diekspor ke ${path.basename(pick.filePath)}` });
+  return { ok: true, path: pick.filePath, lineCount: res.lineCount };
+}
+
+async function setMiniCmdClickCursor(enabled) {
+  const next = Boolean(enabled);
+  config.miniCmdClickCursor = next;
+  saveConfig(app.getPath('userData'), config);
+  if (miniCmd && miniCmd.hasSession) {
+    await miniCmd.setClickMoveCursor(next);
+  }
+  emitBubbleState();
+  return { ok: true, enabled: next };
+}
+
 async function applyAgyPreset({ agyMode, agyEffort } = {}) {
   let changed = false;
   if (agyMode !== undefined && agyMode !== config.miniCmdAgyMode) {
@@ -3518,6 +3581,30 @@ function showToolsMenu(parentWin = null) {
       ],
     },
     {
+      label: `Ukuran Font (${(config && Number(config.miniCmdFontSize)) || 16}px)`,
+      submenu: [
+        { label: 'Perbesar Font (Ctrl++)', click: () => zoomMiniCmdFont('in') },
+        { label: 'Perkecil Font (Ctrl+-)', click: () => zoomMiniCmdFont('out') },
+        { label: 'Reset Font 16px (Ctrl+0)', click: () => zoomMiniCmdFont('reset') },
+      ],
+    },
+    {
+      label: 'Output Terminal',
+      enabled: Boolean(miniCmd && miniCmd.hasSession),
+      submenu: [
+        { label: 'Salin Semua Output', click: () => copyMiniCmdOutput({ lastLines: 0 }) },
+        { label: 'Salin 100 Baris Terakhir', click: () => copyMiniCmdOutput({ lastLines: 100 }) },
+        { type: 'separator' },
+        { label: 'Export Output ke .txt...', click: () => exportMiniCmdOutput() },
+      ],
+    },
+    {
+      label: 'Klik Mouse Pindah Kursor Input',
+      type: 'checkbox',
+      checked: config ? config.miniCmdClickCursor !== false : true,
+      click: (item) => setMiniCmdClickCursor(item.checked),
+    },
+    {
       label: `Mode AGY${curMode ? ` (${curMode})` : ''}`,
       submenu: [
         { label: 'Default (AGY)', type: 'radio', checked: curMode === '', click: () => applyAgyPreset({ agyMode: '' }) },
@@ -3695,6 +3782,10 @@ function setupIPC() {
       return { ok: false, error: (err && err.message) || 'Gagal memasang faster-whisper.' };
     }
   });
+  ipcMain.handle('minicmd:zoom-font', (_, action) => zoomMiniCmdFont(String(action || 'reset')));
+  ipcMain.handle('minicmd:copy-output', (_, opts) => copyMiniCmdOutput(opts || {}));
+  ipcMain.handle('minicmd:export-output', () => exportMiniCmdOutput());
+  ipcMain.handle('minicmd:set-click-cursor', (_, enabled) => setMiniCmdClickCursor(enabled));
 
   ipcMain.on('changes:toggle', () => toggleChangesWindow());
   ipcMain.on('changes:close', () => {

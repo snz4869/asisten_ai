@@ -61,6 +61,7 @@ public class MikuWin32 {
     return true;
   }
 
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
   [StructLayout(LayoutKind.Sequential)] public struct COORD { public short X; public short Y; }
   [StructLayout(LayoutKind.Sequential)] public struct SMALL_RECT { public short Left; public short Top; public short Right; public short Bottom; }
   [StructLayout(LayoutKind.Explicit, CharSet = CharSet.Unicode)]
@@ -74,18 +75,315 @@ public class MikuWin32 {
     public int bFullscreenSupported;
     [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)] public uint[] ColorTable;
   }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  public struct CONSOLE_FONT_INFOEX {
+    public uint cbSize; public uint nFont; public COORD dwFontSize; public uint FontFamily; public uint FontWeight;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string FaceName;
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  public struct CONSOLE_SELECTION_INFO {
+    public uint dwFlags; public COORD dwSelectionAnchor; public SMALL_RECT srSelection;
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  public struct CONSOLE_CURSOR_INFO {
+    public uint dwSize; public bool bVisible;
+  }
+  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint);
+  [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint uCode, uint uMapType);
   [DllImport("kernel32.dll")] public static extern bool FreeConsole();
   [DllImport("kernel32.dll", SetLastError = true)] public static extern bool AttachConsole(uint pid);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr CreateFile(string name, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
   [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
   [DllImport("kernel32.dll")] public static extern bool GetConsoleScreenBufferInfoEx(IntPtr h, ref CSBIEX info);
   [DllImport("kernel32.dll")] public static extern bool SetConsoleScreenBufferInfoEx(IntPtr h, ref CSBIEX info);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool GetCurrentConsoleFontEx(IntPtr h, bool maxWin, ref CONSOLE_FONT_INFOEX info);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool SetCurrentConsoleFontEx(IntPtr h, bool maxWin, ref CONSOLE_FONT_INFOEX info);
+  [DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetConsoleSelectionInfo(out CONSOLE_SELECTION_INFO info);
+  [DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetConsoleCursorInfo(IntPtr h, out CONSOLE_CURSOR_INFO info);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool ReadConsoleOutput(IntPtr h, [Out] CHAR_INFO[] buf, COORD bufSize, COORD bufCoord, ref SMALL_RECT readRegion);
   [DllImport("kernel32.dll", SetLastError = true)] public static extern bool WriteConsoleOutputAttribute(IntPtr h, ushort[] attrs, uint len, COORD coord, out uint written);
   [DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetConsoleWindowInfo(IntPtr h, bool bAbsolute, ref SMALL_RECT rect);
   [DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
   [DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
   [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
+
+  public static int ApplyFontSize(uint pid, IntPtr hWnd, short fontSize) {
+    if (pid == 0) return -1;
+    short clamped = fontSize < 10 ? (short)10 : (fontSize > 32 ? (short)32 : fontSize);
+    FreeConsole();
+    if (!AttachConsole(pid)) return -1;
+    try {
+      IntPtr hOut = CreateFile("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+      if (hOut == new IntPtr(-1)) return -1;
+      try {
+        var fi = new CONSOLE_FONT_INFOEX();
+        fi.cbSize = (uint)Marshal.SizeOf(typeof(CONSOLE_FONT_INFOEX));
+        if (!GetCurrentConsoleFontEx(hOut, false, ref fi)) return -1;
+        fi.dwFontSize.X = 0;
+        fi.dwFontSize.Y = clamped;
+        if (!SetCurrentConsoleFontEx(hOut, false, ref fi)) return -1;
+        var fiAfter = new CONSOLE_FONT_INFOEX();
+        fiAfter.cbSize = (uint)Marshal.SizeOf(typeof(CONSOLE_FONT_INFOEX));
+        if (GetCurrentConsoleFontEx(hOut, false, ref fiAfter) && fiAfter.dwFontSize.Y > 0) {
+          clamped = fiAfter.dwFontSize.Y;
+        }
+      } finally { CloseHandle(hOut); }
+    } finally { FreeConsole(); }
+    if (hWnd != IntPtr.Zero && IsWindow(hWnd)) {
+      HideScrollbarsIfNeeded(hWnd);
+      InvalidateRect(hWnd, IntPtr.Zero, true);
+    }
+    return clamped;
+  }
+
+  public static string ReadBufferText(uint pid, int lastLines) {
+    if (pid == 0) return "";
+    FreeConsole();
+    if (!AttachConsole(pid)) return "";
+    try {
+      IntPtr hOut = CreateFile("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+      if (hOut == new IntPtr(-1)) return "";
+      try {
+        var info = new CSBIEX();
+        info.cbSize = (uint)Marshal.SizeOf(typeof(CSBIEX));
+        if (!GetConsoleScreenBufferInfoEx(hOut, ref info)) return "";
+        int width = info.dwSize.X;
+        int maxRow = Math.Min(info.dwSize.Y - 1, Math.Max((int)info.dwCursorPosition.Y, (int)info.srWindow.Bottom));
+        if (width <= 0 || maxRow < 0) return "";
+
+        int chunkRows = Math.Max(1, Math.Min(64, 16000 / Math.Max(1, width)));
+        var buf = new CHAR_INFO[width * chunkRows];
+        var lines = new List<string>(maxRow + 1);
+        var sb = new StringBuilder(width);
+        for (int r = 0; r <= maxRow; r += chunkRows) {
+          int rowsToRead = Math.Min(chunkRows, maxRow - r + 1);
+          var region = new SMALL_RECT { Left = 0, Top = (short)r, Right = (short)(width - 1), Bottom = (short)(r + rowsToRead - 1) };
+          if (!ReadConsoleOutput(hOut, buf, new COORD { X = (short)width, Y = (short)rowsToRead }, new COORD { X = 0, Y = 0 }, ref region)) {
+            continue;
+          }
+          for (int y = 0; y < rowsToRead; y++) {
+            int rowOff = y * width;
+            sb.Length = 0;
+            for (int c = 0; c < width; c++) {
+              var cell = buf[rowOff + c];
+              if ((cell.Attributes & 0x0200) != 0) continue;
+              sb.Append(cell.UnicodeChar == '\\0' ? ' ' : cell.UnicodeChar);
+            }
+            lines.Add(sb.ToString().TrimEnd(' '));
+          }
+        }
+        while (lines.Count > 0 && lines[lines.Count - 1].Length == 0) {
+          lines.RemoveAt(lines.Count - 1);
+        }
+        if (lastLines > 0 && lines.Count > lastLines) {
+          lines = lines.GetRange(lines.Count - lastLines, lastLines);
+        }
+        return string.Join("\\r\\n", lines.ToArray());
+      } finally { CloseHandle(hOut); }
+    } finally { FreeConsole(); }
+  }
+
+  public static void SendArrowKeys(IntPtr hWnd, uint vk, int count) {
+    if (hWnd == IntPtr.Zero || !IsWindow(hWnd) || count <= 0) return;
+    uint scan = MapVirtualKey(vk, 0);
+    IntPtr lpDown = (IntPtr)(1 | (scan << 16) | (1u << 24));
+    IntPtr lpUp = (IntPtr)(1 | (scan << 16) | (1u << 24) | (1u << 30) | (1u << 31));
+    for (int i = 0; i < count; i++) {
+      PostMessage(hWnd, 0x0100, (IntPtr)vk, lpDown);
+      PostMessage(hWnd, 0x0101, (IntPtr)vk, lpUp);
+    }
+  }
+
+  static bool IsHorizBorderLine(CHAR_INFO[] row, int width) {
+    int nonSpace = 0;
+    int borderChars = 0;
+    for (int c = 0; c < width; c++) {
+      char ch = row[c].UnicodeChar;
+      if (ch == '\\0' || ch == ' ') continue;
+      nonSpace++;
+      if (ch == '\\u2500' || ch == '\\u2550' || ch == '-' || ch == '_' || ch == '\\u2502' || ch == '\\u2503' || ch == '\\u256d' || ch == '\\u256e' || ch == '\\u2570' || ch == '\\u256f' || ch == '\\u250c' || ch == '\\u2510' || ch == '\\u2514' || ch == '\\u2518') {
+        borderChars++;
+      }
+    }
+    return nonSpace == 0 || (nonSpace >= 6 && borderChars * 10 >= nonSpace * 8);
+  }
+
+  static void GetRowBounds(CHAR_INFO[] row, int width, out int startCol, out int endCol) {
+    int s = 0;
+    int e = width;
+    if (e > 0 && (row[0].UnicodeChar == '\\u2502' || row[0].UnicodeChar == '\\u2503')) s = 1;
+    if (e > s && (row[e - 1].UnicodeChar == '\\u2502' || row[e - 1].UnicodeChar == '\\u2503')) e--;
+    while (e > s && (row[e - 1].UnicodeChar == ' ' || row[e - 1].UnicodeChar == '\\0')) e--;
+    startCol = s;
+    endCol = e;
+  }
+
+  public static bool MoveCursorToCell(uint pid, IntPtr hWnd, int clickCol, int clickRow, bool cancelQuickEditMark) {
+    if (pid == 0 || hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+    FreeConsole();
+    if (!AttachConsole(pid)) return false;
+    int delta = 0;
+    try {
+      IntPtr hOut = CreateFile("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+      if (hOut == new IntPtr(-1)) return false;
+      try {
+        if (cancelQuickEditMark) {
+          CONSOLE_SELECTION_INFO sel;
+          if (GetConsoleSelectionInfo(out sel) && (sel.dwFlags & 1u) != 0) {
+            if (sel.srSelection.Left != sel.srSelection.Right || sel.srSelection.Top != sel.srSelection.Bottom) {
+              return false; // User dragged or double-clicked a text selection; preserve it.
+            }
+            PostMessage(hWnd, 0x0100, (IntPtr)0x1B, IntPtr.Zero);
+            PostMessage(hWnd, 0x0101, (IntPtr)0x1B, IntPtr.Zero);
+            Thread.Sleep(15);
+          }
+        }
+
+        var csbi = new CSBIEX();
+        csbi.cbSize = (uint)Marshal.SizeOf(typeof(CSBIEX));
+        if (!GetConsoleScreenBufferInfoEx(hOut, ref csbi)) return false;
+        int width = csbi.dwSize.X;
+        if (width <= 0 || clickRow < csbi.srWindow.Top || clickRow > csbi.srWindow.Bottom || clickCol < 0 || clickCol >= width) {
+          return false;
+        }
+
+        CONSOLE_CURSOR_INFO curInfo;
+        bool hasCurInfo = GetConsoleCursorInfo(hOut, out curInfo);
+        int curX = -1, curY = -1;
+        if (hasCurInfo && curInfo.bVisible) {
+          curX = csbi.dwCursorPosition.X;
+          curY = csbi.dwCursorPosition.Y;
+        } else {
+          // Software caret fallback (e.g. TUI apps with hidden hardware cursor)
+          int scanTop = Math.Max((int)csbi.srWindow.Top, clickRow - 3);
+          int scanBot = Math.Min((int)csbi.srWindow.Bottom, clickRow + 3);
+          int scanRows = scanBot - scanTop + 1;
+          var scanBuf = new CHAR_INFO[width * scanRows];
+          var scanReg = new SMALL_RECT { Left = 0, Top = (short)scanTop, Right = (short)(width - 1), Bottom = (short)scanBot };
+          int foundCount = 0;
+          if (ReadConsoleOutput(hOut, scanBuf, new COORD { X = (short)width, Y = (short)scanRows }, new COORD { X = 0, Y = 0 }, ref scanReg)) {
+            for (int y = 0; y < scanRows; y++) {
+              int rowOff = y * width;
+              for (int c = 0; c < width; c++) {
+                ushort a = scanBuf[rowOff + c].Attributes;
+                bool isCaretCell = ((a & 0x4000) != 0) || (((a >> 4) & 0x0F) != 0);
+                if (!isCaretCell) continue;
+                bool leftPlain = (c == 0) || ((((scanBuf[rowOff + c - 1].Attributes >> 4) & 0x0F) == 0) && ((scanBuf[rowOff + c - 1].Attributes & 0x4000) == 0));
+                bool rightPlain = (c == width - 1) || ((((scanBuf[rowOff + c + 1].Attributes >> 4) & 0x0F) == 0) && ((scanBuf[rowOff + c + 1].Attributes & 0x4000) == 0));
+                if (leftPlain && rightPlain) {
+                  curX = c;
+                  curY = scanTop + y;
+                  foundCount++;
+                }
+              }
+            }
+          }
+          if (foundCount != 1) {
+            if (Math.Abs((int)csbi.dwCursorPosition.Y - clickRow) <= 3) {
+              curX = csbi.dwCursorPosition.X;
+              curY = csbi.dwCursorPosition.Y;
+            } else {
+              return false;
+            }
+          }
+        }
+
+        if (Math.Abs(clickRow - curY) > 4) return false;
+
+        int minR = Math.Min(clickRow, curY);
+        int maxR = Math.Max(clickRow, curY);
+        int rCount = maxR - minR + 1;
+        var rowsBuf = new CHAR_INFO[width * rCount];
+        var reg = new SMALL_RECT { Left = 0, Top = (short)minR, Right = (short)(width - 1), Bottom = (short)maxR };
+        if (!ReadConsoleOutput(hOut, rowsBuf, new COORD { X = (short)width, Y = (short)rCount }, new COORD { X = 0, Y = 0 }, ref reg)) {
+          return false;
+        }
+
+        var rowArrays = new CHAR_INFO[rCount][];
+        var starts = new int[rCount];
+        var ends = new int[rCount];
+        for (int i = 0; i < rCount; i++) {
+          rowArrays[i] = new CHAR_INFO[width];
+          Array.Copy(rowsBuf, i * width, rowArrays[i], 0, width);
+          GetRowBounds(rowArrays[i], width, out starts[i], out ends[i]);
+        }
+
+        if (clickRow != curY) {
+          for (int i = 0; i < rCount; i++) {
+            if (IsHorizBorderLine(rowArrays[i], width)) return false;
+          }
+        }
+
+        int clickIdx = clickRow - minR;
+        int curIdx = curY - minR;
+        int maxTarget = (clickRow == curY) ? Math.Max(curX, ends[clickIdx]) : ends[clickIdx];
+        int targetCol = Math.Max(starts[clickIdx], Math.Min(clickCol, Math.Max(starts[clickIdx], maxTarget)));
+
+        if (clickRow == curY) {
+          delta = targetCol - curX;
+        } else if (clickRow < curY) {
+          int steps = Math.Max(0, curX - starts[curIdx]);
+          for (int i = clickIdx + 1; i < curIdx; i++) steps += Math.Max(0, ends[i] - starts[i]);
+          steps += Math.Max(0, ends[clickIdx] - targetCol);
+          delta = -steps;
+        } else {
+          int steps = Math.Max(0, ends[curIdx] - curX);
+          for (int i = curIdx + 1; i < clickIdx; i++) steps += Math.Max(0, ends[i] - starts[i]);
+          steps += Math.Max(0, targetCol - starts[clickIdx]);
+          delta = steps;
+        }
+      } finally { CloseHandle(hOut); }
+    } finally { FreeConsole(); }
+
+    if (delta == 0 || Math.Abs(delta) > 250) return false;
+    SendArrowKeys(hWnd, delta < 0 ? 0x25u : 0x27u, Math.Abs(delta));
+    return true;
+  }
+
+  public static bool MoveCursorToScreenPoint(uint pid, IntPtr hWnd, int screenX, int screenY) {
+    if (pid == 0 || hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+    RECT cr;
+    if (!GetClientRect(hWnd, out cr)) return false;
+    var origin = new POINT { X = 0, Y = 0 };
+    if (!ClientToScreen(hWnd, ref origin)) return false;
+    int clientW = cr.Right - cr.Left;
+    int clientH = cr.Bottom - cr.Top;
+    int relX = screenX - origin.X;
+    int relY = screenY - origin.Y;
+    if (clientW <= 0 || clientH <= 0 || relX < 0 || relY < 0 || relX >= clientW || relY >= clientH) return false;
+
+    int clickCol = -1, clickRow = -1;
+    FreeConsole();
+    if (!AttachConsole(pid)) return false;
+    try {
+      IntPtr hOut = CreateFile("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+      if (hOut == new IntPtr(-1)) return false;
+      try {
+        var csbi = new CSBIEX();
+        csbi.cbSize = (uint)Marshal.SizeOf(typeof(CSBIEX));
+        if (!GetConsoleScreenBufferInfoEx(hOut, ref csbi)) return false;
+        int visCols = csbi.srWindow.Right - csbi.srWindow.Left + 1;
+        int visRows = csbi.srWindow.Bottom - csbi.srWindow.Top + 1;
+        if (visCols <= 0 || visRows <= 0) return false;
+
+        double cellW = (double)clientW / visCols;
+        double cellH = (double)clientH / visRows;
+        var fi = new CONSOLE_FONT_INFOEX();
+        fi.cbSize = (uint)Marshal.SizeOf(typeof(CONSOLE_FONT_INFOEX));
+        if (GetCurrentConsoleFontEx(hOut, false, ref fi) && fi.dwFontSize.X > 0 && fi.dwFontSize.Y > 0) {
+          if (Math.Abs(fi.dwFontSize.X - cellW) <= 1.5 && Math.Abs(fi.dwFontSize.Y - cellH) <= 1.5) {
+            cellW = fi.dwFontSize.X;
+            cellH = fi.dwFontSize.Y;
+          }
+        }
+        clickCol = csbi.srWindow.Left + (int)(relX / cellW);
+        clickRow = csbi.srWindow.Top + (int)(relY / cellH);
+      } finally { CloseHandle(hOut); }
+    } finally { FreeConsole(); }
+
+    if (clickCol < 0 || clickRow < 0) return false;
+    return MoveCursorToCell(pid, hWnd, clickCol, clickRow, true);
+  }
 
   static readonly object _outLock = new object();
   public static void WriteJsonLine(string json) {
@@ -582,6 +880,16 @@ public class MikuPasteBridge {
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
   [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
 
+  public delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
+  [StructLayout(LayoutKind.Sequential)]
+  public struct MSLLHOOKSTRUCT {
+    public POINT pt; public uint mouseData; public uint flags; public uint time; public IntPtr dwExtraInfo;
+  }
+  [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
+  [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hhk);
+  [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT pt);
+
   const int HOTKEY_PASTE_ID = 0x4D56;
   const int HOTKEY_FIND_ID = 0x4D46;
   const int HOTKEY_FIND_SHIFT_ID = 0x4D47;
@@ -591,6 +899,15 @@ public class MikuPasteBridge {
   const int HOTKEY_PREV_TAB_ID = 0x4D0A;
   const int HOTKEY_TAB_1_ID = 0x4D31;
   const int HOTKEY_VOICE_ID = 0x4D4D;
+  const int HOTKEY_ZOOM_IN_ID = 0x4D6B;
+  const int HOTKEY_ZOOM_IN_NUM_ID = 0x4D6C;
+  const int HOTKEY_ZOOM_OUT_ID = 0x4D6D;
+  const int HOTKEY_ZOOM_OUT_NUM_ID = 0x4D6E;
+  const int HOTKEY_ZOOM_RESET_ID = 0x4D6F;
+  const int HOTKEY_ZOOM_RESET_NUM_ID = 0x4D70;
+  const int WH_MOUSE_LL = 14;
+  const int WM_LBUTTONDOWN = 0x0201;
+  const int WM_LBUTTONUP = 0x0202;
   const uint MOD_ALT = 0x0001;
   const uint MOD_CONTROL = 0x0002;
   const uint MOD_SHIFT = 0x0004;
@@ -602,6 +919,12 @@ public class MikuPasteBridge {
   const uint VK_M = 0x4D;
   const uint VK_TAB = 0x09;
   const uint VK_1 = 0x31;
+  const uint VK_OEM_PLUS = 0xBB;
+  const uint VK_OEM_MINUS = 0xBD;
+  const uint VK_ADD = 0x6B;
+  const uint VK_SUBTRACT = 0x6D;
+  const uint VK_0 = 0x30;
+  const uint VK_NUMPAD0 = 0x60;
   const uint WM_HOTKEY = 0x0312;
   const uint WM_QUIT = 0x0012;
   const uint WM_APP_SYNC = 0x8001;
@@ -612,6 +935,8 @@ public class MikuPasteBridge {
 
   static readonly object _lock = new object();
   static IntPtr _targetHwnd = IntPtr.Zero;
+  static uint _targetPid = 0;
+  static bool _clickMoveEnabled = true;
   static uint _threadId = 0;
   static bool _pasteReg = false;
   static bool _findReg = false;
@@ -621,12 +946,25 @@ public class MikuPasteBridge {
   static bool _nextTabReg = false;
   static bool _prevTabReg = false;
   static bool _voiceReg = false;
+  static bool _zoomInReg = false;
+  static bool _zoomInNumReg = false;
+  static bool _zoomOutReg = false;
+  static bool _zoomOutNumReg = false;
+  static bool _zoomResetReg = false;
+  static bool _zoomResetNumReg = false;
   static readonly bool[] _tabNumReg = new bool[8];
   static WinEventDelegate _winEventCb = null;
+  static LowLevelMouseProc _mouseProc = null;
+  static IntPtr _mouseHook = IntPtr.Zero;
+  static bool _trackingClick = false;
+  static POINT _downPt;
+  static int _downTick = 0;
+  static int _lastClickTick = 0;
 
-  public static void SetTarget(IntPtr hWnd) {
+  public static void SetTarget(IntPtr hWnd, uint pid = 0) {
     lock (_lock) {
       _targetHwnd = hWnd;
+      _targetPid = pid;
       if (_threadId == 0 && hWnd != IntPtr.Zero) {
         var readyEvt = new ManualResetEventSlim(false);
         var th = new Thread(() => RunLoop(readyEvt));
@@ -641,14 +979,67 @@ public class MikuPasteBridge {
     }
   }
 
+  public static void SetClickMoveEnabled(bool enabled) {
+    lock (_lock) {
+      _clickMoveEnabled = enabled;
+      if (_threadId != 0) {
+        PostThreadMessage(_threadId, WM_APP_SYNC, IntPtr.Zero, IntPtr.Zero);
+      }
+    }
+  }
+
   public static void Stop() {
     lock (_lock) {
       _targetHwnd = IntPtr.Zero;
+      _targetPid = 0;
       if (_threadId != 0) {
         PostThreadMessage(_threadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
         _threadId = 0;
       }
     }
+  }
+
+  static IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam) {
+    if (nCode >= 0 && _clickMoveEnabled) {
+      int msg = wParam.ToInt32();
+      IntPtr target = _targetHwnd;
+      if (target != IntPtr.Zero && IsWindow(target) && GetForegroundWindow() == target) {
+        if (msg == WM_LBUTTONDOWN) {
+          var hs = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
+          if (WindowFromPoint(hs.pt) == target) {
+            _downPt = hs.pt;
+            _downTick = Environment.TickCount;
+            _trackingClick = true;
+          } else {
+            _trackingClick = false;
+          }
+        } else if (msg == WM_LBUTTONUP && _trackingClick) {
+          _trackingClick = false;
+          var hs = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
+          int now = Environment.TickCount;
+          int dx = Math.Abs(hs.pt.X - _downPt.X);
+          int dy = Math.Abs(hs.pt.Y - _downPt.Y);
+          uint elapsed = unchecked((uint)(now - _downTick));
+          uint sinceLast = unchecked((uint)(now - _lastClickTick));
+          if (dx <= 4 && dy <= 4 && elapsed < 400 && sinceLast > 380 && WindowFromPoint(hs.pt) == target) {
+            _lastClickTick = now;
+            IntPtr h = target;
+            uint p = _targetPid;
+            int cx = hs.pt.X;
+            int cy = hs.pt.Y;
+            ThreadPool.QueueUserWorkItem(_ => {
+              Thread.Sleep(35);
+              if (_targetHwnd == h && GetForegroundWindow() == h && _clickMoveEnabled && p != 0) {
+                try { MikuWin32.MoveCursorToScreenPoint(p, h, cx, cy); } catch {}
+              }
+            });
+          }
+        }
+      } else {
+        _trackingClick = false;
+      }
+    }
+    return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
   }
 
   static void UnregisterAll() {
@@ -660,8 +1051,19 @@ public class MikuPasteBridge {
     if (_nextTabReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_NEXT_TAB_ID); _nextTabReg = false; }
     if (_prevTabReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_PREV_TAB_ID); _prevTabReg = false; }
     if (_voiceReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_VOICE_ID); _voiceReg = false; }
+    if (_zoomInReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_ZOOM_IN_ID); _zoomInReg = false; }
+    if (_zoomInNumReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_ZOOM_IN_NUM_ID); _zoomInNumReg = false; }
+    if (_zoomOutReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_ZOOM_OUT_ID); _zoomOutReg = false; }
+    if (_zoomOutNumReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_ZOOM_OUT_NUM_ID); _zoomOutNumReg = false; }
+    if (_zoomResetReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_ZOOM_RESET_ID); _zoomResetReg = false; }
+    if (_zoomResetNumReg) { UnregisterHotKey(IntPtr.Zero, HOTKEY_ZOOM_RESET_NUM_ID); _zoomResetNumReg = false; }
     for (int i = 0; i < 8; i++) {
       if (_tabNumReg[i]) { UnregisterHotKey(IntPtr.Zero, HOTKEY_TAB_1_ID + i); _tabNumReg[i] = false; }
+    }
+    if (_mouseHook != IntPtr.Zero) {
+      UnhookWindowsHookEx(_mouseHook);
+      _mouseHook = IntPtr.Zero;
+      _trackingClick = false;
     }
   }
 
@@ -677,8 +1079,22 @@ public class MikuPasteBridge {
       if (!_nextTabReg) _nextTabReg = RegisterHotKey(IntPtr.Zero, HOTKEY_NEXT_TAB_ID, MOD_CONTROL | MOD_NOREPEAT, VK_TAB);
       if (!_prevTabReg) _prevTabReg = RegisterHotKey(IntPtr.Zero, HOTKEY_PREV_TAB_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_TAB);
       if (!_voiceReg) _voiceReg = RegisterHotKey(IntPtr.Zero, HOTKEY_VOICE_ID, MOD_ALT | MOD_NOREPEAT, VK_M);
+      if (!_zoomInReg) _zoomInReg = RegisterHotKey(IntPtr.Zero, HOTKEY_ZOOM_IN_ID, MOD_CONTROL | MOD_NOREPEAT, VK_OEM_PLUS);
+      if (!_zoomInNumReg) _zoomInNumReg = RegisterHotKey(IntPtr.Zero, HOTKEY_ZOOM_IN_NUM_ID, MOD_CONTROL | MOD_NOREPEAT, VK_ADD);
+      if (!_zoomOutReg) _zoomOutReg = RegisterHotKey(IntPtr.Zero, HOTKEY_ZOOM_OUT_ID, MOD_CONTROL | MOD_NOREPEAT, VK_OEM_MINUS);
+      if (!_zoomOutNumReg) _zoomOutNumReg = RegisterHotKey(IntPtr.Zero, HOTKEY_ZOOM_OUT_NUM_ID, MOD_CONTROL | MOD_NOREPEAT, VK_SUBTRACT);
+      if (!_zoomResetReg) _zoomResetReg = RegisterHotKey(IntPtr.Zero, HOTKEY_ZOOM_RESET_ID, MOD_CONTROL | MOD_NOREPEAT, VK_0);
+      if (!_zoomResetNumReg) _zoomResetNumReg = RegisterHotKey(IntPtr.Zero, HOTKEY_ZOOM_RESET_NUM_ID, MOD_CONTROL | MOD_NOREPEAT, VK_NUMPAD0);
       for (int i = 0; i < 8; i++) {
         if (!_tabNumReg[i]) _tabNumReg[i] = RegisterHotKey(IntPtr.Zero, HOTKEY_TAB_1_ID + i, MOD_CONTROL | MOD_NOREPEAT, VK_1 + (uint)i);
+      }
+      if (_clickMoveEnabled && _mouseHook == IntPtr.Zero) {
+        if (_mouseProc == null) _mouseProc = new LowLevelMouseProc(MouseHookCallback);
+        _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, IntPtr.Zero, 0);
+      } else if (!_clickMoveEnabled && _mouseHook != IntPtr.Zero) {
+        UnhookWindowsHookEx(_mouseHook);
+        _mouseHook = IntPtr.Zero;
+        _trackingClick = false;
       }
     } else {
       UnregisterAll();
@@ -721,6 +1137,12 @@ public class MikuPasteBridge {
             MikuWin32.WriteJsonLine("{\\\"event\\\":\\\"tab-shortcut\\\",\\\"action\\\":\\\"prev\\\"}");
           } else if (hkId == HOTKEY_VOICE_ID) {
             MikuWin32.WriteJsonLine("{\\\"event\\\":\\\"voice-shortcut\\\"}");
+          } else if (hkId == HOTKEY_ZOOM_IN_ID || hkId == HOTKEY_ZOOM_IN_NUM_ID) {
+            MikuWin32.WriteJsonLine("{\\\"event\\\":\\\"zoom-shortcut\\\",\\\"action\\\":\\\"in\\\"}");
+          } else if (hkId == HOTKEY_ZOOM_OUT_ID || hkId == HOTKEY_ZOOM_OUT_NUM_ID) {
+            MikuWin32.WriteJsonLine("{\\\"event\\\":\\\"zoom-shortcut\\\",\\\"action\\\":\\\"out\\\"}");
+          } else if (hkId == HOTKEY_ZOOM_RESET_ID || hkId == HOTKEY_ZOOM_RESET_NUM_ID) {
+            MikuWin32.WriteJsonLine("{\\\"event\\\":\\\"zoom-shortcut\\\",\\\"action\\\":\\\"reset\\\"}");
           } else if (hkId >= HOTKEY_TAB_1_ID && hkId < HOTKEY_TAB_1_ID + 8) {
             int tabIdx = hkId - HOTKEY_TAB_1_ID;
             MikuWin32.WriteJsonLine("{\\\"event\\\":\\\"tab-shortcut\\\",\\\"action\\\":\\\"index\\\",\\\"index\\\":" + tabIdx + "}");
@@ -1007,6 +1429,13 @@ while ($true) {
       Apply-DockStyle $h $cmd.ownerHwnd
       $themed = $false
       try { $themed = [bool](Apply-ThemeForTab $entry $cmd) } catch {}
+      $apid = Get-TabAttachPid $entry
+      if ($null -ne $cmd.fontSize -and [int]$cmd.fontSize -gt 0 -and $apid -gt 0) {
+        try { [MikuWin32]::ApplyFontSize($apid, $h, [int16]$cmd.fontSize) | Out-Null } catch {}
+      }
+      if ($null -ne $cmd.clickToMoveCursor) {
+        try { [MikuPasteBridge]::SetClickMoveEnabled([bool]$cmd.clickToMoveCursor) } catch {}
+      }
       $insertAfter = if ($cmd.topmost) { $HWND_TOPMOST } else { $HWND_NOTOPMOST }
       if ($activate) {
         if ($prevActiveEntry -and [MikuWin32]::IsWindow($prevActiveEntry.hwnd)) {
@@ -1020,7 +1449,7 @@ while ($true) {
         }
         $script:activeTabId = $tabId
         [MikuWin32]::SetForegroundWindow($h) | Out-Null
-        try { [MikuPasteBridge]::SetTarget($h) } catch {}
+        try { [MikuPasteBridge]::SetTarget($h, $apid) } catch {}
       } else {
         $flags = $SWP_FRAMECHANGED -bor $SWP_NOACTIVATE
         [MikuWin32]::SetWindowPos($h, $insertAfter, [int]$cmd.x, [int]$cmd.y, [int]$cmd.w, [int]$cmd.h, $flags) | Out-Null
@@ -1058,7 +1487,8 @@ while ($true) {
       }
       $script:activeTabId = $tabId
       if ($cmd.focus) { [MikuWin32]::SetForegroundWindow($entry.hwnd) | Out-Null }
-      try { [MikuPasteBridge]::SetTarget($entry.hwnd) } catch {}
+      $apid = Get-TabAttachPid $entry
+      try { [MikuPasteBridge]::SetTarget($entry.hwnd, $apid) } catch {}
       Send-Resp @{ id = $id; ok = $true; alive = $true; tabId = $tabId }
     }
     elseif ($op -eq 'closetab') {
@@ -1087,7 +1517,8 @@ while ($true) {
         Hide-Scrollbars $entry.hwnd
         [MikuWin32]::ShowWindow($entry.hwnd, $SW_SHOW) | Out-Null
         if ($cmd.focus) { [MikuWin32]::SetForegroundWindow($entry.hwnd) | Out-Null }
-        try { [MikuPasteBridge]::SetTarget($entry.hwnd) } catch {}
+        $apid = Get-TabAttachPid $entry
+        try { [MikuPasteBridge]::SetTarget($entry.hwnd, $apid) } catch {}
       }
       Send-Resp @{ id = $id; ok = $alive; alive = $alive }
     }
@@ -1228,6 +1659,58 @@ while ($true) {
       }
       Send-Resp @{ id = $id; ok = $ok; alive = $alive }
     }
+    elseif ($op -eq 'fontsize') {
+      $targetSize = [int16]$cmd.fontSize
+      $appliedSize = -1
+      $anyOk = $false
+      foreach ($k in @($script:tabs.Keys)) {
+        $entry = $script:tabs[$k]
+        if ($entry -and $entry.hwnd -ne [IntPtr]::Zero -and [MikuWin32]::IsWindow($entry.hwnd)) {
+          $apid = Get-TabAttachPid $entry
+          if ($apid -gt 0) {
+            $resSz = [MikuWin32]::ApplyFontSize($apid, $entry.hwnd, $targetSize)
+            if ($resSz -gt 0) {
+              $appliedSize = $resSz
+              $anyOk = $true
+            }
+          }
+        }
+      }
+      Send-Resp @{ id = $id; ok = $anyOk; fontSize = $appliedSize }
+    }
+    elseif ($op -eq 'readoutput') {
+      $entry = Get-TabEntry $cmd.tabId
+      $alive = ($null -ne $entry) -and ($entry.hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($entry.hwnd)
+      if (-not $alive) {
+        Send-Resp @{ id = $id; ok = $false; alive = $false; text = ''; lineCount = 0 }
+      } else {
+        $apid = Get-TabAttachPid $entry
+        if ($apid -eq 0) {
+          Send-Resp @{ id = $id; ok = $false; alive = $true; text = ''; lineCount = 0 }
+        } else {
+          $txt = [MikuWin32]::ReadBufferText($apid, [int]$cmd.lastLines)
+          $cnt = if ($txt) { ($txt -split "\r?\n").Count } else { 0 }
+          Send-Resp @{ id = $id; ok = $true; alive = $true; text = $txt; lineCount = $cnt }
+        }
+      }
+    }
+    elseif ($op -eq 'clickcursor') {
+      $en = [bool]$cmd.enabled
+      try { [MikuPasteBridge]::SetClickMoveEnabled($en) } catch {}
+      Send-Resp @{ id = $id; ok = $true; enabled = $en }
+    }
+    elseif ($op -eq 'movecursor') {
+      $entry = Get-TabEntry $cmd.tabId
+      $alive = ($null -ne $entry) -and ($entry.hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($entry.hwnd)
+      $moved = $false
+      if ($alive) {
+        $apid = Get-TabAttachPid $entry
+        if ($apid -gt 0) {
+          $moved = [bool]([MikuWin32]::MoveCursorToCell($apid, $entry.hwnd, [int]$cmd.col, [int]$cmd.row, [bool]$cmd.cancelMark))
+        }
+      }
+      Send-Resp @{ id = $id; ok = $alive; alive = $alive; moved = $moved }
+    }
     elseif ($op -eq 'close') {
       if ($cmd.tabId) {
         Close-Tab ([string]$cmd.tabId)
@@ -1279,12 +1762,13 @@ function themePayload(theme) {
 }
 
 class MiniCmdController {
-  constructor({ onExited, onTabExited, onSearchShortcut, onTabShortcut, onVoiceShortcut } = {}) {
+  constructor({ onExited, onTabExited, onSearchShortcut, onTabShortcut, onVoiceShortcut, onZoomShortcut } = {}) {
     this.onExited = onExited || (() => {});
     this.onTabExited = onTabExited || (() => {});
     this.onSearchShortcut = onSearchShortcut || (() => {});
     this.onTabShortcut = onTabShortcut || (() => {});
     this.onVoiceShortcut = onVoiceShortcut || (() => {});
+    this.onZoomShortcut = onZoomShortcut || (() => {});
     this.ps = null;
     this.readyPromise = null;
     this.pending = new Map();
@@ -1420,6 +1904,10 @@ class MiniCmdController {
             this.onVoiceShortcut();
             continue;
           }
+          if (msg.event === 'zoom-shortcut') {
+            this.onZoomShortcut(String(msg.action || ''));
+            continue;
+          }
           if (msg.event === 'tab-shortcut') {
             this.onTabShortcut(String(msg.action || ''), typeof msg.index === 'number' ? msg.index : -1);
             continue;
@@ -1536,6 +2024,8 @@ class MiniCmdController {
     resumeConversationId = '',
     continueLast = false,
     theme = 'mao',
+    fontSize = 16,
+    clickToMoveCursor = true,
     ownerHwnd = '',
   }) {
     const resolvedTabId = String(tabId || 'tab-1');
@@ -1595,6 +2085,8 @@ class MiniCmdController {
       w: Math.round(rect.width),
       h: Math.round(rect.height),
       topmost: Boolean(topmost),
+      fontSize: Math.max(10, Math.min(32, Number(fontSize) || 16)),
+      clickToMoveCursor: clickToMoveCursor !== false,
       ownerHwnd: ownerHwnd ? String(ownerHwnd) : '',
       ...themePayload(theme),
     });
@@ -1700,6 +2192,37 @@ class MiniCmdController {
   async clearSearch(tabId = '') {
     if (!this.hasSession || !this.ps) return { ok: true, alive: false };
     return this._send({ op: 'searchclear', tabId: String(tabId || this.activeTabId || '') });
+  }
+
+  async setFontSize(fontSize) {
+    const clamped = Math.max(10, Math.min(32, Math.round(Number(fontSize) || 16)));
+    if (!this.hasSession || !this.ps) return { ok: false, fontSize: clamped };
+    return this._send({ op: 'fontsize', fontSize: clamped });
+  }
+
+  async readOutput({ lastLines = 0, tabId = '' } = {}) {
+    if (!this.hasSession || !this.ps) return { ok: false, alive: false, text: '', lineCount: 0 };
+    return this._send({
+      op: 'readoutput',
+      tabId: String(tabId || this.activeTabId || ''),
+      lastLines: Math.max(0, Math.floor(Number(lastLines) || 0)),
+    });
+  }
+
+  async setClickMoveCursor(enabled) {
+    if (!this.hasSession || !this.ps) return { ok: true, enabled: Boolean(enabled) };
+    return this._send({ op: 'clickcursor', enabled: Boolean(enabled) });
+  }
+
+  async moveCursorToCell(col, row, { tabId = '', cancelMark = false } = {}) {
+    if (!this.hasSession || !this.ps) return { ok: false, alive: false, moved: false };
+    return this._send({
+      op: 'movecursor',
+      tabId: String(tabId || this.activeTabId || ''),
+      col: Math.floor(Number(col)),
+      row: Math.floor(Number(row)),
+      cancelMark: Boolean(cancelMark),
+    });
   }
 
   async show({ tabId = '', rect, topmost = true, focus = true }) {

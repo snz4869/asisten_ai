@@ -84,6 +84,8 @@ function getDefaultConfig() {
     miniCmdVoiceLang: 'id', // 'id' | 'en' | 'auto'
     miniCmdVoiceAutoSubmit: false, // Auto-press Enter after voice transcription
     miniCmdVoiceModel: 'small', // Whisper model for quick voice dictation
+    miniCmdFontSize: 16, // Console font height in pixels (10..32)
+    miniCmdClickCursor: true, // Click inside Mini CMD input prompt to move caret
     pendingRestartSession: null, // Temporary one-shot handoff across "Restart Miku Companion"
     lastKnownGoodAppCommit: null, // { hash, shortHash, subject, savedAt } last verified stable Miku commit
     avatarMode: 'live2d', // 'live2d' | 'anime2d'
