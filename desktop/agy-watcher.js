@@ -207,13 +207,14 @@ function formatQuestionToolText(toolCall) {
 }
 
 class AgyTranscriptWatcher {
-  constructor({ dirs, onPromptSubmitted, onToolActivity, onQuestionAsked, onResponseReceived, onUsageUpdate, onStatus }) {
+  constructor({ dirs, onPromptSubmitted, onToolActivity, onQuestionAsked, onResponseReceived, onUsageUpdate, onFilesDetected, onStatus }) {
     this.dirs = dirs || [];
     this.onPromptSubmitted = onPromptSubmitted || (() => {});
     this.onToolActivity = onToolActivity || (() => {});
     this.onQuestionAsked = onQuestionAsked || (() => {});
     this.onResponseReceived = onResponseReceived || (() => {});
     this.onUsageUpdate = onUsageUpdate || (() => {});
+    this.onFilesDetected = onFilesDetected || (() => {});
     this.onStatus = onStatus || (() => {});
 
     this.fileOffsets = new Map();
@@ -537,6 +538,16 @@ class AgyTranscriptWatcher {
               timestamp: obj.created_at || new Date().toISOString(),
             };
           }
+          const seedToolCalls = Array.isArray(obj.tool_calls) ? obj.tool_calls : [];
+          const seedText = (typeof obj.content === 'string' && obj.content.trim()) ? obj.content : '';
+          if (seedToolCalls.length > 0 || seedText) {
+            this.onFilesDetected({
+              conversationId: fileInfo.conversationId,
+              toolCalls: seedToolCalls,
+              text: seedText,
+              isSeed: true,
+            });
+          }
         }
       }
 
@@ -597,6 +608,14 @@ class AgyTranscriptWatcher {
         clearTimeout(this.pendingConfirmTimer);
         this.pendingConfirmTimer = null;
       }
+      if (typeof entry.content === 'string' && entry.content.trim()) {
+        this.onFilesDetected({
+          conversationId: convId,
+          toolCalls: [],
+          text: entry.content,
+          isSeed: false,
+        });
+      }
       return;
     }
 
@@ -642,6 +661,14 @@ class AgyTranscriptWatcher {
       }
 
       const toolCalls = Array.isArray(entry.tool_calls) ? entry.tool_calls : [];
+      if (toolCalls.length > 0 || content) {
+        this.onFilesDetected({
+          conversationId: convId,
+          toolCalls,
+          text: content,
+          isSeed: false,
+        });
+      }
       const questionTool = toolCalls.find((tc) => tc && QUESTION_TOOLS.has(tc.name));
 
       if (questionTool) {

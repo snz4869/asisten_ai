@@ -99,6 +99,29 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   deleteCheckpoint: (payload) => ipcRenderer.invoke('changes:delete-checkpoint', payload),
   rollbackToCommit: (payload) => ipcRenderer.invoke('changes:rollback-commit', payload),
 
+  // Output Files & In-App Preview
+  openOutputs: (filePath) => ipcRenderer.invoke('outputs:open', { filePath: filePath || '' }),
+  toggleOutputs: () => ipcRenderer.send('outputs:toggle'),
+  closeOutputs: () => ipcRenderer.send('outputs:close'),
+  listOutputs: (opts) => ipcRenderer.invoke('outputs:list', opts || {}),
+  readOutputPreview: (filePath) => ipcRenderer.invoke('outputs:read-preview', { filePath }),
+  copyOutputImage: (filePath) => ipcRenderer.invoke('outputs:copy-image', { filePath }),
+  copyOutputText: (text) => ipcRenderer.invoke('outputs:copy-text', { text }),
+  openOutputExternal: (filePath) => ipcRenderer.invoke('outputs:open-external', { filePath }),
+  revealOutputFile: (filePath) => ipcRenderer.send('outputs:reveal', { filePath }),
+  dismissOutputsStrip: () => ipcRenderer.send('outputs:dismiss-strip'),
+  markAllOutputsRead: () => ipcRenderer.invoke('outputs:mark-all-read'),
+
+  // Prompt Jump / Chat Navigator
+  openPrompts: () => ipcRenderer.invoke('prompts:open'),
+  togglePrompts: () => ipcRenderer.send('prompts:toggle'),
+  closePrompts: () => ipcRenderer.send('prompts:close'),
+  listPrompts: () => ipcRenderer.invoke('prompts:list'),
+  stepPrompt: (delta) => ipcRenderer.invoke('prompts:step', { delta: Number(delta) || -1 }),
+  jumpToPrompt: (payload) => ipcRenderer.invoke('prompts:jump', payload || {}),
+  scrollPromptsBottom: (opts) => ipcRenderer.invoke('prompts:scroll-bottom', opts || {}),
+  copyPromptText: (text) => ipcRenderer.invoke('prompts:copy', { text }),
+
   // Settings
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (partial) => ipcRenderer.invoke('settings:save', partial),
@@ -234,6 +257,21 @@ contextBridge.exposeInMainWorld('mikuAPI', {
     const handler = (_, tab) => cb(tab);
     ipcRenderer.on('changes:select-tab', handler);
     return () => ipcRenderer.removeListener('changes:select-tab', handler);
+  },
+  onOutputsUpdate: (cb) => {
+    const handler = (_, payload) => cb(payload);
+    ipcRenderer.on('outputs:update', handler);
+    return () => ipcRenderer.removeListener('outputs:update', handler);
+  },
+  onOutputsSelectFile: (cb) => {
+    const handler = (_, filePath) => cb(filePath);
+    ipcRenderer.on('outputs:select-file', handler);
+    return () => ipcRenderer.removeListener('outputs:select-file', handler);
+  },
+  onPromptsUpdate: (cb) => {
+    const handler = (_, payload) => cb(payload);
+    ipcRenderer.on('prompts:update', handler);
+    return () => ipcRenderer.removeListener('prompts:update', handler);
   },
   onHubUpdate: (cb) => {
     const handler = (_, payload) => cb(payload);

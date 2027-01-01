@@ -35,6 +35,12 @@ const {
   detectAgyBinary,
 } = require('./config');
 const { AgyTranscriptWatcher } = require('./agy-watcher');
+const { OutputTracker } = require('./output-tracker');
+const {
+  readConversationPrompts,
+  extractPromptsFromShellBuffer,
+  locatePromptsInBuffer,
+} = require('./prompt-jump');
 const { guardWebContents } = require('./window-guard');
 const {
   MiniCmdController,
@@ -89,6 +95,16 @@ protocol.registerSchemesAsPrivileged([
       stream: true,
     },
   },
+  {
+    scheme: 'miku-output',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
 ]);
 
 const ALLOWED_ASSET_EXTS = new Set([
@@ -122,14 +138,24 @@ const BUBBLE_TERMINAL_HEADER_HEIGHT = 48;
 const BUBBLE_TERMINAL_TAB_HEIGHT = 30;
 const BUBBLE_TERMINAL_SEARCH_HEIGHT = 38;
 const BUBBLE_TERMINAL_VOICE_HEIGHT = 38;
+const BUBBLE_TERMINAL_OUTPUTS_HEIGHT = 30;
 const MAX_MINI_CMD_TABS = 8;
 const MINI_CMD_BORDER = 2;
+
+const outputTracker = new OutputTracker({ maxItems: 120 });
 
 let config = null;
 let mascotWin = null;
 let bubbleWin = null;
 let settingsWin = null;
 let changesWin = null;
+let outputsWin = null;
+let outputsStripVisible = false;
+let outputsInitialized = false;
+let promptsWin = null;
+let cachedPromptsCount = 0;
+let cachedPromptsNavLabel = '';
+let activePromptStepIndex = -1;
 let hubWin = null;
 let notulenWin = null;
 let notulenManager = null;
@@ -412,6 +438,12 @@ function broadcastAvatarConfig() {
     };
     changesWin.webContents.send('changes:update', lastChangesSummary);
   }
+  if (outputsWin && !outputsWin.isDestroyed()) {
+    outputsWin.webContents.send('outputs:update', buildOutputsPayload());
+  }
+  if (promptsWin && !promptsWin.isDestroyed()) {
+    pushPromptsUpdate().catch(() => {});
+  }
   if (notulenWin && !notulenWin.isDestroyed()) {
     notulenWin.webContents.send('miku:avatar-config', payload);
   }
@@ -460,6 +492,123 @@ function registerAssetProtocol() {
       return new Response('Bad Request', { status: 400 });
     }
   });
+}
+
+function registerOutputProtocol() {
+  protocol.handle('miku-output', async (request) => {
+    try {
+      const u = new URL(request.url);
+      const rawPath = u.searchParams.get('path') || '';
+      if (!rawPath) return new Response('Bad Request', { status: 400 });
+      const resolved = path.resolve(rawPath);
+      if (!outputTracker.isAllowedPath(resolved)) {
+        return new Response('Forbidden', { status: 403 });
+      }
+      if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+        return new Response('Not Found', { status: 404 });
+      }
+      const res = await net.fetch(pathToFileURL(resolved).href);
+      const headers = new Headers(res.headers);
+      headers.set('Cache-Control', 'no-store');
+      return new Response(res.body, {
+        status: res.status,
+        statusText: res.statusText,
+        headers,
+      });
+    } catch (_) {
+      return new Response('Bad Request', { status: 400 });
+    }
+  });
+}
+
+function getOutputsContext() {
+  const cwd = getMiniCmdCwd();
+  const brainDirs = config ? resolveBrainDirs(config).dirs : [];
+  const conversationId = (watcher && watcher.getLatestConversationId()) || activeConversationId || '';
+  return { cwd, brainDirs, conversationId };
+}
+
+function buildOutputsPayload(snapshot) {
+  const { theme, assistantName } = getActiveThemeInfo();
+  const ctx = getOutputsContext();
+  outputTracker.setContext(ctx);
+  const snap = snapshot || outputTracker.getSnapshot(ctx.cwd);
+  return {
+    ...snap,
+    theme,
+    assistantName,
+  };
+}
+
+function getBubbleOutputsFields() {
+  const ctx = getOutputsContext();
+  outputTracker.setContext(ctx);
+  const snap = outputTracker.getSnapshot(ctx.cwd);
+  const recentOutputs = snap.items.slice(0, 4).map((it) => ({
+    path: it.path,
+    name: it.name,
+    category: it.category,
+    ext: it.ext,
+    mediaUrl: it.mediaUrl,
+    unread: Boolean(it.unread),
+  }));
+  return {
+    outputsCount: snap.totalCount,
+    outputsUnreadCount: snap.unreadCount,
+    recentOutputs,
+    outputsStripVisible: Boolean(outputsStripVisible && recentOutputs.length > 0),
+  };
+}
+
+function refreshOutputs({ scanWorkspace = false, scanArtifacts = true, autoShowStrip = false, forceEmit = false } = {}) {
+  const ctx = getOutputsContext();
+  outputTracker.setContext(ctx);
+  let changed = false;
+  if (scanArtifacts && ctx.conversationId) {
+    if (outputTracker.scanArtifactDir(ctx.brainDirs, ctx.conversationId, { markUnread: false })) {
+      changed = true;
+    }
+  }
+  if (scanWorkspace && ctx.cwd) {
+    if (outputTracker.scanWorkspaceRecent(ctx.cwd, { markUnread: false })) {
+      changed = true;
+    }
+  }
+  if (lastChangesSummary && Array.isArray(lastChangesSummary.files) && lastChangesSummary.files.length > 0) {
+    if (outputTracker.ingestGitChanges(lastChangesSummary.repoRoot || ctx.cwd, lastChangesSummary.files)) {
+      changed = true;
+    }
+  }
+  const snap = outputTracker.getSnapshot(ctx.cwd);
+  let stripChanged = false;
+  if (autoShowStrip && snap.items.length > 0 && terminalMode && !outputsStripVisible) {
+    outputsStripVisible = true;
+    stripChanged = true;
+  }
+  if (outputsWin && !outputsWin.isDestroyed() && (changed || forceEmit)) {
+    outputsWin.webContents.send('outputs:update', buildOutputsPayload(snap));
+  }
+  if ((changed || stripChanged || forceEmit) && bubbleWin && !bubbleWin.isDestroyed() && latestHeaderPayload) {
+    const fields = {
+      outputsCount: snap.totalCount,
+      outputsUnreadCount: snap.unreadCount,
+      recentOutputs: snap.items.slice(0, 4).map((it) => ({
+        path: it.path,
+        name: it.name,
+        category: it.category,
+        ext: it.ext,
+        mediaUrl: it.mediaUrl,
+        unread: Boolean(it.unread),
+      })),
+      outputsStripVisible: Boolean(outputsStripVisible && snap.items.length > 0),
+    };
+    latestHeaderPayload = { ...latestHeaderPayload, ...fields };
+    bubbleWin.webContents.send('bubble:update', latestHeaderPayload);
+  }
+  if (stripChanged && terminalMode) {
+    syncTerminalBounds({ focus: false });
+  }
+  return snap;
 }
 
 function getSpriteUrls() {
@@ -632,6 +781,9 @@ function buildBubblePayload(overrides = {}) {
     changesCount: (lastChangesSummary && lastChangesSummary.cwd === activeCwd && lastChangesSummary.isRepo)
       ? lastChangesSummary.totalCount
       : 0,
+    ...getBubbleOutputsFields(),
+    promptsCount: cachedPromptsCount,
+    promptsNavLabel: cachedPromptsNavLabel,
     tokenUsage: latestTokenUsage,
     theme,
     assistantName,
@@ -764,7 +916,8 @@ function computeTerminalLayout() {
   const tabH = BUBBLE_TERMINAL_TAB_HEIGHT;
   const searchH = terminalSearchOpen ? BUBBLE_TERMINAL_SEARCH_HEIGHT : 0;
   const voiceH = terminalVoiceOpen ? BUBBLE_TERMINAL_VOICE_HEIGHT : 0;
-  const extraBarH = searchH + voiceH;
+  const outputsH = outputsStripVisible ? BUBBLE_TERMINAL_OUTPUTS_HEIGHT : 0;
+  const extraBarH = searchH + voiceH + outputsH;
   const headerH = BUBBLE_TERMINAL_HEADER_HEIGHT + tabH + extraBarH;
 
   if (terminalFullscreen) {
@@ -1031,6 +1184,8 @@ async function switchMiniCmdTab(tabId) {
   if (terminalVoiceOpen) {
     terminalVoiceOpen = false;
   }
+  activePromptStepIndex = -1;
+  cachedPromptsNavLabel = '';
   activeTerminalTabId = target.id;
   activeConversationId = target.conversationId || '';
   activeConversationCwd = target.cwd || '';
@@ -1049,8 +1204,13 @@ async function switchMiniCmdTab(tabId) {
       return { ok: false, alive: false };
     }
   }
+  refreshPromptsCount({ emit: false });
   emitBubbleState();
   refreshGitChanges({ forceEmit: true });
+  refreshOutputs({ scanWorkspace: true, scanArtifacts: true, forceEmit: true });
+  if (promptsWin && !promptsWin.isDestroyed()) {
+    pushPromptsUpdate().catch(() => {});
+  }
   return { ok: true };
 }
 
@@ -1540,6 +1700,8 @@ async function openMiniCmdMode({
   if (!bubbleWin.isVisible()) bubbleWin.show();
   updateGitChangesPolling();
   refreshGitChanges({ forceEmit: true });
+  refreshOutputs({ scanWorkspace: true, scanArtifacts: true, forceEmit: true });
+  refreshPromptsCount({ emit: true });
   refreshTrayMenu();
 
   const resolvedAgy = isAgyTab ? resolveAgyBinary(config) : { path: '' };
@@ -1796,6 +1958,14 @@ async function refreshGitChanges({ forceEmit = false } = {}) {
 
     if ((changed || forceEmit) && changesWin && !changesWin.isDestroyed()) {
       changesWin.webContents.send('changes:update', payload);
+    }
+
+    if (Array.isArray(payload.files) && payload.files.length > 0) {
+      const ctx = getOutputsContext();
+      outputTracker.setContext(ctx);
+      if (outputTracker.ingestGitChanges(payload.repoRoot || ctx.cwd, payload.files)) {
+        refreshOutputs({ autoShowStrip: false, forceEmit: true });
+      }
     }
 
     if (prevCount !== nextCount) {
@@ -2066,6 +2236,269 @@ function toggleChangesWindow() {
   }
 }
 
+function openOutputsWindow({ filePath = '' } = {}) {
+  const targetPath = filePath && typeof filePath === 'string' ? path.resolve(filePath) : '';
+  if (targetPath) {
+    outputTracker.setContext(getOutputsContext());
+    outputTracker.markRead(targetPath);
+  }
+  const doScan = !outputsInitialized;
+  outputsInitialized = true;
+  refreshOutputs({ scanWorkspace: doScan, scanArtifacts: true, forceEmit: true });
+
+  if (outputsWin && !outputsWin.isDestroyed()) {
+    if (outputsWin.isMinimized()) outputsWin.restore();
+    outputsWin.show();
+    outputsWin.focus();
+    outputsWin.webContents.send('outputs:update', buildOutputsPayload());
+    if (targetPath) {
+      outputsWin.webContents.send('outputs:select-file', targetPath);
+    }
+    return { ok: true };
+  }
+
+  outputsWin = new BrowserWindow({
+    width: 980,
+    height: 660,
+    minWidth: 700,
+    minHeight: 440,
+    resizable: true,
+    frame: false,
+    backgroundColor: '#0F1228',
+    icon: trayIcon,
+    alwaysOnTop: Boolean(config.alwaysOnTop),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  outputsWin.loadFile(path.join(__dirname, 'outputs.html'));
+  outputsWin.webContents.once('did-finish-load', () => {
+    if (outputsWin && !outputsWin.isDestroyed()) {
+      outputsWin.webContents.send('outputs:update', buildOutputsPayload());
+      if (targetPath) {
+        outputsWin.webContents.send('outputs:select-file', targetPath);
+      }
+    }
+  });
+  outputsWin.on('closed', () => {
+    outputsWin = null;
+  });
+  return { ok: true };
+}
+
+function toggleOutputsWindow() {
+  if (outputsWin && !outputsWin.isDestroyed() && outputsWin.isVisible()) {
+    outputsWin.close();
+  } else {
+    openOutputsWindow();
+  }
+}
+
+async function getActiveTabPromptsPayload() {
+  const { theme, assistantName } = getActiveThemeInfo();
+  const activeTab = getActiveTerminalTab();
+  const shellType = activeTab ? (activeTab.shellType || 'agy') : 'agy';
+  const tabLabel = activeTab ? (activeTab.title || path.basename(activeTab.cwd || '') || shellType.toUpperCase()) : 'AGY';
+  const convId = (activeTab && activeTab.conversationId) || activeConversationId || (watcher && watcher.getLatestConversationId()) || '';
+
+  let bufferText = '';
+  if (miniCmd && miniCmd.hasSession) {
+    try {
+      const bufRes = await miniCmd.readOutput({ lastLines: 0 });
+      if (bufRes && bufRes.ok && typeof bufRes.text === 'string') {
+        bufferText = bufRes.text;
+      }
+    } catch (_) {}
+  }
+
+  let items = [];
+  if (shellType === 'agy' && convId) {
+    const brainDirs = config ? resolveBrainDirs(config).dirs : [];
+    const transcriptPrompts = readConversationPrompts(brainDirs, convId);
+    if (transcriptPrompts.length > 0) {
+      items = locatePromptsInBuffer(transcriptPrompts, bufferText);
+    } else if (bufferText) {
+      items = extractPromptsFromShellBuffer(bufferText, 'agy');
+    }
+  } else if (bufferText) {
+    items = extractPromptsFromShellBuffer(bufferText, shellType);
+  }
+
+  const inBufferCount = items.reduce((acc, it) => acc + (it.inBuffer ? 1 : 0), 0);
+  const countChanged = cachedPromptsCount !== items.length;
+  cachedPromptsCount = items.length;
+  if (countChanged && bubbleWin && !bubbleWin.isDestroyed() && latestHeaderPayload) {
+    latestHeaderPayload = {
+      ...latestHeaderPayload,
+      promptsCount: cachedPromptsCount,
+      promptsNavLabel: cachedPromptsNavLabel,
+    };
+    bubbleWin.webContents.send('bubble:update', latestHeaderPayload);
+  }
+  return {
+    ok: true,
+    items,
+    totalCount: items.length,
+    inBufferCount,
+    tabLabel,
+    shellType,
+    conversationId: convId,
+    theme,
+    assistantName,
+  };
+}
+
+function refreshPromptsCount({ emit = true } = {}) {
+  const activeTab = getActiveTerminalTab();
+  const shellType = activeTab ? (activeTab.shellType || 'agy') : 'agy';
+  const convId = (activeTab && activeTab.conversationId) || activeConversationId || (watcher && watcher.getLatestConversationId()) || '';
+  let nextCount = 0;
+  if (shellType === 'agy' && convId && config) {
+    const brainDirs = resolveBrainDirs(config).dirs;
+    nextCount = readConversationPrompts(brainDirs, convId).length;
+  } else {
+    nextCount = cachedPromptsCount;
+  }
+  const changed = nextCount !== cachedPromptsCount;
+  cachedPromptsCount = nextCount;
+  if (emit && changed && bubbleWin && !bubbleWin.isDestroyed() && latestHeaderPayload) {
+    latestHeaderPayload = {
+      ...latestHeaderPayload,
+      promptsCount: cachedPromptsCount,
+      promptsNavLabel: cachedPromptsNavLabel,
+    };
+    bubbleWin.webContents.send('bubble:update', latestHeaderPayload);
+  }
+  return nextCount;
+}
+
+async function stepActiveTabPrompt(delta = -1) {
+  if (!miniCmd || !miniCmd.hasSession) {
+    return { ok: false, scrolled: false };
+  }
+  const payload = await getActiveTabPromptsPayload();
+  const inBuf = (payload.items || []).filter((it) => it.inBuffer);
+  if (inBuf.length === 0) {
+    await openPromptsWindow();
+    return { ok: true, scrolled: false, openedWindow: true };
+  }
+  const pos = inBuf.findIndex((it) => it.index === activePromptStepIndex);
+  let nextPos;
+  if (pos < 0) {
+    nextPos = delta < 0 ? inBuf.length - 1 : 0;
+  } else {
+    nextPos = Math.max(0, Math.min(inBuf.length - 1, pos + (delta < 0 ? -1 : 1)));
+  }
+  const target = inBuf[nextPos];
+  const res = await miniCmd.scrollToRow(target.row, {
+    col: target.col || 0,
+    len: target.len || 0,
+    topMargin: 2,
+  });
+  activePromptStepIndex = target.index;
+  cachedPromptsCount = payload.totalCount;
+  cachedPromptsNavLabel = `#${target.index}/${payload.totalCount}`;
+  emitBubbleState();
+  if (promptsWin && !promptsWin.isDestroyed()) {
+    promptsWin.webContents.send('prompts:update', payload);
+  }
+  return { ...res, index: target.index, totalCount: payload.totalCount };
+}
+
+async function pushPromptsUpdate() {
+  if (!promptsWin || promptsWin.isDestroyed()) return;
+  try {
+    const payload = await getActiveTabPromptsPayload();
+    if (promptsWin && !promptsWin.isDestroyed()) {
+      promptsWin.webContents.send('prompts:update', payload);
+    }
+  } catch (_) {}
+}
+
+function computePromptsWindowBounds() {
+  const width = 360;
+  let height = 500;
+  if (bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()) {
+    const bb = bubbleWin.getBounds();
+    const display = screen.getDisplayMatching(bb);
+    const wa = display.workArea;
+    height = Math.max(380, Math.min(620, bb.height > 260 ? bb.height : 500));
+    const gap = 8;
+    let x = bb.x - width - gap;
+    if (x < wa.x + 6) x = bb.x + bb.width + gap;
+    if (x + width > wa.x + wa.width - 6) x = wa.x + wa.width - width - 6;
+    const y = Math.round(Math.max(wa.y + 6, Math.min(bb.y, wa.y + wa.height - height - 6)));
+    return { x: Math.round(x), y, width, height };
+  }
+  const wa = screen.getPrimaryDisplay().workArea;
+  return {
+    x: Math.round(wa.x + wa.width - width - 20),
+    y: Math.round(wa.y + Math.max(20, (wa.height - height) / 2)),
+    width,
+    height,
+  };
+}
+
+async function openPromptsWindow() {
+  if (promptsWin && !promptsWin.isDestroyed()) {
+    if (promptsWin.isMinimized()) promptsWin.restore();
+    promptsWin.show();
+    promptsWin.focus();
+    await pushPromptsUpdate();
+    return { ok: true };
+  }
+
+  const bounds = computePromptsWindowBounds();
+  promptsWin = new BrowserWindow({
+    ...bounds,
+    minWidth: 300,
+    minHeight: 340,
+    resizable: true,
+    frame: false,
+    backgroundColor: '#0F1228',
+    icon: trayIcon,
+    alwaysOnTop: Boolean(config.alwaysOnTop),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  promptsWin.loadFile(path.join(__dirname, 'prompts.html'));
+  promptsWin.webContents.once('did-finish-load', () => {
+    pushPromptsUpdate().catch(() => {});
+  });
+  promptsWin.on('closed', () => {
+    promptsWin = null;
+    activePromptStepIndex = -1;
+    cachedPromptsNavLabel = '';
+    if (bubbleWin && !bubbleWin.isDestroyed() && latestHeaderPayload) {
+      latestHeaderPayload = {
+        ...latestHeaderPayload,
+        promptsCount: cachedPromptsCount,
+        promptsNavLabel: '',
+      };
+      bubbleWin.webContents.send('bubble:update', latestHeaderPayload);
+    }
+    if (!terminalSearchOpen && miniCmd && miniCmd.hasSession) {
+      miniCmd.clearSearch().catch(() => {});
+    }
+  });
+  return { ok: true };
+}
+
+function togglePromptsWindow() {
+  if (promptsWin && !promptsWin.isDestroyed() && promptsWin.isVisible()) {
+    promptsWin.close();
+  } else {
+    openPromptsWindow();
+  }
+}
+
 function getEnrichedHubState() {
   if (!companion) return null;
   const { theme, assistantName } = getActiveThemeInfo();
@@ -2283,6 +2716,8 @@ function setPrivacyMode(enabled) {
       hubVisible: Boolean(hubWin && !hubWin.isDestroyed() && hubWin.isVisible()),
       notulenVisible: Boolean(notulenWin && !notulenWin.isDestroyed() && notulenWin.isVisible()),
       changesVisible: Boolean(changesWin && !changesWin.isDestroyed() && changesWin.isVisible()),
+      outputsVisible: Boolean(outputsWin && !outputsWin.isDestroyed() && outputsWin.isVisible()),
+      promptsVisible: Boolean(promptsWin && !promptsWin.isDestroyed() && promptsWin.isVisible()),
       settingsVisible: Boolean(settingsWin && !settingsWin.isDestroyed() && settingsWin.isVisible()),
     };
     if (snipWin && !snipWin.isDestroyed()) snipWin.close();
@@ -2295,6 +2730,8 @@ function setPrivacyMode(enabled) {
     if (hubWin && !hubWin.isDestroyed()) hubWin.hide();
     if (notulenWin && !notulenWin.isDestroyed()) notulenWin.hide();
     if (changesWin && !changesWin.isDestroyed()) changesWin.hide();
+    if (outputsWin && !outputsWin.isDestroyed()) outputsWin.hide();
+    if (promptsWin && !promptsWin.isDestroyed()) promptsWin.hide();
     if (settingsWin && !settingsWin.isDestroyed()) settingsWin.hide();
   } else {
     privacyMode = false;
@@ -2308,6 +2745,8 @@ function setPrivacyMode(enabled) {
     if (saved.hubVisible && hubWin && !hubWin.isDestroyed()) hubWin.show();
     if (saved.notulenVisible && notulenWin && !notulenWin.isDestroyed()) notulenWin.show();
     if (saved.changesVisible && changesWin && !changesWin.isDestroyed()) changesWin.show();
+    if (saved.outputsVisible && outputsWin && !outputsWin.isDestroyed()) outputsWin.show();
+    if (saved.promptsVisible && promptsWin && !promptsWin.isDestroyed()) promptsWin.show();
     if (saved.settingsVisible && settingsWin && !settingsWin.isDestroyed()) settingsWin.show();
   }
 
@@ -2803,6 +3242,14 @@ function startAgyWatcher() {
         speakReturnTimer = null;
       }
       setMascotState('thinking', 'Memproses...');
+      activePromptStepIndex = -1;
+      cachedPromptsNavLabel = '';
+      setTimeout(() => {
+        refreshPromptsCount({ emit: true });
+        if (promptsWin && !promptsWin.isDestroyed()) {
+          pushPromptsUpdate().catch(() => {});
+        }
+      }, 150);
     },
     onToolActivity: (item) => {
       trackWatcherConversation(item);
@@ -2833,6 +3280,10 @@ function startAgyWatcher() {
       if (terminalMode || (changesWin && !changesWin.isDestroyed())) {
         refreshGitChanges();
       }
+      refreshPromptsCount({ emit: true });
+      if (promptsWin && !promptsWin.isDestroyed()) {
+        pushPromptsUpdate().catch(() => {});
+      }
       const now = Date.now();
       if (!item.hasToolCalls && now - lastNotifyDoneMs > 2500) {
         lastNotifyDoneMs = now;
@@ -2844,6 +3295,33 @@ function startAgyWatcher() {
       speakReturnTimer = setTimeout(() => {
         setMascotState('idle', '');
       }, 5500);
+    },
+    onFilesDetected: ({ conversationId, toolCalls, text, isSeed }) => {
+      const ctx = getOutputsContext();
+      if (conversationId) ctx.conversationId = conversationId;
+      outputTracker.setContext(ctx);
+      let anyChanged = false;
+      const markUnread = !isSeed;
+      if (Array.isArray(toolCalls)) {
+        for (const tc of toolCalls) {
+          if (outputTracker.ingestToolCall(tc, { baseCwd: ctx.cwd, conversationId, markUnread })) {
+            anyChanged = true;
+          }
+        }
+      }
+      if (text) {
+        if (outputTracker.ingestText(text, { baseCwd: ctx.cwd, conversationId, markUnread })) {
+          anyChanged = true;
+        }
+      }
+      if (!isSeed && conversationId) {
+        if (outputTracker.scanArtifactDir(ctx.brainDirs, conversationId, { markUnread: true })) {
+          anyChanged = true;
+        }
+      }
+      if (anyChanged && !isSeed) {
+        refreshOutputs({ autoShowStrip: true, forceEmit: true });
+      }
     },
     onUsageUpdate: (usage) => {
       if (!usage) return;
@@ -2915,6 +3393,8 @@ function applyAlwaysOnTop(val) {
   if (bubbleWin && !bubbleWin.isDestroyed()) bubbleWin.setAlwaysOnTop(config.alwaysOnTop, 'floating');
   if (settingsWin && !settingsWin.isDestroyed()) settingsWin.setAlwaysOnTop(config.alwaysOnTop);
   if (changesWin && !changesWin.isDestroyed()) changesWin.setAlwaysOnTop(config.alwaysOnTop);
+  if (outputsWin && !outputsWin.isDestroyed()) outputsWin.setAlwaysOnTop(config.alwaysOnTop);
+  if (promptsWin && !promptsWin.isDestroyed()) promptsWin.setAlwaysOnTop(config.alwaysOnTop);
   if (hubWin && !hubWin.isDestroyed()) hubWin.setAlwaysOnTop(config.alwaysOnTop);
   if (miniCmd) miniCmd.setTopmost(config.alwaysOnTop);
   refreshTrayMenu();
@@ -3163,6 +3643,14 @@ function buildMenuTemplate() {
         ? `🔀 Perubahan Git — ${pendingChanges} file (Ctrl+Shift+G)`
         : '🔀 Perubahan Git (Ctrl+Shift+G)',
       click: () => toggleChangesWindow(),
+    },
+    {
+      label: '🖼️ Hasil Kerja / Preview File (Ctrl+Shift+V)',
+      click: () => toggleOutputsWindow(),
+    },
+    {
+      label: '🧭 Loncat ke Prompt Chat (Ctrl+Shift+J)',
+      click: () => togglePromptsWindow(),
     },
     {
       label: '🎙️ Notulen Meeting (Ctrl+Shift+L)',
@@ -3757,6 +4245,14 @@ function showToolsMenu(parentWin = null) {
       click: () => openMiniCmdSearch(),
     },
     {
+      label: '🖼️ Hasil Kerja / Preview File (Ctrl+Shift+V)',
+      click: () => toggleOutputsWindow(),
+    },
+    {
+      label: '🧭 Loncat ke Prompt Chat (Ctrl+Shift+J)',
+      click: () => togglePromptsWindow(),
+    },
+    {
       label: 'Restart AGY (Lanjutkan Chat Terakhir)',
       click: () => openMiniCmdMode({ restart: true, resume: true, continueLast: true }),
     },
@@ -3992,6 +4488,133 @@ function setupIPC() {
   ipcMain.on('changes:toggle', () => toggleChangesWindow());
   ipcMain.on('changes:close', () => {
     if (changesWin && !changesWin.isDestroyed()) changesWin.close();
+  });
+
+  // Output Files & In-App Preview Window
+  ipcMain.handle('outputs:open', (_, payload) => {
+    const filePath = payload && typeof payload === 'object' ? payload.filePath : payload;
+    return openOutputsWindow({ filePath: String(filePath || '') });
+  });
+  ipcMain.on('outputs:toggle', () => toggleOutputsWindow());
+  ipcMain.on('outputs:close', () => {
+    if (outputsWin && !outputsWin.isDestroyed()) outputsWin.close();
+  });
+  ipcMain.handle('outputs:list', (_, payload) => {
+    const rescan = Boolean(payload && payload.rescan);
+    const shouldScanWorkspace = rescan || !outputsInitialized;
+    outputsInitialized = true;
+    const snap = refreshOutputs({ scanWorkspace: shouldScanWorkspace, scanArtifacts: true, forceEmit: false });
+    return { ok: true, ...buildOutputsPayload(snap) };
+  });
+  ipcMain.handle('outputs:read-preview', (_, payload) => {
+    const filePath = payload && typeof payload === 'object' ? payload.filePath : payload;
+    const target = String(filePath || '');
+    const ctx = getOutputsContext();
+    outputTracker.setContext(ctx);
+    const res = outputTracker.readPreview(target);
+    if (res && res.ok && outputTracker.markRead(target)) {
+      refreshOutputs({ autoShowStrip: false, forceEmit: true });
+    }
+    return res;
+  });
+  ipcMain.handle('outputs:copy-image', (_, payload) => {
+    const filePath = payload && typeof payload === 'object' ? payload.filePath : payload;
+    if (!filePath || typeof filePath !== 'string') return { ok: false, error: 'Path tidak valid.' };
+    const resolved = path.resolve(filePath);
+    if (!outputTracker.isAllowedPath(resolved) || !fs.existsSync(resolved)) {
+      return { ok: false, error: 'File tidak diizinkan atau tidak ditemukan.' };
+    }
+    try {
+      const img = nativeImage.createFromPath(resolved);
+      if (img.isEmpty()) return { ok: false, error: 'Gagal memuat gambar ke clipboard.' };
+      clipboard.writeImage(img);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+  ipcMain.handle('outputs:copy-text', (_, payload) => {
+    const text = payload && typeof payload === 'object' ? payload.text : payload;
+    clipboard.writeText(String(text || ''));
+    return { ok: true };
+  });
+  ipcMain.handle('outputs:open-external', async (_, payload) => {
+    const filePath = payload && typeof payload === 'object' ? payload.filePath : payload;
+    if (!filePath || typeof filePath !== 'string') return { ok: false, error: 'Path tidak valid.' };
+    const resolved = path.resolve(filePath);
+    if (!outputTracker.isAllowedPath(resolved) || !fs.existsSync(resolved)) {
+      return { ok: false, error: 'File tidak diizinkan atau tidak ditemukan.' };
+    }
+    const err = await shell.openPath(resolved);
+    return err ? { ok: false, error: err } : { ok: true };
+  });
+  ipcMain.on('outputs:reveal', (_, payload) => {
+    const filePath = payload && typeof payload === 'object' ? payload.filePath : payload;
+    if (!filePath || typeof filePath !== 'string') return;
+    const resolved = path.resolve(filePath);
+    if (!outputTracker.isAllowedPath(resolved)) return;
+    if (fs.existsSync(resolved)) {
+      shell.showItemInFolder(resolved);
+    } else {
+      const parentDir = path.dirname(resolved);
+      if (fs.existsSync(parentDir)) shell.openPath(parentDir);
+    }
+  });
+  ipcMain.on('outputs:dismiss-strip', () => {
+    if (!outputsStripVisible) return;
+    outputsStripVisible = false;
+    emitBubbleState();
+    if (terminalMode) syncTerminalBounds({ focus: false });
+  });
+  ipcMain.handle('outputs:mark-all-read', () => {
+    outputTracker.markAllRead();
+    refreshOutputs({ autoShowStrip: false, forceEmit: true });
+    return { ok: true };
+  });
+
+  // Prompt Jump / Chat Navigator
+  ipcMain.handle('prompts:open', () => openPromptsWindow());
+  ipcMain.on('prompts:toggle', () => togglePromptsWindow());
+  ipcMain.on('prompts:close', () => {
+    if (promptsWin && !promptsWin.isDestroyed()) promptsWin.close();
+  });
+  ipcMain.handle('prompts:list', () => getActiveTabPromptsPayload());
+  ipcMain.handle('prompts:step', (_, payload) => stepActiveTabPrompt(Number(payload && payload.delta) || -1));
+  ipcMain.handle('prompts:jump', async (_, payload) => {
+    const p = payload || {};
+    if (!miniCmd || !miniCmd.hasSession) return { ok: false, scrolled: false };
+    const row = Number(p.row);
+    if (!Number.isFinite(row) || row < 0) return { ok: false, scrolled: false };
+    const res = await miniCmd.scrollToRow(row, {
+      col: Number(p.col) || 0,
+      len: Number(p.len) || 0,
+      topMargin: 2,
+    });
+    if (Number.isInteger(p.index) && p.index > 0) {
+      activePromptStepIndex = p.index;
+      cachedPromptsNavLabel = `#${p.index}/${cachedPromptsCount || p.index}`;
+      emitBubbleState();
+    }
+    if (p.focusTerminal && terminalMode) {
+      syncTerminalBounds({ focus: true });
+    }
+    return res;
+  });
+  ipcMain.handle('prompts:scroll-bottom', async (_, payload) => {
+    if (!miniCmd || !miniCmd.hasSession) return { ok: false, scrolled: false };
+    const res = await miniCmd.scrollToBottom();
+    activePromptStepIndex = -1;
+    cachedPromptsNavLabel = '';
+    emitBubbleState();
+    if (payload && payload.focusTerminal && terminalMode) {
+      syncTerminalBounds({ focus: true });
+    }
+    return res;
+  });
+  ipcMain.handle('prompts:copy', (_, payload) => {
+    const text = payload && typeof payload === 'object' ? payload.text : payload;
+    clipboard.writeText(String(text || ''));
+    return { ok: true };
   });
   ipcMain.handle('changes:get-status', () => refreshGitChanges({ forceEmit: true }));
   ipcMain.handle('changes:get-diff', (_, payload) => {
@@ -4770,6 +5393,7 @@ app.whenReady().then(() => {
 
   cleanupLegacyHook();
   registerAssetProtocol();
+  registerOutputProtocol();
   // Enable native Windows WASAPI system audio loopback capture for Meeting Notulen
   try {
     session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
@@ -4858,6 +5482,12 @@ app.whenReady().then(() => {
     });
     globalShortcut.register('CommandOrControl+Shift+G', () => {
       toggleChangesWindow();
+    });
+    globalShortcut.register('CommandOrControl+Shift+V', () => {
+      toggleOutputsWindow();
+    });
+    globalShortcut.register('CommandOrControl+Shift+J', () => {
+      togglePromptsWindow();
     });
     globalShortcut.register('CommandOrControl+Shift+H', () => {
       toggleHubWindow();

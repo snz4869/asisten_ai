@@ -837,6 +837,120 @@ public class MikuWin32 {
     InvalidateRect(hWnd, IntPtr.Zero, false);
   }
 
+  public static bool ScrollToRow(uint pid, IntPtr hWnd, int targetRow, int col, int len, int topMargin) {
+    if (pid == 0 || hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+    lock (_consoleLock) {
+      FreeConsole();
+      if (!AttachConsole(pid)) return false;
+      try {
+        IntPtr hOut = CreateFile("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        if (hOut == new IntPtr(-1)) return false;
+        try {
+          var info = new CSBIEX();
+          info.cbSize = (uint)Marshal.SizeOf(typeof(CSBIEX));
+          if (!GetConsoleScreenBufferInfoEx(hOut, ref info)) return false;
+          RestoreHighlights(hOut, info);
+
+          int winH = info.srWindow.Bottom - info.srWindow.Top + 1;
+          if (winH < 1) winH = 1;
+          int maxMeaningfulBottom = Math.Max((int)info.dwCursorPosition.Y, (int)info.srWindow.Bottom);
+          int maxTop = Math.Max(0, info.dwSize.Y - winH);
+          int maxScrollTop = Math.Max(0, Math.Min(maxTop, maxMeaningfulBottom - winH + 1));
+
+          int row = Math.Max(0, Math.Min(info.dwSize.Y - 1, targetRow));
+          int margin = Math.Max(0, topMargin);
+          int targetTop = Math.Max(0, Math.Min(maxScrollTop, row - margin));
+          if (row < targetTop) targetTop = row;
+          if (row > targetTop + winH - 1) targetTop = Math.Max(0, row - winH + 1);
+          int targetBottom = Math.Min(info.dwSize.Y - 1, targetTop + winH - 1);
+
+          var newWin = new SMALL_RECT {
+            Left = info.srWindow.Left,
+            Right = info.srWindow.Right,
+            Top = (short)targetTop,
+            Bottom = (short)targetBottom
+          };
+          SetConsoleWindowInfo(hOut, true, ref newWin);
+
+          int hlCol = Math.Max(0, Math.Min(info.dwSize.X - 1, col));
+          int hlLen = len;
+          if (hlLen <= 0) {
+            var fullRow = new CHAR_INFO[info.dwSize.X];
+            var reg = new SMALL_RECT { Left = 0, Top = (short)row, Right = (short)(info.dwSize.X - 1), Bottom = (short)row };
+            if (ReadConsoleOutput(hOut, fullRow, new COORD { X = info.dwSize.X, Y = 1 }, new COORD { X = 0, Y = 0 }, ref reg)) {
+              int first = 0;
+              while (first < info.dwSize.X && (fullRow[first].UnicodeChar == ' ' || fullRow[first].UnicodeChar == '\\0')) first++;
+              int last = info.dwSize.X - 1;
+              while (last >= first && (fullRow[last].UnicodeChar == ' ' || fullRow[last].UnicodeChar == '\\0')) last--;
+              if (last >= first) {
+                hlCol = first;
+                hlLen = last - first + 1;
+              }
+            }
+          }
+          if (hlLen > 0) {
+            hlLen = Math.Min(hlLen, info.dwSize.X - hlCol);
+            var cur = new CHAR_INFO[hlLen];
+            var reg = new SMALL_RECT { Left = (short)hlCol, Top = (short)row, Right = (short)(hlCol + hlLen - 1), Bottom = (short)row };
+            if (ReadConsoleOutput(hOut, cur, new COORD { X = (short)hlLen, Y = 1 }, new COORD { X = 0, Y = 0 }, ref reg)) {
+              var origAttrs = new ushort[hlLen];
+              var origChars = new char[hlLen];
+              var hlAttrs = new ushort[hlLen];
+              for (int j = 0; j < hlLen; j++) {
+                origAttrs[j] = cur[j].Attributes;
+                origChars[j] = cur[j].UnicodeChar;
+                hlAttrs[j] = (ushort)((cur[j].Attributes & 0x0300) | 0xE0);
+              }
+              _savedHighlights.Add(new SavedHighlight { Row = (short)row, Col = (short)hlCol, Attrs = origAttrs, Chars = origChars });
+              uint written = 0;
+              WriteConsoleOutputAttribute(hOut, hlAttrs, (uint)hlLen, new COORD { X = (short)hlCol, Y = (short)row }, out written);
+            }
+          }
+
+          HideScrollbarsIfNeeded(hWnd);
+          InvalidateRect(hWnd, IntPtr.Zero, false);
+          return true;
+        } finally { CloseHandle(hOut); }
+      } finally { FreeConsole(); }
+    }
+  }
+
+  public static bool ScrollToBottom(uint pid, IntPtr hWnd) {
+    if (pid == 0 || hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+    lock (_consoleLock) {
+      FreeConsole();
+      if (!AttachConsole(pid)) return false;
+      try {
+        IntPtr hOut = CreateFile("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        if (hOut == new IntPtr(-1)) return false;
+        try {
+          var info = new CSBIEX();
+          info.cbSize = (uint)Marshal.SizeOf(typeof(CSBIEX));
+          if (!GetConsoleScreenBufferInfoEx(hOut, ref info)) return false;
+          RestoreHighlights(hOut, info);
+
+          int winH = info.srWindow.Bottom - info.srWindow.Top + 1;
+          if (winH < 1) winH = 1;
+          int maxMeaningfulBottom = Math.Max((int)info.dwCursorPosition.Y, (int)info.srWindow.Bottom);
+          int maxTop = Math.Max(0, info.dwSize.Y - winH);
+          int targetTop = Math.Max(0, Math.Min(maxTop, maxMeaningfulBottom - winH + 1));
+          int targetBottom = Math.Min(info.dwSize.Y - 1, targetTop + winH - 1);
+
+          var newWin = new SMALL_RECT {
+            Left = info.srWindow.Left,
+            Right = info.srWindow.Right,
+            Top = (short)targetTop,
+            Bottom = (short)targetBottom
+          };
+          SetConsoleWindowInfo(hOut, true, ref newWin);
+          HideScrollbarsIfNeeded(hWnd);
+          InvalidateRect(hWnd, IntPtr.Zero, false);
+          return true;
+        } finally { CloseHandle(hOut); }
+      } finally { FreeConsole(); }
+    }
+  }
+
   public static SearchResult SearchConsole(uint pid, IntPtr hWnd, string query, bool caseSensitive, bool useRegex) {
     var result = new SearchResult { Ok = false, Count = 0, Index = -1, CurrentRow = -1, InvalidRegex = false, Error = "" };
     lock (_consoleLock) {
@@ -2070,6 +2184,30 @@ while ($true) {
       }
       Send-Resp @{ id = $id; ok = $alive; alive = $alive; moved = $moved }
     }
+    elseif ($op -eq 'scrollrow') {
+      $entry = Get-TabEntry $cmd.tabId
+      $alive = ($null -ne $entry) -and ($entry.hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($entry.hwnd)
+      $scrolled = $false
+      if ($alive) {
+        $apid = Get-TabAttachPid $entry
+        if ($apid -gt 0) {
+          $scrolled = [bool]([MikuWin32]::ScrollToRow($apid, $entry.hwnd, [int]$cmd.row, [int]$cmd.col, [int]$cmd.len, [int]$cmd.topMargin))
+        }
+      }
+      Send-Resp @{ id = $id; ok = $alive; alive = $alive; scrolled = $scrolled }
+    }
+    elseif ($op -eq 'scrollbottom') {
+      $entry = Get-TabEntry $cmd.tabId
+      $alive = ($null -ne $entry) -and ($entry.hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($entry.hwnd)
+      $scrolled = $false
+      if ($alive) {
+        $apid = Get-TabAttachPid $entry
+        if ($apid -gt 0) {
+          $scrolled = [bool]([MikuWin32]::ScrollToBottom($apid, $entry.hwnd))
+        }
+      }
+      Send-Resp @{ id = $id; ok = $alive; alive = $alive; scrolled = $scrolled }
+    }
     elseif ($op -eq 'close') {
       if ($cmd.tabId) {
         Close-Tab ([string]$cmd.tabId)
@@ -2581,6 +2719,26 @@ class MiniCmdController {
       col: Math.floor(Number(col)),
       row: Math.floor(Number(row)),
       cancelMark: Boolean(cancelMark),
+    });
+  }
+
+  async scrollToRow(row, { col = 0, len = 0, topMargin = 2, tabId = '' } = {}) {
+    if (!this.hasSession || !this.ps) return { ok: false, alive: false, scrolled: false };
+    return this._send({
+      op: 'scrollrow',
+      tabId: String(tabId || this.activeTabId || ''),
+      row: Math.max(0, Math.floor(Number(row) || 0)),
+      col: Math.max(0, Math.floor(Number(col) || 0)),
+      len: Math.max(0, Math.floor(Number(len) || 0)),
+      topMargin: Math.max(0, Math.floor(Number(topMargin) || 0)),
+    });
+  }
+
+  async scrollToBottom({ tabId = '' } = {}) {
+    if (!this.hasSession || !this.ps) return { ok: false, alive: false, scrolled: false };
+    return this._send({
+      op: 'scrollbottom',
+      tabId: String(tabId || this.activeTabId || ''),
     });
   }
 

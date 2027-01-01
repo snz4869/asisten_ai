@@ -86,3 +86,41 @@ test('MiniCmdController supports buffer search, case sensitivity, regex, wrap na
     ctrl.dispose();
   }
 });
+
+test('MiniCmdController supports scrollToRow and scrollToBottom', { skip: process.platform !== 'win32', timeout: 30000 }, async () => {
+  const ctrl = new MiniCmdController();
+  try {
+    const opened = await ctrl.open({
+      tabId: 'tab-scroll',
+      shellType: 'cmd',
+      cwd: process.cwd(),
+      agyPath: '',
+      rect: { x: -2400, y: -2400, width: 640, height: 340 },
+      topmost: false,
+      theme: 'mao',
+    });
+    assert.equal(opened.ok, true, `open failed: ${opened.error || 'unknown'}`);
+    await sleep(300);
+
+    // Emit 60 lines with prompt markers
+    await ctrl.sendText('for /L %i in (1,1,60) do @echo PROMPT_ROW_%i', { submit: true });
+    await sleep(800);
+
+    const out = await ctrl.readOutput({ lastLines: 0 });
+    assert.equal(out.ok, true);
+    const lines = out.text.split(/\r?\n/);
+    const rowIdx = lines.findIndex((l) => l.includes('PROMPT_ROW_5'));
+    assert.ok(rowIdx >= 0, `PROMPT_ROW_5 not found in buffer`);
+
+    const s1 = await ctrl.scrollToRow(rowIdx, { col: 0, len: 12, topMargin: 2 });
+    assert.equal(s1.ok, true);
+    assert.equal(s1.scrolled, true);
+
+    const s2 = await ctrl.scrollToBottom();
+    assert.equal(s2.ok, true);
+    assert.equal(s2.scrolled, true);
+  } finally {
+    await ctrl.close().catch(() => {});
+    ctrl.dispose();
+  }
+});

@@ -89,11 +89,11 @@
     .cmd-header {
       height: 46px;
       flex-shrink: 0;
-      padding: 0 10px;
+      padding: 0 8px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 6px;
       background: linear-gradient(90deg, var(--header-bg-1), var(--header-bg-2));
       border-bottom: 1px solid var(--border-subtle);
       cursor: grab;
@@ -118,12 +118,13 @@
       border-bottom: 1px solid var(--border-subtle);
       user-select: none;
     }
-    .header-card.fullscreen:not(.search-open):not(.voice-open) .cmd-tab-bar {
+    .header-card.fullscreen:not(.search-open):not(.voice-open):not(.outputs-open) .cmd-tab-bar {
       flex: 1;
       border-bottom: none;
     }
     .header-card.fullscreen.search-open .cmd-tab-bar,
-    .header-card.fullscreen.voice-open .cmd-tab-bar {
+    .header-card.fullscreen.voice-open .cmd-tab-bar,
+    .header-card.fullscreen.outputs-open .cmd-tab-bar {
       height: 30px;
       border-bottom: 1px solid var(--border-subtle);
     }
@@ -246,6 +247,83 @@
     .tab-new-btn:disabled {
       opacity: 0.35;
       cursor: default;
+    }
+    .prompt-nav-sep {
+      width: 1px;
+      height: 14px;
+      background: var(--sep-color);
+      margin: 0 2px;
+      flex-shrink: 0;
+    }
+    .prompt-nav-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+    .prompt-step-btn {
+      width: 20px;
+      height: 22px;
+      padding: 0;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-dim);
+      font: inherit;
+      font-size: 9.5px;
+      font-weight: 800;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: all 0.14s ease;
+    }
+    .prompt-step-btn:hover {
+      border-color: var(--border-subtle);
+      color: var(--accent);
+      background: var(--hover-bg);
+    }
+    .prompt-pill-btn {
+      height: 22px;
+      padding: 0 6px;
+      border-radius: 5px;
+      border: 1px solid var(--border-subtle);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-main);
+      font: inherit;
+      font-size: 10px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: all 0.14s ease;
+    }
+    .prompt-pill-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--hover-bg);
+    }
+    .prompt-pill-btn.active {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--hover-bg);
+    }
+    .prompts-badge {
+      padding: 0 4px;
+      min-width: 15px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.1);
+      color: var(--accent);
+      font-size: 9.5px;
+      font-weight: 800;
+      line-height: 14px;
+      text-align: center;
     }
     .tab-shell-badge {
       font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
@@ -523,7 +601,7 @@
     .header-actions {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 4px;
       flex-shrink: 0;
     }
     .hdr-group {
@@ -544,7 +622,7 @@
     /* Status pills (Git Changes, Auto Yes, Remote) */
     .status-pill {
       height: 24px;
-      padding: 0 7px;
+      padding: 0 6px;
       border-radius: 6px;
       border: 1px solid var(--border-subtle);
       background: var(--pill-bg);
@@ -578,6 +656,127 @@
       border-color: #4ADE80;
       color: #DCFCE7;
       background: rgba(74, 222, 128, 0.22);
+    }
+    .outputs-btn.has-new {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: rgba(244, 188, 102, 0.16);
+      box-shadow: 0 0 8px rgba(244, 188, 102, 0.22);
+    }
+    body[data-theme="miku"] .outputs-btn.has-new {
+      background: rgba(0, 232, 255, 0.14);
+      box-shadow: 0 0 8px rgba(0, 232, 255, 0.22);
+    }
+    .cmd-outputs-bar {
+      display: none;
+      height: 30px;
+      flex-shrink: 0;
+      padding: 0 8px;
+      gap: 6px;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--pill-bg);
+      border-bottom: 1px solid var(--border-subtle);
+      user-select: none;
+    }
+    .header-card.outputs-open .cmd-outputs-bar {
+      display: flex;
+    }
+    .header-card.fullscreen.outputs-open:not(.search-open):not(.voice-open) .cmd-outputs-bar {
+      flex: 1;
+      border-bottom: none;
+    }
+    .outputs-strip-left {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      flex: 1 1 auto;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .outputs-strip-left::-webkit-scrollbar {
+      display: none;
+    }
+    .outputs-strip-label {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      flex-shrink: 0;
+    }
+    .output-chip {
+      height: 22px;
+      max-width: 155px;
+      padding: 0 7px 0 4px;
+      border-radius: 5px;
+      border: 1px solid var(--border-subtle);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-main);
+      font: inherit;
+      font-size: 10.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: all 0.14s ease;
+    }
+    .output-chip:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--hover-bg);
+    }
+    .output-chip.unread {
+      border-color: var(--accent);
+    }
+    .output-chip-thumb {
+      width: 15px;
+      height: 15px;
+      border-radius: 3px;
+      object-fit: cover;
+      flex-shrink: 0;
+      background: rgba(0, 0, 0, 0.35);
+    }
+    .output-chip-icon {
+      font-size: 10px;
+      font-weight: 800;
+      line-height: 1;
+      flex-shrink: 0;
+      color: var(--accent);
+    }
+    .output-chip-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .outputs-strip-right {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .outputs-all-btn {
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 5px;
+      border: 1px solid var(--border-subtle);
+      background: transparent;
+      color: var(--text-dim);
+      font: inherit;
+      font-size: 10px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.14s ease;
+    }
+    .outputs-all-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--hover-bg);
     }
 
     /* Sleek Auto Yes & Remote Toggle Pills */
@@ -644,8 +843,8 @@
     /* Borderless Ghost Icon Buttons */
     .icon-btn {
       position: relative;
-      width: 26px;
-      height: 26px;
+      width: 24px;
+      height: 24px;
       padding: 0;
       border-radius: 6px;
       border: 1px solid transparent;
@@ -859,6 +1058,10 @@
               <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3.2v5.6M5.2 6h5.6M5.2 12.2h5.6"/></svg>
               <span id="changes-badge">0</span>
             </button>
+            <button id="btn-cmd-outputs" type="button" class="status-pill outputs-btn" aria-label="Hasil kerja & preview file" title="Hasil Kerja & Preview File — klik untuk lihat gambar/file langsung (Ctrl+Shift+V)">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><circle cx="6" cy="6.2" r="1.1" fill="currentColor" stroke="none"/><path d="M2.5 11.8l3.2-3.1 2.4 2.2 2.2-2.2 3.2 3.1"/></svg>
+              <span id="outputs-badge">0</span>
+            </button>
             <label id="lbl-cmd-autoyes" class="status-pill autoyes-toggle" title="Auto Yes: jalankan AGY dengan --dangerously-skip-permissions (tetap melanjutkan chat terakhir)">
               <input id="chk-cmd-autoyes" class="sr-only" type="checkbox" />
               <span class="toggle-dot"></span>
@@ -912,6 +1115,25 @@
         <button id="btn-tab-new-menu" type="button" class="tab-new-menu-btn" aria-label="Pilih tipe tab baru" title="Tab AGY / PowerShell / CMD">
           <svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5L6 7.5L9 4.5"/></svg>
         </button>
+        <span class="prompt-nav-sep" aria-hidden="true"></span>
+        <div class="prompt-nav-group" aria-label="Navigasi prompt chat">
+          <button id="btn-prompt-prev" type="button" class="prompt-step-btn" aria-label="Prompt sebelumnya" title="Loncat ke prompt sebelumnya">▲</button>
+          <button id="btn-cmd-prompts" type="button" class="prompt-pill-btn" aria-label="Daftar prompt chat" title="Loncat ke Prompt #1..#N (Ctrl+Shift+J)">
+            <span id="prompts-label">Prompt</span>
+            <span id="prompts-badge" class="prompts-badge">0</span>
+          </button>
+          <button id="btn-prompt-next" type="button" class="prompt-step-btn" aria-label="Prompt berikutnya" title="Loncat ke prompt berikutnya">▼</button>
+          <button id="btn-prompt-bottom" type="button" class="prompt-step-btn" aria-label="Kembali ke paling bawah" title="Kembali ke chat paling bawah">↓</button>
+        </div>
+      </div>
+      <div id="cmd-outputs-bar" class="cmd-outputs-bar" aria-label="Hasil kerja terbaru">
+        <div id="outputs-strip-list" class="outputs-strip-left"></div>
+        <div class="outputs-strip-right">
+          <button id="btn-outputs-all" type="button" class="outputs-all-btn" title="Buka semua hasil kerja (Ctrl+Shift+V)">Semua</button>
+          <button id="btn-outputs-dismiss" type="button" class="icon-btn close" style="width:20px;height:20px;" aria-label="Sembunyikan strip hasil" title="Sembunyikan strip hasil">
+            <svg width="10" height="10" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M3 3l8 8M11 3l-8 8"/></svg>
+          </button>
+        </div>
       </div>
       <div id="drop-overlay" class="drop-overlay">Lepas file di sini untuk memasukkan path ke terminal</div>
       <div id="cmd-search-bar" class="cmd-search-bar" role="search" aria-label="Pencarian teks terminal">
@@ -974,6 +1196,11 @@
     const btnCmdTools = document.getElementById('btn-cmd-tools');
     const btnCmdChanges = document.getElementById('btn-cmd-changes');
     const changesBadge = document.getElementById('changes-badge');
+    const btnCmdOutputs = document.getElementById('btn-cmd-outputs');
+    const outputsBadge = document.getElementById('outputs-badge');
+    const outputsStripList = document.getElementById('outputs-strip-list');
+    const btnOutputsAll = document.getElementById('btn-outputs-all');
+    const btnOutputsDismiss = document.getElementById('btn-outputs-dismiss');
     const lblCmdAutoYes = document.getElementById('lbl-cmd-autoyes');
     const chkCmdAutoYes = document.getElementById('chk-cmd-autoyes');
     const lblCmdRemote = document.getElementById('lbl-cmd-remote');
@@ -1063,6 +1290,12 @@
       registerProcessor('pcm16-downsampler', Pcm16DownsamplerProcessor);
     `;
     const btnCmdSearch = document.getElementById('btn-cmd-search');
+    const btnCmdPrompts = document.getElementById('btn-cmd-prompts');
+    const promptsLabel = document.getElementById('prompts-label');
+    const promptsBadge = document.getElementById('prompts-badge');
+    const btnPromptPrev = document.getElementById('btn-prompt-prev');
+    const btnPromptNext = document.getElementById('btn-prompt-next');
+    const btnPromptBottom = document.getElementById('btn-prompt-bottom');
     const btnCmdNew = document.getElementById('btn-cmd-new');
     const cmdTabList = document.getElementById('cmd-tab-list');
     const btnTabNew = document.getElementById('btn-tab-new');
@@ -1152,6 +1385,34 @@
       btnCmdChanges.title = changesCount > 0
         ? `${changesCount} file berubah belum di-commit — Klik untuk lihat diff (Ctrl+Shift+G)`
         : 'Belum ada perubahan Git — Klik untuk buka panel Changes (Ctrl+Shift+G)';
+
+      const outputsCount = Number(data.outputsCount) || 0;
+      const outputsUnread = Number(data.outputsUnreadCount) || 0;
+      const recentOutputs = Array.isArray(data.recentOutputs) ? data.recentOutputs : [];
+      const isOutputsOpen = Boolean(data.outputsStripVisible && recentOutputs.length > 0);
+      outputsBadge.textContent = String(outputsCount);
+      btnCmdOutputs.classList.toggle('has-new', outputsUnread > 0);
+      btnCmdOutputs.title = outputsUnread > 0
+        ? `${outputsUnread} hasil kerja baru (${outputsCount} total) — Klik untuk preview langsung (Ctrl+Shift+V)`
+        : `Hasil Kerja & Preview File (${outputsCount}) — Klik untuk buka (Ctrl+Shift+V)`;
+      card.classList.toggle('outputs-open', isOutputsOpen);
+      renderOutputsStrip(recentOutputs, outputsCount);
+
+      const promptsCount = Number(data.promptsCount) || 0;
+      const promptsNavLabel = typeof data.promptsNavLabel === 'string' ? data.promptsNavLabel : '';
+      if (promptsNavLabel) {
+        promptsLabel.textContent = promptsNavLabel;
+        promptsBadge.style.display = 'none';
+        btnCmdPrompts.classList.add('active');
+      } else {
+        promptsLabel.textContent = 'Prompt';
+        promptsBadge.style.display = '';
+        promptsBadge.textContent = String(promptsCount);
+        btnCmdPrompts.classList.remove('active');
+      }
+      btnCmdPrompts.title = promptsCount > 0
+        ? `Loncat ke Prompt #1..#${promptsCount} (Ctrl+Shift+J)`
+        : 'Loncat ke Prompt Chat (Ctrl+Shift+J)';
 
       const isAgyTab = !data.shellType || data.shellType === 'agy';
       chkCmdAutoYes.checked = isAgyTab && isAutoYes;
@@ -1306,8 +1567,71 @@
       window.mikuAPI.showToolsMenu();
     });
 
+    function renderOutputsStrip(items, totalCount) {
+      outputsStripList.textContent = '';
+      if (!Array.isArray(items) || items.length === 0) return;
+      const lbl = document.createElement('span');
+      lbl.className = 'outputs-strip-label';
+      lbl.textContent = 'Hasil:';
+      outputsStripList.appendChild(lbl);
+      const iconMap = { markdown: 'MD', html: 'HTML', pdf: 'PDF', video: 'VID', audio: 'AUD', code: '</>' };
+      for (const item of items) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'output-chip' + (item.unread ? ' unread' : '');
+        chip.title = `Klik untuk preview langsung:\n${item.path}`;
+        if ((item.category === 'image' || item.category === 'svg') && item.mediaUrl) {
+          const img = document.createElement('img');
+          img.className = 'output-chip-thumb';
+          img.src = item.mediaUrl;
+          img.alt = '';
+          img.onerror = () => img.remove();
+          chip.appendChild(img);
+        } else {
+          const ic = document.createElement('span');
+          ic.className = 'output-chip-icon';
+          ic.textContent = iconMap[item.category] || 'FILE';
+          chip.appendChild(ic);
+        }
+        const name = document.createElement('span');
+        name.className = 'output-chip-name';
+        name.textContent = item.name;
+        chip.appendChild(name);
+        chip.addEventListener('click', () => {
+          window.mikuAPI.openOutputs(item.path);
+        });
+        outputsStripList.appendChild(chip);
+      }
+      btnOutputsAll.textContent = totalCount > items.length ? `Semua (${totalCount})` : 'Semua';
+    }
+
     btnCmdChanges.addEventListener('click', () => {
       window.mikuAPI.toggleChanges();
+    });
+
+    btnCmdOutputs.addEventListener('click', () => {
+      window.mikuAPI.toggleOutputs();
+    });
+
+    btnCmdPrompts.addEventListener('click', () => {
+      window.mikuAPI.togglePrompts();
+    });
+    btnPromptPrev.addEventListener('click', () => {
+      window.mikuAPI.stepPrompt(-1);
+    });
+    btnPromptNext.addEventListener('click', () => {
+      window.mikuAPI.stepPrompt(1);
+    });
+    btnPromptBottom.addEventListener('click', () => {
+      window.mikuAPI.scrollPromptsBottom({ focusTerminal: true });
+    });
+
+    btnOutputsAll.addEventListener('click', () => {
+      window.mikuAPI.openOutputs('');
+    });
+
+    btnOutputsDismiss.addEventListener('click', () => {
+      window.mikuAPI.dismissOutputsStrip();
     });
 
     chkCmdAutoYes.addEventListener('change', () => {
@@ -1871,6 +2195,16 @@
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'w' || e.key === 'W')) {
         e.preventDefault();
         window.mikuAPI.closeMiniCmdTab();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'v' || e.key === 'V')) {
+        e.preventDefault();
+        window.mikuAPI.toggleOutputs();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'j' || e.key === 'J')) {
+        e.preventDefault();
+        window.mikuAPI.togglePrompts();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key === 'Tab') {
