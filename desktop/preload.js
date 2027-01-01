@@ -112,15 +112,10 @@ contextBridge.exposeInMainWorld('mikuAPI', {
   dismissOutputsStrip: () => ipcRenderer.send('outputs:dismiss-strip'),
   markAllOutputsRead: () => ipcRenderer.invoke('outputs:mark-all-read'),
 
-  // Prompt Jump / Chat Navigator
-  openPrompts: () => ipcRenderer.invoke('prompts:open'),
-  togglePrompts: () => ipcRenderer.send('prompts:toggle'),
-  closePrompts: () => ipcRenderer.send('prompts:close'),
-  listPrompts: () => ipcRenderer.invoke('prompts:list'),
+  // Prompt Jump / Chat Navigator dropdown
+  showPromptsMenu: (anchor) => ipcRenderer.send('prompts:show-menu', anchor || null),
   stepPrompt: (delta) => ipcRenderer.invoke('prompts:step', { delta: Number(delta) || -1 }),
-  jumpToPrompt: (payload) => ipcRenderer.invoke('prompts:jump', payload || {}),
   scrollPromptsBottom: (opts) => ipcRenderer.invoke('prompts:scroll-bottom', opts || {}),
-  copyPromptText: (text) => ipcRenderer.invoke('prompts:copy', { text }),
 
   // Settings
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -267,11 +262,6 @@ contextBridge.exposeInMainWorld('mikuAPI', {
     const handler = (_, filePath) => cb(filePath);
     ipcRenderer.on('outputs:select-file', handler);
     return () => ipcRenderer.removeListener('outputs:select-file', handler);
-  },
-  onPromptsUpdate: (cb) => {
-    const handler = (_, payload) => cb(payload);
-    ipcRenderer.on('prompts:update', handler);
-    return () => ipcRenderer.removeListener('prompts:update', handler);
   },
   onHubUpdate: (cb) => {
     const handler = (_, payload) => cb(payload);

@@ -8,6 +8,8 @@ const {
   readConversationPrompts,
   extractPromptsFromShellBuffer,
   locatePromptsInBuffer,
+  findSinglePromptInBuffer,
+  computeNextPromptStep,
 } = require('./prompt-jump');
 
 test('cleanPromptSnippet collapses whitespace and truncates cleanly', () => {
@@ -139,4 +141,179 @@ test('extractPromptsFromShellBuffer parses PowerShell and CMD prompts', () => {
   assert.equal(cmdPrompts.length, 2);
   assert.equal(cmdPrompts[0].text, 'echo pertama');
   assert.equal(cmdPrompts[1].text, 'echo kedua');
+});
+
+test('computeNextPromptStep steps cleanly from bottom, backward, forward, and back to bottom', () => {
+  const items = [
+    { index: 1, row: 10 },
+    { index: 2, row: 30 },
+    { index: 3, row: 55 },
+  ];
+
+  // From bottom (index = -1), ▲ skips #3 when #3 is near bottom (65 - 55 = 10 <= 25)
+  assert.deepEqual(computeNextPromptStep(items, -1, -1, { bufferLineCount: 65 }), { action: 'jump', item: items[1] });
+  // From bottom (index = -1), ▲ jumps to #3 if #3 is far above bottom (120 - 55 = 65 > 25)
+  assert.deepEqual(computeNextPromptStep(items, -1, -1, { bufferLineCount: 120 }), { action: 'jump', item: items[2] });
+  // From bottom, ▼ stays at bottom
+  assert.deepEqual(computeNextPromptStep(items, -1, 1, { bufferLineCount: 65 }), { action: 'bottom' });
+
+  // Stepping backward clamps at #1
+  assert.deepEqual(computeNextPromptStep(items, 2, -1), { action: 'jump', item: items[0] });
+  assert.deepEqual(computeNextPromptStep(items, 1, -1), { action: 'jump', item: items[0] });
+
+  // Stepping forward reaches #3 then returns to bottom
+  assert.deepEqual(computeNextPromptStep(items, 1, 1), { action: 'jump', item: items[1] });
+  assert.deepEqual(computeNextPromptStep(items, 2, 1), { action: 'jump', item: items[2] });
+  assert.deepEqual(computeNextPromptStep(items, 3, 1), { action: 'bottom' });
+
+  // Empty list
+  assert.deepEqual(computeNextPromptStep([], -1, -1), { action: 'none' });
+});
+
+test('locatePromptsInBuffer matches narrowly-wrapped decorated prompts', () => {
+  const prompts = [
+    { index: 1, text: 'tolong perbaiki bug tombol navigasi di pojok kanan atas' },
+  ];
+  const buffer = [
+    '╭─────────────────────────╮',
+    '│ › tolong perbaiki bug   │',
+    '│   tombol navigasi di    │',
+    '│   pojok kanan atas      │',
+    '╰─────────────────────────╯',
+  ].join('\n');
+  const located = locatePromptsInBuffer(prompts, buffer);
+  assert.equal(located[0].inBuffer, true);
+  assert.equal(located[0].row, 1);
+});
+
+test('locatePromptsInBuffer reverse-chronological matching is not poisoned by old short prompt quoted at bottom', () => {
+  const prompts = [
+    { index: 1, text: 'lanjutkan' }, // out of buffer; word "lanjutkan" appears mid-sentence near bottom!
+    { index: 2, text: 'buatkan halaman preview gambar langsung di mao' },
+    { index: 3, text: 'perbaiki tombol navigasi di pojok kanan atas' },
+  ];
+  const buffer = [
+    '╭─────────────────────────────────────────────────╮',
+    '│ > buatkan halaman preview gambar langsung di mao│', // row 1 -> #2
+    '╰─────────────────────────────────────────────────╯',
+    'Baik, halaman preview sudah dibuat.',
+    '╭─────────────────────────────────────────────────╮',
+    '│ > perbaiki tombol navigasi di pojok kanan atas  │', // row 5 -> #3
+    '╰─────────────────────────────────────────────────╯',
+    'Silakan restart Mao untuk melanjutkan proses ini, ketik lanjutkan jika siap.', // row 7 (quoted mid-sentence!)
+  ].join('\n');
+
+  const located = locatePromptsInBuffer(prompts, buffer);
+  assert.equal(located[0].inBuffer, false);
+  assert.equal(located[1].inBuffer, true);
+  assert.equal(located[1].row, 1);
+  assert.equal(located[2].inBuffer, true);
+  assert.equal(located[2].row, 5);
+});
+
+test('readConversationPrompts fast mode skips transcript_full.jsonl and caches repeated reads', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mao-prompts-fast-'));
+  const logDir = path.join(root, 'conv-fast', '.system_generated', 'logs');
+  fs.mkdirSync(logDir, { recursive: true });
+  const transcriptPath = path.join(logDir, 'transcript.jsonl');
+  const fullPath = path.join(logDir, 'transcript_full.jsonl');
+  fs.writeFileSync(
+    transcriptPath,
+    [
+      JSON.stringify({
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        step_index: 0,
+        truncated_fields: ['content'],
+        content: '<USER_REQUEST>\nringkas dari transcript utama\n</USER_REQUEST>',
+      }),
+      JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        step_index: 1,
+        truncated_fields: ['content'],
+        content: 'Balasan tidak perlu dibaca saat mode cepat.',
+      }),
+    ].join('\n') + '\n',
+    'utf8',
+  );
+  // Intentionally invalid JSON in transcript_full.jsonl? Better: put valid different content
+  // so we can prove fast mode never reads transcript_full.jsonl!
+  fs.writeFileSync(
+    fullPath,
+    JSON.stringify({
+      type: 'USER_INPUT',
+      source: 'USER_EXPLICIT',
+      step_index: 0,
+      content: '<USER_REQUEST>\nTEKS DARI TRANSCRIPT FULL\n</USER_REQUEST>',
+    }) + '\n',
+    'utf8',
+  );
+
+  try {
+    const fast1 = readConversationPrompts([root], 'conv-fast', { includeReplies: false, readFullTranscript: false });
+    const fast2 = readConversationPrompts([root], 'conv-fast', { includeReplies: false, readFullTranscript: false });
+    assert.equal(fast1.length, 1);
+    assert.equal(fast1[0].text, 'ringkas dari transcript utama');
+    assert.equal(fast1[0].replySnippet, '');
+    assert.equal(fast1, fast2); // served from cache
+
+    const full = readConversationPrompts([root], 'conv-fast');
+    assert.equal(full.length, 1);
+    assert.equal(full[0].text, 'TEKS DARI TRANSCRIPT FULL');
+    assert.ok(full[0].replySnippet.includes('mode cepat'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('locatePromptsInBuffer handles Unicode block bars, 3-line wrap, mid-word wrap, and strong prefix over weak quote', () => {
+  const prompts = [
+    { index: 1, text: 'tolong buatkan konfigurasi environment yang panjang sekali untuk produksi' },
+    { index: 2, text: 'supercalifragilisticexpialidocious test' },
+    { index: 3, text: 'perbaiki tombol dropdown prompt yang agak lambat ketika dibuka' },
+  ];
+  const buffer = [
+    '▎ > tolong buatkan',                   // row 0 -> #1 (block bar + 3-line wrap)
+    '▎   konfigurasi environment',
+    '▎   yang panjang sekali untuk produksi',
+    'output lain',
+    '▌ supercalifragilis',                  // row 4 -> #2 (mid-word wrap without space)
+    '▌ ticexpialidocious test',
+    'Catatan panjang: tadi kita bahas perbaiki tombol dropdown prompt yang agak lambat', // row 6 (weak quote on long anchor)
+    '│ > perbaiki tombol',                  // row 7 -> #3 (strong prefix match on shorter anchor!)
+    '│   dropdown prompt yang agak lambat',
+    '│   ketika dibuka',
+  ].join('\n');
+
+  const located = locatePromptsInBuffer(prompts, buffer);
+  assert.equal(located[0].inBuffer, true);
+  assert.equal(located[0].row, 0);
+  assert.equal(located[1].inBuffer, true);
+  assert.equal(located[1].row, 4);
+  assert.equal(located[2].inBuffer, true);
+  assert.equal(located[2].row, 7);
+});
+
+test('findSinglePromptInBuffer locates prompts anywhere in buffer ignoring monotonic order', () => {
+  const buffer = [
+    '│ > cek file konfigurasi utama sebelum deploy',
+    'Sudah dicek.',
+    '│ > jalankan seluruh unit test di folder desktop',
+    'Semua lulus.',
+    '│ > lanjutkan',
+  ].join('\n');
+
+  const hitTop = findSinglePromptInBuffer('cek file konfigurasi utama sebelum deploy', buffer);
+  assert.ok(hitTop);
+  assert.equal(hitTop.row, 0);
+
+  const hitMidLine = findSinglePromptInBuffer('baris pertama berbeda\njalankan seluruh unit test di folder desktop', buffer);
+  assert.ok(hitMidLine);
+  assert.equal(hitMidLine.row, 2);
+
+  const hitShort = findSinglePromptInBuffer('lanjutkan', buffer);
+  assert.ok(hitShort);
+  assert.equal(hitShort.row, 4);
+
+  assert.equal(findSinglePromptInBuffer('kalimat ini tidak pernah ada di buffer', buffer), null);
 });

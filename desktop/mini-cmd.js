@@ -105,6 +105,7 @@ public class MikuWin32 {
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool ReadConsoleOutput(IntPtr h, [Out] CHAR_INFO[] buf, COORD bufSize, COORD bufCoord, ref SMALL_RECT readRegion);
   [DllImport("kernel32.dll", SetLastError = true)] public static extern bool WriteConsoleOutputAttribute(IntPtr h, ushort[] attrs, uint len, COORD coord, out uint written);
   [DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetConsoleWindowInfo(IntPtr h, bool bAbsolute, ref SMALL_RECT rect);
+  [DllImport("user32.dll", SetLastError = true)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
   [DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
   [DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
   [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
@@ -147,21 +148,21 @@ public class MikuWin32 {
     return clamped;
   }
 
-  public static string ReadBufferText(uint pid, int lastLines) {
-    if (pid == 0) return "";
+  static List<string> ReadBufferLines(uint pid, int lastLines) {
+    if (pid == 0) return new List<string>();
     lock (_consoleLock) {
       FreeConsole();
-      if (!AttachConsole(pid)) return "";
+      if (!AttachConsole(pid)) return new List<string>();
       try {
         IntPtr hOut = CreateFile("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
-        if (hOut == new IntPtr(-1)) return "";
+        if (hOut == new IntPtr(-1)) return new List<string>();
         try {
           var info = new CSBIEX();
           info.cbSize = (uint)Marshal.SizeOf(typeof(CSBIEX));
-          if (!GetConsoleScreenBufferInfoEx(hOut, ref info)) return "";
+          if (!GetConsoleScreenBufferInfoEx(hOut, ref info)) return new List<string>();
           int width = info.dwSize.X;
           int maxRow = Math.Min(info.dwSize.Y - 1, Math.Max((int)info.dwCursorPosition.Y, (int)info.srWindow.Bottom));
-          if (width <= 0 || maxRow < 0) return "";
+          if (width <= 0 || maxRow < 0) return new List<string>();
 
           int chunkRows = Math.Max(1, Math.Min(64, 16000 / Math.Max(1, width)));
           var buf = new CHAR_INFO[width * chunkRows];
@@ -190,10 +191,48 @@ public class MikuWin32 {
           if (lastLines > 0 && lines.Count > lastLines) {
             lines = lines.GetRange(lines.Count - lastLines, lastLines);
           }
-          return string.Join("\\r\\n", lines.ToArray());
+          return lines;
         } finally { CloseHandle(hOut); }
       } finally { FreeConsole(); }
     }
+  }
+
+  public static string ReadBufferText(uint pid, int lastLines) {
+    var lines = ReadBufferLines(pid, lastLines);
+    if (lines.Count == 0) return "";
+    return string.Join("\\r\\n", lines.ToArray());
+  }
+
+  static void AppendJsonEscaped(StringBuilder sb, string s) {
+    if (string.IsNullOrEmpty(s)) return;
+    for (int i = 0; i < s.Length; i++) {
+      char ch = s[i];
+      switch (ch) {
+        case '\\\\': sb.Append("\\\\\\\\"); break;
+        case '"': sb.Append("\\\\\\""); break;
+        case '\\r': sb.Append("\\\\r"); break;
+        case '\\n': sb.Append("\\\\n"); break;
+        case '\\t': sb.Append("\\\\t"); break;
+        default:
+          if (ch < 0x20 || ch > 0x7E) sb.Append("\\\\u").Append(((int)ch).ToString("x4"));
+          else sb.Append(ch);
+          break;
+      }
+    }
+  }
+
+  public static void WriteReadOutputResp(int id, uint pid, int lastLines) {
+    var lines = ReadBufferLines(pid, lastLines);
+    int totalLen = 96;
+    for (int i = 0; i < lines.Count; i++) totalLen += lines[i].Length + 4;
+    var sb = new StringBuilder(totalLen);
+    sb.Append("{\\"id\\":").Append(id).Append(",\\"ok\\":true,\\"alive\\":true,\\"lineCount\\":").Append(lines.Count).Append(",\\"text\\":\\"");
+    for (int i = 0; i < lines.Count; i++) {
+      if (i > 0) sb.Append("\\\\r\\\\n");
+      AppendJsonEscaped(sb, lines[i]);
+    }
+    sb.Append("\\"}");
+    WriteJsonLine(sb.ToString());
   }
 
   static bool IsClickSeqCurrent(int seq) {
@@ -674,6 +713,12 @@ public class MikuWin32 {
         IntPtr hOut = CreateFile("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
         if (hOut == new IntPtr(-1)) return false;
         try {
+          var csbi = new CSBIEX();
+          csbi.cbSize = (uint)Marshal.SizeOf(typeof(CSBIEX));
+          if (!GetConsoleScreenBufferInfoEx(hOut, ref csbi)) return false;
+          // Ignore clicks when user has scrolled up into history so click-to-move never sends arrows into input.
+          if (csbi.srWindow.Bottom < csbi.dwCursorPosition.Y - 2) return false;
+
           CONSOLE_SELECTION_INFO sel;
           if (GetConsoleSelectionInfo(out sel) && (sel.dwFlags & 1u) != 0) {
             if (sel.srSelection.Left != sel.srSelection.Right || sel.srSelection.Top != sel.srSelection.Bottom) {
@@ -682,9 +727,6 @@ public class MikuWin32 {
             clickCol = sel.srSelection.Left;
             clickRow = sel.srSelection.Top;
           } else {
-            var csbi = new CSBIEX();
-            csbi.cbSize = (uint)Marshal.SizeOf(typeof(CSBIEX));
-            if (!GetConsoleScreenBufferInfoEx(hOut, ref csbi)) return false;
             int visCols = csbi.srWindow.Right - csbi.srWindow.Left + 1;
             int visRows = csbi.srWindow.Bottom - csbi.srWindow.Top + 1;
             if (visCols <= 0 || visRows <= 0) return false;
@@ -772,8 +814,24 @@ public class MikuWin32 {
     _savedHighlights.Clear();
   }
 
-  static void ScrollAndHighlight(IntPtr hOut, IntPtr hWnd, CSBIEX info, int matchIdx) {
-    if (_lastMatches.Count == 0 || matchIdx < 0 || matchIdx >= _lastMatches.Count) return;
+  // Scrolls ONLY conhost's user viewport via WM_VSCROLL SB_THUMBPOSITION without shifting
+  // conhost's internal VT Virtual Viewport, preventing VT CUP redraws from overwriting history.
+  static bool ScrollViewportOnly(IntPtr hWnd, int targetTop) {
+    if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+    int clamped = targetTop < 0 ? 0 : (targetTop > 65535 ? 65535 : targetTop);
+    const uint WM_VSCROLL = 0x0115;
+    const uint SB_THUMBPOSITION = 4;
+    const uint SMTO_ABORTIFHUNG = 0x0002;
+    IntPtr wParam = (IntPtr)((clamped << 16) | (int)SB_THUMBPOSITION);
+    IntPtr res;
+    IntPtr ok = SendMessageTimeout(hWnd, WM_VSCROLL, wParam, IntPtr.Zero, SMTO_ABORTIFHUNG, 400, out res);
+    HideScrollbarsIfNeeded(hWnd);
+    InvalidateRect(hWnd, IntPtr.Zero, false);
+    return ok != IntPtr.Zero;
+  }
+
+  static int HighlightAndComputeTargetTop(IntPtr hOut, CSBIEX info, int matchIdx) {
+    if (_lastMatches.Count == 0 || matchIdx < 0 || matchIdx >= _lastMatches.Count) return -1;
     var active = _lastMatches[matchIdx];
     int winH = info.srWindow.Bottom - info.srWindow.Top + 1;
     if (winH < 1) winH = 1;
@@ -787,14 +845,6 @@ public class MikuWin32 {
     if (active.Row < targetTop) targetTop = active.Row;
     if (active.Row > targetTop + winH - 1) targetTop = Math.Max(0, active.Row - winH + 1);
     int targetBottom = Math.Min(info.dwSize.Y - 1, targetTop + winH - 1);
-
-    var newWin = new SMALL_RECT {
-      Left = info.srWindow.Left,
-      Right = info.srWindow.Right,
-      Top = (short)targetTop,
-      Bottom = (short)targetBottom
-    };
-    SetConsoleWindowInfo(hOut, true, ref newWin);
 
     const int maxHighlights = 400;
     int hlCount = 0;
@@ -822,23 +872,23 @@ public class MikuWin32 {
       hlCount++;
     };
 
-    if (active.Row >= newWin.Top && active.Row <= newWin.Bottom) {
+    if (active.Row >= targetTop && active.Row <= targetBottom) {
       highlightOne(matchIdx);
     }
     for (int k = 0; k < _lastMatches.Count && hlCount < maxHighlights; k++) {
       if (k == matchIdx) continue;
       var m = _lastMatches[k];
-      if (m.Row >= newWin.Top && m.Row <= newWin.Bottom) {
+      if (m.Row >= targetTop && m.Row <= targetBottom) {
         highlightOne(k);
       }
     }
 
-    HideScrollbarsIfNeeded(hWnd);
-    InvalidateRect(hWnd, IntPtr.Zero, false);
+    return targetTop;
   }
 
   public static bool ScrollToRow(uint pid, IntPtr hWnd, int targetRow, int col, int len, int topMargin) {
     if (pid == 0 || hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+    int scrollTargetTop = -1;
     lock (_consoleLock) {
       FreeConsole();
       if (!AttachConsole(pid)) return false;
@@ -862,15 +912,7 @@ public class MikuWin32 {
           int targetTop = Math.Max(0, Math.Min(maxScrollTop, row - margin));
           if (row < targetTop) targetTop = row;
           if (row > targetTop + winH - 1) targetTop = Math.Max(0, row - winH + 1);
-          int targetBottom = Math.Min(info.dwSize.Y - 1, targetTop + winH - 1);
-
-          var newWin = new SMALL_RECT {
-            Left = info.srWindow.Left,
-            Right = info.srWindow.Right,
-            Top = (short)targetTop,
-            Bottom = (short)targetBottom
-          };
-          SetConsoleWindowInfo(hOut, true, ref newWin);
+          scrollTargetTop = targetTop;
 
           int hlCol = Math.Max(0, Math.Min(info.dwSize.X - 1, col));
           int hlLen = len;
@@ -906,17 +948,16 @@ public class MikuWin32 {
               WriteConsoleOutputAttribute(hOut, hlAttrs, (uint)hlLen, new COORD { X = (short)hlCol, Y = (short)row }, out written);
             }
           }
-
-          HideScrollbarsIfNeeded(hWnd);
-          InvalidateRect(hWnd, IntPtr.Zero, false);
-          return true;
         } finally { CloseHandle(hOut); }
       } finally { FreeConsole(); }
     }
+    if (scrollTargetTop < 0) return false;
+    return ScrollViewportOnly(hWnd, scrollTargetTop);
   }
 
   public static bool ScrollToBottom(uint pid, IntPtr hWnd) {
     if (pid == 0 || hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+    int scrollTargetTop = -1;
     lock (_consoleLock) {
       FreeConsole();
       if (!AttachConsole(pid)) return false;
@@ -933,26 +974,50 @@ public class MikuWin32 {
           if (winH < 1) winH = 1;
           int maxMeaningfulBottom = Math.Max((int)info.dwCursorPosition.Y, (int)info.srWindow.Bottom);
           int maxTop = Math.Max(0, info.dwSize.Y - winH);
-          int targetTop = Math.Max(0, Math.Min(maxTop, maxMeaningfulBottom - winH + 1));
-          int targetBottom = Math.Min(info.dwSize.Y - 1, targetTop + winH - 1);
-
-          var newWin = new SMALL_RECT {
-            Left = info.srWindow.Left,
-            Right = info.srWindow.Right,
-            Top = (short)targetTop,
-            Bottom = (short)targetBottom
-          };
-          SetConsoleWindowInfo(hOut, true, ref newWin);
-          HideScrollbarsIfNeeded(hWnd);
-          InvalidateRect(hWnd, IntPtr.Zero, false);
-          return true;
+          scrollTargetTop = Math.Max(0, Math.Min(maxTop, maxMeaningfulBottom - winH + 1));
         } finally { CloseHandle(hOut); }
       } finally { FreeConsole(); }
     }
+    if (scrollTargetTop < 0) return false;
+    return ScrollViewportOnly(hWnd, scrollTargetTop);
+  }
+
+  public static bool ScrollByPage(uint pid, IntPtr hWnd, int direction) {
+    if (pid == 0 || hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+    int scrollTargetTop = -1;
+    lock (_consoleLock) {
+      FreeConsole();
+      if (!AttachConsole(pid)) return false;
+      try {
+        IntPtr hOut = CreateFile("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        if (hOut == new IntPtr(-1)) return false;
+        try {
+          var info = new CSBIEX();
+          info.cbSize = (uint)Marshal.SizeOf(typeof(CSBIEX));
+          if (!GetConsoleScreenBufferInfoEx(hOut, ref info)) return false;
+          RestoreHighlights(hOut, info);
+
+          int winH = info.srWindow.Bottom - info.srWindow.Top + 1;
+          if (winH < 1) winH = 1;
+          int maxMeaningfulBottom = Math.Max((int)info.dwCursorPosition.Y, (int)info.srWindow.Bottom);
+          int maxTop = Math.Max(0, info.dwSize.Y - winH);
+          int maxScrollTop = Math.Max(0, Math.Min(maxTop, maxMeaningfulBottom - winH + 1));
+
+          int step = Math.Max(1, winH - 3);
+          int targetTop = info.srWindow.Top + (direction < 0 ? -step : step);
+          if (targetTop < 0) targetTop = 0;
+          if (targetTop > maxScrollTop) targetTop = maxScrollTop;
+          scrollTargetTop = targetTop;
+        } finally { CloseHandle(hOut); }
+      } finally { FreeConsole(); }
+    }
+    if (scrollTargetTop < 0) return false;
+    return ScrollViewportOnly(hWnd, scrollTargetTop);
   }
 
   public static SearchResult SearchConsole(uint pid, IntPtr hWnd, string query, bool caseSensitive, bool useRegex) {
     var result = new SearchResult { Ok = false, Count = 0, Index = -1, CurrentRow = -1, InvalidRegex = false, Error = "" };
+    int scrollTargetTop = -1;
     lock (_consoleLock) {
     FreeConsole();
     if (!AttachConsole(pid)) {
@@ -1082,18 +1147,20 @@ public class MikuWin32 {
         }
         if (initialIdx < 0) initialIdx = _lastMatches.Count - 1;
         _lastIndex = initialIdx;
-        ScrollAndHighlight(hOut, hWnd, info, _lastIndex);
+        scrollTargetTop = HighlightAndComputeTargetTop(hOut, info, _lastIndex);
         result.Index = _lastIndex;
         result.CurrentRow = _lastMatches[_lastIndex].Row;
-        return result;
       } finally { CloseHandle(hOut); }
     } finally { FreeConsole(); }
     }
+    if (scrollTargetTop >= 0) ScrollViewportOnly(hWnd, scrollTargetTop);
+    return result;
   }
 
   public static SearchResult NavigateSearch(uint pid, IntPtr hWnd, int delta) {
     var result = new SearchResult { Ok = true, Count = 0, Index = -1, CurrentRow = -1, Error = "" };
     if (_lastMatches.Count == 0) return result;
+    int scrollTargetTop = -1;
     lock (_consoleLock) {
     FreeConsole();
     if (!AttachConsole(pid)) {
@@ -1126,14 +1193,15 @@ public class MikuWin32 {
         int count = _lastMatches.Count;
         int baseIdx = (_lastIndex >= 0 && _lastIndex < count) ? _lastIndex : 0;
         _lastIndex = ((baseIdx + delta) % count + count) % count;
-        ScrollAndHighlight(hOut, hWnd, info, _lastIndex);
+        scrollTargetTop = HighlightAndComputeTargetTop(hOut, info, _lastIndex);
         result.Count = count;
         result.Index = _lastIndex;
         result.CurrentRow = _lastMatches[_lastIndex].Row;
-        return result;
       } finally { CloseHandle(hOut); }
     } finally { FreeConsole(); }
     }
+    if (scrollTargetTop >= 0) ScrollViewportOnly(hWnd, scrollTargetTop);
+    return result;
   }
 
   public static bool ClearSearch(uint pid, IntPtr hWnd) {
@@ -2158,12 +2226,14 @@ while ($true) {
         Send-Resp @{ id = $id; ok = $false; alive = $false; text = ''; lineCount = 0 }
       } else {
         $apid = Get-TabAttachPid $entry
+        if ($apid -eq 0 -or -not [MikuWin32]::CanAttach($apid)) {
+          $entry.attachPid = 0
+          $apid = Get-TabAttachPid $entry
+        }
         if ($apid -eq 0) {
           Send-Resp @{ id = $id; ok = $false; alive = $true; text = ''; lineCount = 0 }
         } else {
-          $txt = [MikuWin32]::ReadBufferText($apid, [int]$cmd.lastLines)
-          $cnt = if ($txt) { ($txt -split "\r?\n").Count } else { 0 }
-          Send-Resp @{ id = $id; ok = $true; alive = $true; text = $txt; lineCount = $cnt }
+          [MikuWin32]::WriteReadOutputResp([int]$id, $apid, [int]$cmd.lastLines)
         }
       }
     }
@@ -2190,6 +2260,10 @@ while ($true) {
       $scrolled = $false
       if ($alive) {
         $apid = Get-TabAttachPid $entry
+        if ($apid -eq 0 -or -not [MikuWin32]::CanAttach($apid)) {
+          $entry.attachPid = 0
+          $apid = Get-TabAttachPid $entry
+        }
         if ($apid -gt 0) {
           $scrolled = [bool]([MikuWin32]::ScrollToRow($apid, $entry.hwnd, [int]$cmd.row, [int]$cmd.col, [int]$cmd.len, [int]$cmd.topMargin))
         }
@@ -2202,8 +2276,28 @@ while ($true) {
       $scrolled = $false
       if ($alive) {
         $apid = Get-TabAttachPid $entry
+        if ($apid -eq 0 -or -not [MikuWin32]::CanAttach($apid)) {
+          $entry.attachPid = 0
+          $apid = Get-TabAttachPid $entry
+        }
         if ($apid -gt 0) {
           $scrolled = [bool]([MikuWin32]::ScrollToBottom($apid, $entry.hwnd))
+        }
+      }
+      Send-Resp @{ id = $id; ok = $alive; alive = $alive; scrolled = $scrolled }
+    }
+    elseif ($op -eq 'scrollpage') {
+      $entry = Get-TabEntry $cmd.tabId
+      $alive = ($null -ne $entry) -and ($entry.hwnd -ne [IntPtr]::Zero) -and [MikuWin32]::IsWindow($entry.hwnd)
+      $scrolled = $false
+      if ($alive) {
+        $apid = Get-TabAttachPid $entry
+        if ($apid -eq 0 -or -not [MikuWin32]::CanAttach($apid)) {
+          $entry.attachPid = 0
+          $apid = Get-TabAttachPid $entry
+        }
+        if ($apid -gt 0) {
+          $scrolled = [bool]([MikuWin32]::ScrollByPage($apid, $entry.hwnd, [int]$cmd.direction))
         }
       }
       Send-Resp @{ id = $id; ok = $alive; alive = $alive; scrolled = $scrolled }
@@ -2739,6 +2833,15 @@ class MiniCmdController {
     return this._send({
       op: 'scrollbottom',
       tabId: String(tabId || this.activeTabId || ''),
+    });
+  }
+
+  async scrollByPage(direction = -1, { tabId = '' } = {}) {
+    if (!this.hasSession || !this.ps) return { ok: false, alive: false, scrolled: false };
+    return this._send({
+      op: 'scrollpage',
+      tabId: String(tabId || this.activeTabId || ''),
+      direction: Number(direction) >= 0 ? 1 : -1,
     });
   }
 

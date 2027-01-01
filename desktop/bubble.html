@@ -262,7 +262,7 @@
       flex-shrink: 0;
     }
     .prompt-step-btn {
-      width: 20px;
+      width: 22px;
       height: 22px;
       padding: 0;
       border-radius: 5px;
@@ -1118,9 +1118,10 @@
         <span class="prompt-nav-sep" aria-hidden="true"></span>
         <div class="prompt-nav-group" aria-label="Navigasi prompt chat">
           <button id="btn-prompt-prev" type="button" class="prompt-step-btn" aria-label="Prompt sebelumnya" title="Loncat ke prompt sebelumnya">▲</button>
-          <button id="btn-cmd-prompts" type="button" class="prompt-pill-btn" aria-label="Daftar prompt chat" title="Loncat ke Prompt #1..#N (Ctrl+Shift+J)">
+          <button id="btn-cmd-prompts" type="button" class="prompt-pill-btn" aria-label="Daftar chat / prompt" title="Daftar Chat / Prompt (Ctrl+Shift+J)">
             <span id="prompts-label">Prompt</span>
             <span id="prompts-badge" class="prompts-badge">0</span>
+            <svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg>
           </button>
           <button id="btn-prompt-next" type="button" class="prompt-step-btn" aria-label="Prompt berikutnya" title="Loncat ke prompt berikutnya">▼</button>
           <button id="btn-prompt-bottom" type="button" class="prompt-step-btn" aria-label="Kembali ke paling bawah" title="Kembali ke chat paling bawah">↓</button>
@@ -1411,8 +1412,8 @@
         btnCmdPrompts.classList.remove('active');
       }
       btnCmdPrompts.title = promptsCount > 0
-        ? `Loncat ke Prompt #1..#${promptsCount} (Ctrl+Shift+J)`
-        : 'Loncat ke Prompt Chat (Ctrl+Shift+J)';
+        ? `Daftar Chat / Prompt #1..#${promptsCount} (Ctrl+Shift+J)`
+        : 'Daftar Chat / Prompt (Ctrl+Shift+J)';
 
       const isAgyTab = !data.shellType || data.shellType === 'agy';
       chkCmdAutoYes.checked = isAgyTab && isAutoYes;
@@ -1613,15 +1614,51 @@
       window.mikuAPI.toggleOutputs();
     });
 
-    btnCmdPrompts.addEventListener('click', () => {
-      window.mikuAPI.togglePrompts();
-    });
-    btnPromptPrev.addEventListener('click', () => {
-      window.mikuAPI.stepPrompt(-1);
-    });
-    btnPromptNext.addEventListener('click', () => {
-      window.mikuAPI.stepPrompt(1);
-    });
+    function openPromptsDropdown() {
+      const r = btnCmdPrompts.getBoundingClientRect();
+      window.mikuAPI.showPromptsMenu({
+        x: Math.round(r.left),
+        y: Math.round(r.bottom + 2),
+      });
+    }
+    btnCmdPrompts.addEventListener('click', openPromptsDropdown);
+    let promptStepping = false;
+    async function triggerPromptStep(delta) {
+      if (promptStepping) return;
+      promptStepping = true;
+      btnPromptPrev.style.opacity = '0.5';
+      btnPromptNext.style.opacity = '0.5';
+      try {
+        const res = await window.mikuAPI.stepPrompt(delta);
+        if (res && res.label) {
+          promptsLabel.textContent = res.label;
+          promptsBadge.style.display = 'none';
+          btnCmdPrompts.classList.add('active');
+        } else if (res && res.atBottom) {
+          promptsLabel.textContent = 'Prompt';
+          promptsBadge.style.display = '';
+          btnCmdPrompts.classList.remove('active');
+        } else if (res && !res.ok) {
+          const msg = res.error || 'Gagal loncat ke prompt';
+          btnCmdPrompts.title = msg;
+          btnPromptPrev.style.color = '#FB7185';
+          btnPromptNext.style.color = '#FB7185';
+          setTimeout(() => {
+            btnPromptPrev.style.color = '';
+            btnPromptNext.style.color = '';
+          }, 600);
+        }
+      } catch (err) {
+        console.error('[Prompts] stepPrompt error:', err);
+        btnCmdPrompts.title = `Gagal loncat: ${(err && err.message) || err}`;
+      } finally {
+        promptStepping = false;
+        btnPromptPrev.style.opacity = '';
+        btnPromptNext.style.opacity = '';
+      }
+    }
+    btnPromptPrev.addEventListener('click', () => triggerPromptStep(-1));
+    btnPromptNext.addEventListener('click', () => triggerPromptStep(1));
     btnPromptBottom.addEventListener('click', () => {
       window.mikuAPI.scrollPromptsBottom({ focusTerminal: true });
     });
@@ -2204,7 +2241,7 @@
       }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'j' || e.key === 'J')) {
         e.preventDefault();
-        window.mikuAPI.togglePrompts();
+        openPromptsDropdown();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key === 'Tab') {

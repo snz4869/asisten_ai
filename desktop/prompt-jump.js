@@ -31,10 +31,14 @@ function readFullStepsMap(transcriptPath) {
   return map;
 }
 
-function readConversationPrompts(brainDirs, conversationId) {
+const transcriptCache = new Map();
+const MAX_TRANSCRIPT_CACHE = 20;
+
+function readConversationPrompts(brainDirs, conversationId, options = {}) {
   if (!Array.isArray(brainDirs) || !conversationId) return [];
   const cleanId = String(conversationId).trim();
   if (!cleanId) return [];
+  const { includeReplies = true, readFullTranscript = true } = options || {};
 
   let transcriptPath = '';
   for (const dir of brainDirs) {
@@ -47,6 +51,16 @@ function readConversationPrompts(brainDirs, conversationId) {
   }
   if (!transcriptPath) return [];
 
+  const cacheKey = `${transcriptPath}|${includeReplies ? 1 : 0}|${readFullTranscript ? 1 : 0}`;
+  let stat = null;
+  try {
+    stat = fs.statSync(transcriptPath);
+    const cached = transcriptCache.get(cacheKey);
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+      return cached.prompts;
+    }
+  } catch (_) {}
+
   let raw;
   try {
     raw = fs.readFileSync(transcriptPath, 'utf8');
@@ -57,6 +71,7 @@ function readConversationPrompts(brainDirs, conversationId) {
   let fullMap = null;
   const prompts = [];
   for (const rawLine of raw.split(/\r?\n/)) {
+    if (!includeReplies && !rawLine.includes('USER_EXPLICIT')) continue;
     const line = rawLine.trim();
     if (!line || !line.startsWith('{')) continue;
     let obj;
@@ -68,7 +83,7 @@ function readConversationPrompts(brainDirs, conversationId) {
 
     if (obj.type === 'USER_INPUT' && obj.source === 'USER_EXPLICIT') {
       let content = typeof obj.content === 'string' ? obj.content : '';
-      if (Array.isArray(obj.truncated_fields) && obj.truncated_fields.includes('content')) {
+      if (readFullTranscript && Array.isArray(obj.truncated_fields) && obj.truncated_fields.includes('content')) {
         if (!fullMap) fullMap = readFullStepsMap(transcriptPath);
         if (fullMap.has(obj.step_index)) content = fullMap.get(obj.step_index);
       }
@@ -83,9 +98,9 @@ function readConversationPrompts(brainDirs, conversationId) {
         replySnippet: '',
         source: 'transcript',
       });
-    } else if (obj.type === 'PLANNER_RESPONSE' && prompts.length > 0) {
+    } else if (includeReplies && obj.type === 'PLANNER_RESPONSE' && prompts.length > 0) {
       let content = typeof obj.content === 'string' ? obj.content.trim() : '';
-      if (content && Array.isArray(obj.truncated_fields) && obj.truncated_fields.includes('content')) {
+      if (readFullTranscript && content && Array.isArray(obj.truncated_fields) && obj.truncated_fields.includes('content')) {
         if (!fullMap) fullMap = readFullStepsMap(transcriptPath);
         if (fullMap.has(obj.step_index)) content = String(fullMap.get(obj.step_index) || '').trim();
       }
@@ -93,6 +108,14 @@ function readConversationPrompts(brainDirs, conversationId) {
         prompts[prompts.length - 1].replySnippet = cleanPromptSnippet(content, 220);
       }
     }
+  }
+
+  if (stat) {
+    if (transcriptCache.size >= MAX_TRANSCRIPT_CACHE) {
+      const oldestKey = transcriptCache.keys().next().value;
+      if (oldestKey !== undefined) transcriptCache.delete(oldestKey);
+    }
+    transcriptCache.set(cacheKey, { mtimeMs: stat.mtimeMs, size: stat.size, prompts });
   }
 
   return prompts;
@@ -123,7 +146,7 @@ function extractPromptsFromShellBuffer(bufferText, shellType = 'agy') {
     } else if (mode === 'cmd') {
       match = line.match(/^(\s*[A-Za-z]:\\[^>\r\n]*>\s*)(.+)$/);
     } else {
-      match = line.match(/^(\s*(?:[│┃║]\s*)?[>❯›]\s+)(.+)$/);
+      match = line.match(/^(\s*(?:[│┃║]\s*)?(?:[>❯›]|(?:You|User)\s*:)\s+)(.+)$/i);
     }
 
     if (!match) continue;
@@ -162,7 +185,7 @@ function normalizeForMatch(s) {
 }
 
 function hasPromptPrefix(rawLine) {
-  return /^\s*(?:[│┃║]\s*)?(?:[>❯›]|PS(?:\s+[^>\r\n]*)?>|[A-Za-z]:\\[^>\r\n]*>)\s*/.test(String(rawLine || ''));
+  return /^\s*(?:[│┃║▏▎▍▌▋▊▉▐]\s*)?(?:[>❯›▸▹▶]|PS(?:\s+[^>\r\n]*)?>|[A-Za-z]:\\[^>\r\n]*>)\s*/.test(String(rawLine || ''));
 }
 
 function buildAnchorCandidates(promptText) {
@@ -172,7 +195,7 @@ function buildAnchorCandidates(promptText) {
     .find(Boolean) || '';
   const norm = normalizeForMatch(firstLine);
   if (!norm) return [];
-  const lens = [48, 32, 20, 12];
+  const lens = [48, 32, 20, 12, 8];
   const seen = new Set();
   const out = [];
   for (const len of lens) {
@@ -189,18 +212,41 @@ function buildAnchorCandidates(promptText) {
 }
 
 function stripLeadingPromptChrome(line) {
-  return String(line || '').replace(/^\s*(?:[│┃║]\s*)?(?:[>❯›]\s*)?/, '').replace(/\s*[│┃║]\s*$/, '');
+  return String(line || '')
+    .replace(/^\s*(?:[│┃║▏▎▍▌▋▊▉▐]\s*)?(?:[>❯›▸▹▶•●◆◇]\s*)?(?:(?:You|User)\s*:\s*)?/i, '')
+    .replace(/\s*[│┃║▏▎▍▌▋▊▉▐]\s*$/, '');
 }
 
-function findBestRowMatch(lines, normLines, windowLines, anchors, startRow, usedRows) {
-  if (anchors.length === 0) return null;
+function buildBufferIndex(bufferText) {
+  const lines = String(bufferText || '').split(/\r?\n/);
+  const normLines = lines.map((l) => normalizeForMatch(stripLeadingPromptChrome(l)));
+  const windowLines = lines.map((_, idx) => {
+    const parts = [];
+    for (let k = 0; k < 3 && idx + k < normLines.length; k++) {
+      if (normLines[idx + k]) parts.push(normLines[idx + k]);
+    }
+    return parts.join(' ').trim();
+  });
+  const compactWindowLines = lines.map((_, idx) => {
+    if (idx + 1 < normLines.length) {
+      return `${normLines[idx]}${normLines[idx + 1]}`;
+    }
+    return normLines[idx];
+  });
+  return { lines, normLines, windowLines, compactWindowLines };
+}
+
+function findBestRowMatchBackward(lines, normLines, windowLines, compactWindowLines, anchors, maxRowInclusive, usedRows, isShortPrompt) {
+  if (anchors.length === 0 || maxRowInclusive < 0) return null;
+  let bestFallback = null;
 
   for (const anchor of anchors) {
-    let fallback = null;
-    for (let r = startRow; r < lines.length; r++) {
+    const anchorCompact = anchor.replace(/\s+/g, '');
+    for (let r = maxRowInclusive; r >= 0; r--) {
       if (usedRows.has(r)) continue;
       const single = normLines[r];
       const win = windowLines[r];
+      const compactWin = compactWindowLines ? compactWindowLines[r] : '';
       let matched = false;
       let col = 0;
 
@@ -212,10 +258,18 @@ function findBestRowMatch(lines, normLines, windowLines, anchors, startRow, used
         col = rawIdx >= 0 ? rawIdx : 0;
       } else if (win.indexOf(anchor) >= 0) {
         const idxWin = win.indexOf(anchor);
-        // Only treat wrapped 2-line match as starting on row r
+        // Only treat wrapped multi-line match as starting on row r
         if (idxWin < single.length) {
           matched = true;
           const prefixProbe = anchor.slice(0, Math.min(10, anchor.length));
+          const rawIdx = lines[r].toLowerCase().indexOf(prefixProbe);
+          col = rawIdx >= 0 ? rawIdx : 0;
+        }
+      } else if (compactWin && anchorCompact.length >= 8) {
+        const idxCompact = compactWin.indexOf(anchorCompact);
+        if (idxCompact >= 0 && idxCompact < single.replace(/\s+/g, '').length) {
+          matched = true;
+          const prefixProbe = anchor.slice(0, Math.min(8, anchor.length));
           const rawIdx = lines[r].toLowerCase().indexOf(prefixProbe);
           col = rawIdx >= 0 ? rawIdx : 0;
         }
@@ -225,6 +279,9 @@ function findBestRowMatch(lines, normLines, windowLines, anchors, startRow, used
 
       const prefixMatch = hasPromptPrefix(lines[r]);
       const nearStart = stripLeadingPromptChrome(lines[r]).toLowerCase().startsWith(anchor.slice(0, Math.min(12, anchor.length)));
+      if (isShortPrompt && !prefixMatch && !nearStart) {
+        continue;
+      }
       const colScore = Math.min(col, 40);
       const isStrongPromptRow = prefixMatch && nearStart;
       const len = Math.max(1, Math.min(lines[r].length - col, anchor.length));
@@ -233,63 +290,34 @@ function findBestRowMatch(lines, normLines, windowLines, anchors, startRow, used
         return { row: r, col, len, score: 100 - colScore };
       }
       const candScore = (prefixMatch ? 50 : 0) + (nearStart ? 30 : 0) - colScore;
-      if (!fallback || candScore > fallback.score) {
-        fallback = { row: r, col, len, score: candScore };
+      if (!bestFallback || candScore > bestFallback.score) {
+        bestFallback = { row: r, col, len, score: candScore };
       }
     }
-    if (fallback) return fallback;
   }
 
-  return null;
+  return bestFallback;
 }
 
 function locatePromptsInBuffer(prompts, bufferText) {
   if (!Array.isArray(prompts) || prompts.length === 0) return [];
-  const lines = String(bufferText || '').split(/\r?\n/);
-  const normLines = lines.map((l) => normalizeForMatch(stripLeadingPromptChrome(l)));
-  const windowLines = lines.map((_, idx) => {
-    if (idx + 1 < normLines.length) {
-      return `${normLines[idx]} ${normLines[idx + 1]}`.trim();
-    }
-    return normLines[idx];
-  });
+  const { lines, normLines, windowLines, compactWindowLines } = buildBufferIndex(bufferText);
 
   const usedRows = new Set();
   const matched = new Array(prompts.length).fill(null);
-  let searchFrom = 0;
+  let searchMaxRow = lines.length - 1;
 
-  // Pass 1: strict monotonic forward chronological matching
-  for (let i = 0; i < prompts.length; i++) {
+  // Reverse-chronological monotonic matching: match newest prompts first so
+  // old/out-of-buffer prompts (e.g. "lanjutkan") quoted near the bottom can never poison newer matches.
+  for (let i = prompts.length - 1; i >= 0; i--) {
     const anchors = buildAnchorCandidates(prompts[i].text);
-    const hit = findBestRowMatch(lines, normLines, windowLines, anchors, searchFrom, usedRows);
-    if (hit) {
-      // Only advance searchFrom strictly past hit.row if it's a strong prompt match or matches chronologically
-      matched[i] = hit;
-      usedRows.add(hit.row);
-      searchFrom = hit.row + 1;
-    }
-  }
-
-  // Pass 2: non-overlapping fallback for any prompt skipped in pass 1 (e.g. if an earlier prompt matched late)
-  for (let i = 0; i < prompts.length; i++) {
-    if (matched[i]) continue;
-    let prevRow = -1;
-    for (let j = i - 1; j >= 0; j--) {
-      if (matched[j]) { prevRow = matched[j].row; break; }
-    }
-    let nextRow = lines.length;
-    for (let j = i + 1; j < prompts.length; j++) {
-      if (matched[j]) { nextRow = matched[j].row; break; }
-    }
-    if (prevRow + 1 >= nextRow) continue;
-    const anchors = buildAnchorCandidates(prompts[i].text);
-    const subLines = lines.slice(0, nextRow);
-    const subNorm = normLines.slice(0, nextRow);
-    const subWin = windowLines.slice(0, nextRow);
-    const hit = findBestRowMatch(subLines, subNorm, subWin, anchors, Math.max(0, prevRow + 1), usedRows);
+    const firstNorm = normalizeForMatch(String(prompts[i].text || '').split(/\r?\n/).find((l) => l.trim()) || '');
+    const isShortPrompt = firstNorm.length < 16;
+    const hit = findBestRowMatchBackward(lines, normLines, windowLines, compactWindowLines, anchors, searchMaxRow, usedRows, isShortPrompt);
     if (hit) {
       matched[i] = hit;
       usedRows.add(hit.row);
+      searchMaxRow = hit.row - 1;
     }
   }
 
@@ -314,9 +342,79 @@ function locatePromptsInBuffer(prompts, bufferText) {
   });
 }
 
+function findSinglePromptInBuffer(promptText, bufferText) {
+  const rawPrompt = String(promptText || '').trim();
+  const rawBuf = String(bufferText || '');
+  if (!rawPrompt || !rawBuf) return null;
+
+  const nonEmptyLines = rawPrompt.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (nonEmptyLines.length === 0) return null;
+  const firstNorm = normalizeForMatch(nonEmptyLines[0]);
+  const primaryAnchors = buildAnchorCandidates(rawPrompt);
+  const seen = new Set(primaryAnchors);
+  const secondaryAnchors = [];
+  if (nonEmptyLines.length > 1) {
+    for (const a of buildAnchorCandidates(nonEmptyLines[1])) {
+      if (!seen.has(a)) {
+        seen.add(a);
+        secondaryAnchors.push(a);
+      }
+    }
+  }
+  const words = firstNorm.split(' ').filter(Boolean);
+  if (words.length >= 3) {
+    const mid = words.slice(1, 7).join(' ');
+    if (mid.length >= 10 && !seen.has(mid)) {
+      seen.add(mid);
+      secondaryAnchors.push(mid);
+    }
+  }
+
+  const { lines, normLines, windowLines, compactWindowLines } = buildBufferIndex(rawBuf);
+  const emptyUsed = new Set();
+  const maxRow = lines.length - 1;
+  const isShortPrompt = firstNorm.length < 16;
+
+  let hit = findBestRowMatchBackward(lines, normLines, windowLines, compactWindowLines, primaryAnchors, maxRow, emptyUsed, isShortPrompt);
+  if (!hit && secondaryAnchors.length > 0) {
+    hit = findBestRowMatchBackward(lines, normLines, windowLines, compactWindowLines, secondaryAnchors, maxRow, emptyUsed, false);
+  }
+  if (!hit && isShortPrompt && firstNorm.length >= 4) {
+    hit = findBestRowMatchBackward(lines, normLines, windowLines, compactWindowLines, primaryAnchors, maxRow, emptyUsed, false);
+  }
+  if (!hit) return null;
+  return { row: hit.row, col: hit.col, len: hit.len };
+}
+
+function computeNextPromptStep(inBufferItems, currentIndex, delta, { bufferLineCount = 0 } = {}) {
+  const list = Array.isArray(inBufferItems) ? inBufferItems : [];
+  if (list.length === 0) return { action: 'none' };
+  const dir = Number(delta) >= 0 ? 1 : -1;
+
+  if (currentIndex < 0) {
+    if (dir > 0) return { action: 'bottom' };
+    const last = list[list.length - 1];
+    const nearBottom = bufferLineCount <= 0 || (bufferLineCount - last.row) <= 25;
+    if (list.length >= 2 && nearBottom) {
+      return { action: 'jump', item: list[list.length - 2] };
+    }
+    return { action: 'jump', item: last };
+  }
+
+  const pos = list.findIndex((it) => it && it.index === currentIndex);
+  if (dir > 0 && pos === list.length - 1) {
+    return { action: 'bottom' };
+  }
+  const basePos = pos < 0 ? list.length - 1 : pos;
+  const nextPos = Math.max(0, Math.min(list.length - 1, basePos + dir));
+  return { action: 'jump', item: list[nextPos] };
+}
+
 module.exports = {
   cleanPromptSnippet,
   readConversationPrompts,
   extractPromptsFromShellBuffer,
   locatePromptsInBuffer,
+  findSinglePromptInBuffer,
+  computeNextPromptStep,
 };

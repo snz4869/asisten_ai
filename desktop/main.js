@@ -40,6 +40,8 @@ const {
   readConversationPrompts,
   extractPromptsFromShellBuffer,
   locatePromptsInBuffer,
+  findSinglePromptInBuffer,
+  computeNextPromptStep,
 } = require('./prompt-jump');
 const { guardWebContents } = require('./window-guard');
 const {
@@ -152,10 +154,14 @@ let changesWin = null;
 let outputsWin = null;
 let outputsStripVisible = false;
 let outputsInitialized = false;
-let promptsWin = null;
+let promptsFetchInFlight = null;
 let cachedPromptsCount = 0;
 let cachedPromptsNavLabel = '';
+let cachedPromptsPayload = null;
 let activePromptStepIndex = -1;
+let promptStepInFlight = false;
+let promptFeedbackTimer = null;
+let promptsPrewarmTimer = null;
 let hubWin = null;
 let notulenWin = null;
 let notulenManager = null;
@@ -440,9 +446,6 @@ function broadcastAvatarConfig() {
   }
   if (outputsWin && !outputsWin.isDestroyed()) {
     outputsWin.webContents.send('outputs:update', buildOutputsPayload());
-  }
-  if (promptsWin && !promptsWin.isDestroyed()) {
-    pushPromptsUpdate().catch(() => {});
   }
   if (notulenWin && !notulenWin.isDestroyed()) {
     notulenWin.webContents.send('miku:avatar-config', payload);
@@ -1184,8 +1187,10 @@ async function switchMiniCmdTab(tabId) {
   if (terminalVoiceOpen) {
     terminalVoiceOpen = false;
   }
+  clearPromptFeedbackTimer();
   activePromptStepIndex = -1;
   cachedPromptsNavLabel = '';
+  cachedPromptsPayload = null;
   activeTerminalTabId = target.id;
   activeConversationId = target.conversationId || '';
   activeConversationCwd = target.cwd || '';
@@ -1208,9 +1213,6 @@ async function switchMiniCmdTab(tabId) {
   emitBubbleState();
   refreshGitChanges({ forceEmit: true });
   refreshOutputs({ scanWorkspace: true, scanArtifacts: true, forceEmit: true });
-  if (promptsWin && !promptsWin.isDestroyed()) {
-    pushPromptsUpdate().catch(() => {});
-  }
   return { ok: true };
 }
 
@@ -1683,6 +1685,9 @@ async function openMiniCmdMode({
   if (willSpawnFreshProcess) {
     terminalSearchOpen = false;
     terminalVoiceOpen = false;
+    cachedPromptsPayload = null;
+    activePromptStepIndex = -1;
+    cachedPromptsNavLabel = '';
   }
 
   targetTab.shellType = resolvedShellType;
@@ -2297,7 +2302,7 @@ function toggleOutputsWindow() {
   }
 }
 
-async function getActiveTabPromptsPayload() {
+async function fetchActiveTabPromptsPayload() {
   const { theme, assistantName } = getActiveThemeInfo();
   const activeTab = getActiveTerminalTab();
   const shellType = activeTab ? (activeTab.shellType || 'agy') : 'agy';
@@ -2307,19 +2312,26 @@ async function getActiveTabPromptsPayload() {
   let bufferText = '';
   if (miniCmd && miniCmd.hasSession) {
     try {
-      const bufRes = await miniCmd.readOutput({ lastLines: 0 });
+      const readPromise = miniCmd.readOutput({ lastLines: 0 });
+      const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve({ ok: false, text: '' }), 5000));
+      const bufRes = await Promise.race([readPromise, timeoutPromise]);
       if (bufRes && bufRes.ok && typeof bufRes.text === 'string') {
         bufferText = bufRes.text;
       }
     } catch (_) {}
   }
+  const bufferLineCount = bufferText ? bufferText.split(/\r?\n/).length : 0;
 
   let items = [];
+  let bufferFallbackItems = [];
   if (shellType === 'agy' && convId) {
     const brainDirs = config ? resolveBrainDirs(config).dirs : [];
-    const transcriptPrompts = readConversationPrompts(brainDirs, convId);
+    const transcriptPrompts = readConversationPrompts(brainDirs, convId, { includeReplies: false, readFullTranscript: false });
     if (transcriptPrompts.length > 0) {
       items = locatePromptsInBuffer(transcriptPrompts, bufferText);
+      if (items.every((it) => !it.inBuffer) && bufferText.trim()) {
+        bufferFallbackItems = extractPromptsFromShellBuffer(bufferText, 'agy');
+      }
     } else if (bufferText) {
       items = extractPromptsFromShellBuffer(bufferText, 'agy');
     }
@@ -2338,17 +2350,42 @@ async function getActiveTabPromptsPayload() {
     };
     bubbleWin.webContents.send('bubble:update', latestHeaderPayload);
   }
-  return {
+  const payload = {
     ok: true,
     items,
+    bufferFallbackItems,
     totalCount: items.length,
     inBufferCount,
+    locating: false,
+    activePromptIndex: activePromptStepIndex,
+    bufferLineCount,
+    bufferText,
     tabLabel,
     shellType,
     conversationId: convId,
     theme,
     assistantName,
   };
+  if (items.length > 0 || bufferFallbackItems.length > 0) {
+    cachedPromptsPayload = {
+      tabId: activeTab ? activeTab.id : '',
+      convId,
+      capturedAt: Date.now(),
+      bufferLineCount,
+      bufferText,
+      payload,
+    };
+  }
+  return payload;
+}
+
+function getActiveTabPromptsPayload() {
+  if (promptsFetchInFlight) return promptsFetchInFlight;
+  const p = fetchActiveTabPromptsPayload().finally(() => {
+    if (promptsFetchInFlight === p) promptsFetchInFlight = null;
+  });
+  promptsFetchInFlight = p;
+  return p;
 }
 
 function refreshPromptsCount({ emit = true } = {}) {
@@ -2358,7 +2395,7 @@ function refreshPromptsCount({ emit = true } = {}) {
   let nextCount = 0;
   if (shellType === 'agy' && convId && config) {
     const brainDirs = resolveBrainDirs(config).dirs;
-    nextCount = readConversationPrompts(brainDirs, convId).length;
+    nextCount = readConversationPrompts(brainDirs, convId, { includeReplies: false, readFullTranscript: false }).length;
   } else {
     nextCount = cachedPromptsCount;
   }
@@ -2377,126 +2414,371 @@ function refreshPromptsCount({ emit = true } = {}) {
 
 async function stepActiveTabPrompt(delta = -1) {
   if (!miniCmd || !miniCmd.hasSession) {
-    return { ok: false, scrolled: false };
+    return { ok: false, scrolled: false, error: 'Terminal belum aktif.' };
   }
-  const payload = await getActiveTabPromptsPayload();
-  const inBuf = (payload.items || []).filter((it) => it.inBuffer);
-  if (inBuf.length === 0) {
-    await openPromptsWindow();
-    return { ok: true, scrolled: false, openedWindow: true };
+  if (promptStepInFlight) {
+    return { ok: true, busy: true };
   }
-  const pos = inBuf.findIndex((it) => it.index === activePromptStepIndex);
-  let nextPos;
-  if (pos < 0) {
-    nextPos = delta < 0 ? inBuf.length - 1 : 0;
-  } else {
-    nextPos = Math.max(0, Math.min(inBuf.length - 1, pos + (delta < 0 ? -1 : 1)));
+  promptStepInFlight = true;
+  try {
+    const activeTab = getActiveTerminalTab();
+    const curTabId = activeTab ? activeTab.id : '';
+    const curConvId = (activeTab && activeTab.conversationId) || activeConversationId || (watcher && watcher.getLatestConversationId()) || '';
+    let payload = null;
+    let bufferLineCount = 0;
+
+    if (
+      cachedPromptsPayload
+      && cachedPromptsPayload.tabId === curTabId
+      && cachedPromptsPayload.convId === curConvId
+      && (Date.now() - cachedPromptsPayload.capturedAt) < 60000
+      && cachedPromptsPayload.payload
+      && cachedPromptsPayload.payload.inBufferCount > 0
+    ) {
+      payload = cachedPromptsPayload.payload;
+      bufferLineCount = cachedPromptsPayload.bufferLineCount || 0;
+    } else {
+      payload = await getActiveTabPromptsPayload();
+      bufferLineCount = payload.bufferLineCount || 0;
+    }
+
+    let inBuf = (payload.items || []).filter((it) => it.inBuffer);
+    let usingBufferFallback = false;
+    if (inBuf.length === 0 && Array.isArray(payload.bufferFallbackItems) && payload.bufferFallbackItems.length > 0) {
+      inBuf = payload.bufferFallbackItems;
+      usingBufferFallback = true;
+    }
+    if (inBuf.length === 0) {
+      const pageRes = await miniCmd.scrollByPage(delta < 0 ? -1 : 1);
+      return {
+        ok: true,
+        scrolled: Boolean(pageRes && pageRes.scrolled),
+        paged: true,
+        label: '',
+        count: payload.totalCount,
+        inBufferCount: 0,
+      };
+    }
+
+    const totalForLabel = usingBufferFallback ? inBuf.length : payload.totalCount;
+    const step = computeNextPromptStep(inBuf, activePromptStepIndex, delta, { bufferLineCount });
+    if (step.action === 'bottom') {
+      const res = await miniCmd.scrollToBottom();
+      clearPromptFeedbackTimer();
+      activePromptStepIndex = -1;
+      cachedPromptsNavLabel = '';
+      emitBubbleState();
+      return {
+        ok: true,
+        scrolled: Boolean(res && res.scrolled),
+        atBottom: true,
+        label: '',
+        count: totalForLabel,
+        inBufferCount: inBuf.length,
+      };
+    }
+    if (step.action !== 'jump' || !step.item) {
+      return { ok: false, scrolled: false, error: 'Prompt tidak ditemukan.' };
+    }
+
+    const target = step.item;
+    const res = await miniCmd.scrollToRow(target.row, {
+      col: target.col || 0,
+      len: target.len || 0,
+      topMargin: 2,
+    });
+    clearPromptFeedbackTimer();
+    activePromptStepIndex = target.index;
+    cachedPromptsCount = payload.totalCount;
+    cachedPromptsNavLabel = `#${target.index}/${totalForLabel}`;
+    emitBubbleState();
+    return {
+      ok: true,
+      scrolled: Boolean(res && res.scrolled),
+      index: target.index,
+      totalCount: totalForLabel,
+      label: cachedPromptsNavLabel,
+      count: totalForLabel,
+      inBufferCount: inBuf.length,
+    };
+  } catch (err) {
+    console.error('[Prompts] stepActiveTabPrompt error:', err);
+    return {
+      ok: false,
+      scrolled: false,
+      error: (err && err.message) ? err.message : 'Step gagal',
+    };
+  } finally {
+    promptStepInFlight = false;
   }
-  const target = inBuf[nextPos];
-  const res = await miniCmd.scrollToRow(target.row, {
-    col: target.col || 0,
-    len: target.len || 0,
+}
+
+function truncatePromptSnippet(text, maxLen = 58) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function escapeMenuLabel(text) {
+  return String(text || '').replace(/&/g, '&&');
+}
+
+function clearPromptFeedbackTimer() {
+  if (promptFeedbackTimer) {
+    clearTimeout(promptFeedbackTimer);
+    promptFeedbackTimer = null;
+  }
+}
+
+function showPromptNavFeedback(message, durationMs = 2400) {
+  clearPromptFeedbackTimer();
+  const prevLabel = cachedPromptsNavLabel;
+  cachedPromptsNavLabel = message;
+  emitBubbleState();
+  promptFeedbackTimer = setTimeout(() => {
+    promptFeedbackTimer = null;
+    cachedPromptsNavLabel = activePromptStepIndex > 0 ? prevLabel : '';
+    emitBubbleState();
+  }, durationMs);
+}
+
+async function jumpToPromptItem(item, totalCount) {
+  if (!item || !miniCmd || !miniCmd.hasSession) return { ok: false, scrolled: false };
+  const row = Number(item.row);
+  if (!Number.isFinite(row) || row < 0) return { ok: false, scrolled: false };
+  const res = await miniCmd.scrollToRow(row, {
+    col: Number(item.col) || 0,
+    len: Number(item.len) || 0,
     topMargin: 2,
   });
-  activePromptStepIndex = target.index;
-  cachedPromptsCount = payload.totalCount;
-  cachedPromptsNavLabel = `#${target.index}/${payload.totalCount}`;
-  emitBubbleState();
-  if (promptsWin && !promptsWin.isDestroyed()) {
-    promptsWin.webContents.send('prompts:update', payload);
+  if (Number.isInteger(item.index) && item.index > 0) {
+    clearPromptFeedbackTimer();
+    activePromptStepIndex = item.index;
+    const labelTotal = Number(totalCount) || cachedPromptsCount || item.index;
+    cachedPromptsNavLabel = `#${item.index}/${labelTotal}`;
+    emitBubbleState();
   }
-  return { ...res, index: target.index, totalCount: payload.totalCount };
+  return res;
 }
 
-async function pushPromptsUpdate() {
-  if (!promptsWin || promptsWin.isDestroyed()) return;
-  try {
-    const payload = await getActiveTabPromptsPayload();
-    if (promptsWin && !promptsWin.isDestroyed()) {
-      promptsWin.webContents.send('prompts:update', payload);
+async function jumpToPromptBySelection(selectedItem, totalForLabel) {
+  if (!selectedItem || !miniCmd || !miniCmd.hasSession) return;
+  const activeTab = getActiveTerminalTab();
+  const curTabId = activeTab ? activeTab.id : '';
+  const curConvId = (activeTab && activeTab.conversationId) || activeConversationId || (watcher && watcher.getLatestConversationId()) || '';
+
+  let located = null;
+  let effectiveTotal = Number(totalForLabel) || 0;
+
+  if (
+    cachedPromptsPayload
+    && cachedPromptsPayload.tabId === curTabId
+    && cachedPromptsPayload.convId === curConvId
+    && (Date.now() - cachedPromptsPayload.capturedAt) < 8000
+    && selectedItem.inBuffer
+    && Number.isFinite(Number(selectedItem.row))
+    && Number(selectedItem.row) >= 0
+  ) {
+    located = selectedItem;
+  } else {
+    const fresh = await getActiveTabPromptsPayload();
+    const freshItems = Array.isArray(fresh && fresh.items) ? fresh.items : [];
+    const freshFallback = Array.isArray(fresh && fresh.bufferFallbackItems) ? fresh.bufferFallbackItems : [];
+    if (!effectiveTotal) effectiveTotal = Number(fresh && fresh.totalCount) || freshItems.length || freshFallback.length;
+
+    const matchItem = (arr) => arr.find((it) => it && it.inBuffer && Number(it.row) >= 0 && it.index === selectedItem.index && it.text === selectedItem.text)
+      || arr.find((it) => it && it.inBuffer && Number(it.row) >= 0 && it.text === selectedItem.text)
+      || arr.find((it) => it && it.inBuffer && Number(it.row) >= 0 && it.index === selectedItem.index);
+
+    located = matchItem(freshItems) || matchItem(freshFallback) || null;
+    if (located && !freshItems.some((it) => it && it.inBuffer) && freshFallback.length > 0) {
+      effectiveTotal = freshFallback.length;
     }
-  } catch (_) {}
-}
 
-function computePromptsWindowBounds() {
-  const width = 360;
-  let height = 500;
-  if (bubbleWin && !bubbleWin.isDestroyed() && bubbleWin.isVisible()) {
-    const bb = bubbleWin.getBounds();
-    const display = screen.getDisplayMatching(bb);
-    const wa = display.workArea;
-    height = Math.max(380, Math.min(620, bb.height > 260 ? bb.height : 500));
-    const gap = 8;
-    let x = bb.x - width - gap;
-    if (x < wa.x + 6) x = bb.x + bb.width + gap;
-    if (x + width > wa.x + wa.width - 6) x = wa.x + wa.width - width - 6;
-    const y = Math.round(Math.max(wa.y + 6, Math.min(bb.y, wa.y + wa.height - height - 6)));
-    return { x: Math.round(x), y, width, height };
-  }
-  const wa = screen.getPrimaryDisplay().workArea;
-  return {
-    x: Math.round(wa.x + wa.width - width - 20),
-    y: Math.round(wa.y + Math.max(20, (wa.height - height) / 2)),
-    width,
-    height,
-  };
-}
-
-async function openPromptsWindow() {
-  if (promptsWin && !promptsWin.isDestroyed()) {
-    if (promptsWin.isMinimized()) promptsWin.restore();
-    promptsWin.show();
-    promptsWin.focus();
-    await pushPromptsUpdate();
-    return { ok: true };
+    if (!located && fresh && fresh.bufferText) {
+      const hit = findSinglePromptInBuffer(selectedItem.text, fresh.bufferText);
+      if (hit && Number.isFinite(hit.row) && hit.row >= 0) {
+        located = { ...selectedItem, ...hit, inBuffer: true };
+      }
+    }
   }
 
-  const bounds = computePromptsWindowBounds();
-  promptsWin = new BrowserWindow({
-    ...bounds,
-    minWidth: 300,
-    minHeight: 340,
-    resizable: true,
-    frame: false,
-    backgroundColor: '#0F1228',
-    icon: trayIcon,
-    alwaysOnTop: Boolean(config.alwaysOnTop),
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
-  });
+  if (located && Number.isFinite(Number(located.row)) && Number(located.row) >= 0) {
+    await jumpToPromptItem(located, effectiveTotal || cachedPromptsCount || located.index);
+    return;
+  }
 
-  promptsWin.loadFile(path.join(__dirname, 'prompts.html'));
-  promptsWin.webContents.once('did-finish-load', () => {
-    pushPromptsUpdate().catch(() => {});
-  });
-  promptsWin.on('closed', () => {
-    promptsWin = null;
-    activePromptStepIndex = -1;
-    cachedPromptsNavLabel = '';
+  clipboard.writeText(String(selectedItem.text || ''));
+  showPromptNavFeedback('Disalin (luar buffer)', 2500);
+}
+
+async function showPromptsMenu(parentWin = null, anchor = null) {
+  const win = parentWin && !parentWin.isDestroyed()
+    ? parentWin
+    : (bubbleWin && !bubbleWin.isDestroyed() ? bubbleWin : mascotWin);
+  if (!win || win.isDestroyed()) return;
+
+  const activeTab = getActiveTerminalTab();
+  const shellType = activeTab ? (activeTab.shellType || 'agy') : 'agy';
+  const curTabId = activeTab ? activeTab.id : '';
+  const curConvId = (activeTab && activeTab.conversationId) || activeConversationId || (watcher && watcher.getLatestConversationId()) || '';
+
+  const cacheAge = cachedPromptsPayload ? (Date.now() - cachedPromptsPayload.capturedAt) : Infinity;
+  const cachedMatches = Boolean(
+    cachedPromptsPayload
+    && cachedPromptsPayload.tabId === curTabId
+    && cachedPromptsPayload.convId === curConvId
+    && cacheAge < 60000
+    && cachedPromptsPayload.payload
+  );
+
+  let list = [];
+  let hasBufferScan = false;
+  let usingBufferFallback = false;
+  let totalForLabel = 0;
+
+  if (shellType === 'agy' && curConvId && config) {
+    const brainDirs = resolveBrainDirs(config).dirs;
+    const transcriptPrompts = readConversationPrompts(brainDirs, curConvId, { includeReplies: false, readFullTranscript: false });
+    if (transcriptPrompts.length > 0) {
+      if (cachedMatches) {
+        const cp = cachedPromptsPayload.payload;
+        const cpItems = Array.isArray(cp.items) ? cp.items : [];
+        const cpFallback = Array.isArray(cp.bufferFallbackItems) ? cp.bufferFallbackItems : [];
+        const cpHasInBuf = cpItems.some((it) => it && it.inBuffer);
+        hasBufferScan = true;
+        if (!cpHasInBuf && cpFallback.length > 0) {
+          list = cpFallback;
+          usingBufferFallback = true;
+        } else {
+          const byKey = new Map();
+          for (const it of cpItems) {
+            if (it) byKey.set(`${it.index}|${it.text}`, it);
+          }
+          list = transcriptPrompts.map((tp) => {
+            const hit = byKey.get(`${tp.index}|${tp.text}`);
+            return hit ? { ...tp, row: hit.row, col: hit.col, len: hit.len, inBuffer: hit.inBuffer } : { ...tp, row: -1, col: 0, len: 0, inBuffer: false };
+          });
+        }
+      } else {
+        list = transcriptPrompts.map((tp) => ({ ...tp, row: -1, col: 0, len: 0, inBuffer: false }));
+      }
+      totalForLabel = usingBufferFallback ? list.length : transcriptPrompts.length;
+      if (!cachedMatches || cacheAge > 10000) {
+        getActiveTabPromptsPayload().catch(() => {});
+      }
+    } else if (cachedMatches && cacheAge < 30000) {
+      const cp = cachedPromptsPayload.payload;
+      list = Array.isArray(cp.items) ? cp.items : [];
+      hasBufferScan = true;
+      totalForLabel = Number(cp.totalCount) || list.length;
+      if (cacheAge > 10000) getActiveTabPromptsPayload().catch(() => {});
+    } else {
+      const payload = await getActiveTabPromptsPayload();
+      list = Array.isArray(payload && payload.items) ? payload.items : [];
+      hasBufferScan = true;
+      totalForLabel = Number(payload && payload.totalCount) || list.length;
+    }
+  } else if (cachedMatches && cacheAge < 30000) {
+    const cp = cachedPromptsPayload.payload;
+    list = Array.isArray(cp.items) ? cp.items : [];
+    hasBufferScan = true;
+    totalForLabel = Number(cp.totalCount) || list.length;
+    if (cacheAge > 10000) getActiveTabPromptsPayload().catch(() => {});
+  } else {
+    const payload = await getActiveTabPromptsPayload();
+    list = Array.isArray(payload && payload.items) ? payload.items : [];
+    hasBufferScan = true;
+    totalForLabel = Number(payload && payload.totalCount) || list.length;
+  }
+
+  if (!win || win.isDestroyed()) return;
+
+  if (!usingBufferFallback && list.length !== cachedPromptsCount) {
+    cachedPromptsCount = list.length;
     if (bubbleWin && !bubbleWin.isDestroyed() && latestHeaderPayload) {
       latestHeaderPayload = {
         ...latestHeaderPayload,
         promptsCount: cachedPromptsCount,
-        promptsNavLabel: '',
+        promptsNavLabel: cachedPromptsNavLabel,
       };
       bubbleWin.webContents.send('bubble:update', latestHeaderPayload);
     }
-    if (!terminalSearchOpen && miniCmd && miniCmd.hasSession) {
-      miniCmd.clearSearch().catch(() => {});
-    }
-  });
-  return { ok: true };
-}
-
-function togglePromptsWindow() {
-  if (promptsWin && !promptsWin.isDestroyed() && promptsWin.isVisible()) {
-    promptsWin.close();
-  } else {
-    openPromptsWindow();
   }
+
+  const buildItemEntry = (item) => {
+    const snippet = truncatePromptSnippet(item.text || '(Prompt kosong)');
+    const suffix = (hasBufferScan && !item.inBuffer) ? '  [luar buffer · salin]' : '';
+    return {
+      label: escapeMenuLabel(`#${item.index}  ${snippet}${suffix}`),
+      type: 'radio',
+      checked: Boolean(activePromptStepIndex > 0 && item.index === activePromptStepIndex),
+      click: () => {
+        setTimeout(() => {
+          jumpToPromptBySelection(item, totalForLabel).catch(() => {});
+        }, 35);
+      },
+    };
+  };
+
+  const template = [
+    { label: escapeMenuLabel(`Daftar Chat / Prompt (${list.length})`), enabled: false },
+    {
+      label: '↓ Kembali ke Bawah (Chat Terbaru)',
+      enabled: Boolean(miniCmd && miniCmd.hasSession),
+      click: () => {
+        if (!miniCmd || !miniCmd.hasSession) return;
+        miniCmd.scrollToBottom().catch(() => {});
+        clearPromptFeedbackTimer();
+        activePromptStepIndex = -1;
+        cachedPromptsNavLabel = '';
+        emitBubbleState();
+      },
+    },
+    {
+      label: '▲ Prompt Sebelumnya',
+      enabled: Boolean(miniCmd && miniCmd.hasSession),
+      click: () => { stepActiveTabPrompt(-1).catch(() => {}); },
+    },
+    {
+      label: '▼ Prompt Berikutnya',
+      enabled: Boolean(miniCmd && miniCmd.hasSession),
+      click: () => { stepActiveTabPrompt(1).catch(() => {}); },
+    },
+    { type: 'separator' },
+  ];
+
+  if (list.length === 0) {
+    template.push({ label: '(Belum ada prompt terdeteksi)', enabled: false });
+  } else if (list.length > 25) {
+    const splitAt = list.length - 25;
+    const older = list.slice(0, splitAt);
+    const recent = list.slice(splitAt);
+    template.push({
+      label: `Prompt Lebih Lama (#${older[0].index}..#${older[older.length - 1].index})`,
+      submenu: older.map(buildItemEntry),
+    });
+    template.push({ type: 'separator' });
+    for (const item of recent) {
+      template.push(buildItemEntry(item));
+    }
+  } else {
+    for (const item of list) {
+      template.push(buildItemEntry(item));
+    }
+  }
+
+  const popupOpts = { window: win };
+  if (
+    anchor
+    && typeof anchor === 'object'
+    && Number.isFinite(Number(anchor.x))
+    && Number.isFinite(Number(anchor.y))
+  ) {
+    popupOpts.x = Math.max(0, Math.round(Number(anchor.x)));
+    popupOpts.y = Math.max(0, Math.round(Number(anchor.y)));
+  }
+  Menu.buildFromTemplate(template).popup(popupOpts);
 }
 
 function getEnrichedHubState() {
@@ -2717,7 +2999,6 @@ function setPrivacyMode(enabled) {
       notulenVisible: Boolean(notulenWin && !notulenWin.isDestroyed() && notulenWin.isVisible()),
       changesVisible: Boolean(changesWin && !changesWin.isDestroyed() && changesWin.isVisible()),
       outputsVisible: Boolean(outputsWin && !outputsWin.isDestroyed() && outputsWin.isVisible()),
-      promptsVisible: Boolean(promptsWin && !promptsWin.isDestroyed() && promptsWin.isVisible()),
       settingsVisible: Boolean(settingsWin && !settingsWin.isDestroyed() && settingsWin.isVisible()),
     };
     if (snipWin && !snipWin.isDestroyed()) snipWin.close();
@@ -2731,7 +3012,6 @@ function setPrivacyMode(enabled) {
     if (notulenWin && !notulenWin.isDestroyed()) notulenWin.hide();
     if (changesWin && !changesWin.isDestroyed()) changesWin.hide();
     if (outputsWin && !outputsWin.isDestroyed()) outputsWin.hide();
-    if (promptsWin && !promptsWin.isDestroyed()) promptsWin.hide();
     if (settingsWin && !settingsWin.isDestroyed()) settingsWin.hide();
   } else {
     privacyMode = false;
@@ -2746,7 +3026,6 @@ function setPrivacyMode(enabled) {
     if (saved.notulenVisible && notulenWin && !notulenWin.isDestroyed()) notulenWin.show();
     if (saved.changesVisible && changesWin && !changesWin.isDestroyed()) changesWin.show();
     if (saved.outputsVisible && outputsWin && !outputsWin.isDestroyed()) outputsWin.show();
-    if (saved.promptsVisible && promptsWin && !promptsWin.isDestroyed()) promptsWin.show();
     if (saved.settingsVisible && settingsWin && !settingsWin.isDestroyed()) settingsWin.show();
   }
 
@@ -3244,11 +3523,9 @@ function startAgyWatcher() {
       setMascotState('thinking', 'Memproses...');
       activePromptStepIndex = -1;
       cachedPromptsNavLabel = '';
+      cachedPromptsPayload = null;
       setTimeout(() => {
         refreshPromptsCount({ emit: true });
-        if (promptsWin && !promptsWin.isDestroyed()) {
-          pushPromptsUpdate().catch(() => {});
-        }
       }, 150);
     },
     onToolActivity: (item) => {
@@ -3280,9 +3557,16 @@ function startAgyWatcher() {
       if (terminalMode || (changesWin && !changesWin.isDestroyed())) {
         refreshGitChanges();
       }
+      cachedPromptsPayload = null;
       refreshPromptsCount({ emit: true });
-      if (promptsWin && !promptsWin.isDestroyed()) {
-        pushPromptsUpdate().catch(() => {});
+      if (terminalMode && miniCmd && miniCmd.hasSession) {
+        if (promptsPrewarmTimer) clearTimeout(promptsPrewarmTimer);
+        promptsPrewarmTimer = setTimeout(() => {
+          promptsPrewarmTimer = null;
+          if (terminalMode && miniCmd && miniCmd.hasSession) {
+            getActiveTabPromptsPayload().catch(() => {});
+          }
+        }, 450);
       }
       const now = Date.now();
       if (!item.hasToolCalls && now - lastNotifyDoneMs > 2500) {
@@ -3394,7 +3678,6 @@ function applyAlwaysOnTop(val) {
   if (settingsWin && !settingsWin.isDestroyed()) settingsWin.setAlwaysOnTop(config.alwaysOnTop);
   if (changesWin && !changesWin.isDestroyed()) changesWin.setAlwaysOnTop(config.alwaysOnTop);
   if (outputsWin && !outputsWin.isDestroyed()) outputsWin.setAlwaysOnTop(config.alwaysOnTop);
-  if (promptsWin && !promptsWin.isDestroyed()) promptsWin.setAlwaysOnTop(config.alwaysOnTop);
   if (hubWin && !hubWin.isDestroyed()) hubWin.setAlwaysOnTop(config.alwaysOnTop);
   if (miniCmd) miniCmd.setTopmost(config.alwaysOnTop);
   refreshTrayMenu();
@@ -3649,8 +3932,8 @@ function buildMenuTemplate() {
       click: () => toggleOutputsWindow(),
     },
     {
-      label: '🧭 Loncat ke Prompt Chat (Ctrl+Shift+J)',
-      click: () => togglePromptsWindow(),
+      label: '🧭 Daftar Chat / Prompt (Ctrl+Shift+J)',
+      click: () => { showPromptsMenu().catch(() => {}); },
     },
     {
       label: '🎙️ Notulen Meeting (Ctrl+Shift+L)',
@@ -4249,8 +4532,8 @@ function showToolsMenu(parentWin = null) {
       click: () => toggleOutputsWindow(),
     },
     {
-      label: '🧭 Loncat ke Prompt Chat (Ctrl+Shift+J)',
-      click: () => togglePromptsWindow(),
+      label: '🧭 Daftar Chat / Prompt (Ctrl+Shift+J)',
+      click: () => { showPromptsMenu().catch(() => {}); },
     },
     {
       label: 'Restart AGY (Lanjutkan Chat Terakhir)',
@@ -4572,37 +4855,19 @@ function setupIPC() {
     return { ok: true };
   });
 
-  // Prompt Jump / Chat Navigator
-  ipcMain.handle('prompts:open', () => openPromptsWindow());
-  ipcMain.on('prompts:toggle', () => togglePromptsWindow());
-  ipcMain.on('prompts:close', () => {
-    if (promptsWin && !promptsWin.isDestroyed()) promptsWin.close();
+  // Prompt Jump / Chat Navigator dropdown
+  ipcMain.on('prompts:show-menu', (evt, anchor) => {
+    const win = BrowserWindow.fromWebContents(evt.sender) || bubbleWin || mascotWin;
+    showPromptsMenu(win, anchor).catch(() => {});
   });
-  ipcMain.handle('prompts:list', () => getActiveTabPromptsPayload());
-  ipcMain.handle('prompts:step', (_, payload) => stepActiveTabPrompt(Number(payload && payload.delta) || -1));
-  ipcMain.handle('prompts:jump', async (_, payload) => {
-    const p = payload || {};
-    if (!miniCmd || !miniCmd.hasSession) return { ok: false, scrolled: false };
-    const row = Number(p.row);
-    if (!Number.isFinite(row) || row < 0) return { ok: false, scrolled: false };
-    const res = await miniCmd.scrollToRow(row, {
-      col: Number(p.col) || 0,
-      len: Number(p.len) || 0,
-      topMargin: 2,
-    });
-    if (Number.isInteger(p.index) && p.index > 0) {
-      activePromptStepIndex = p.index;
-      cachedPromptsNavLabel = `#${p.index}/${cachedPromptsCount || p.index}`;
-      emitBubbleState();
-    }
-    if (p.focusTerminal && terminalMode) {
-      syncTerminalBounds({ focus: true });
-    }
-    return res;
+  ipcMain.handle('prompts:step', (_, payload) => {
+    const raw = payload && typeof payload === 'object' ? Number(payload.delta) : Number(payload);
+    return stepActiveTabPrompt(raw > 0 ? 1 : -1);
   });
   ipcMain.handle('prompts:scroll-bottom', async (_, payload) => {
     if (!miniCmd || !miniCmd.hasSession) return { ok: false, scrolled: false };
     const res = await miniCmd.scrollToBottom();
+    clearPromptFeedbackTimer();
     activePromptStepIndex = -1;
     cachedPromptsNavLabel = '';
     emitBubbleState();
@@ -4610,11 +4875,6 @@ function setupIPC() {
       syncTerminalBounds({ focus: true });
     }
     return res;
-  });
-  ipcMain.handle('prompts:copy', (_, payload) => {
-    const text = payload && typeof payload === 'object' ? payload.text : payload;
-    clipboard.writeText(String(text || ''));
-    return { ok: true };
   });
   ipcMain.handle('changes:get-status', () => refreshGitChanges({ forceEmit: true }));
   ipcMain.handle('changes:get-diff', (_, payload) => {
@@ -5487,7 +5747,7 @@ app.whenReady().then(() => {
       toggleOutputsWindow();
     });
     globalShortcut.register('CommandOrControl+Shift+J', () => {
-      togglePromptsWindow();
+      showPromptsMenu().catch(() => {});
     });
     globalShortcut.register('CommandOrControl+Shift+H', () => {
       toggleHubWindow();
