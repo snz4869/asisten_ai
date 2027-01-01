@@ -1077,7 +1077,7 @@
           <span class="hdr-sep" aria-hidden="true"></span>
 
           <div class="hdr-group icon-group">
-            <button id="btn-cmd-voice" type="button" class="icon-btn" aria-label="Voice input ke terminal" title="Voice Input — dikte suara ke terminal (Alt+M)">
+            <button id="btn-cmd-voice" type="button" class="icon-btn" aria-label="Voice input ke terminal" title="Voice Input — dikte suara ke terminal (Ctrl+Alt+M)">
               <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="2" width="5" height="7.5" rx="2.5"/><path d="M3.2 7.5a4.8 4.8 0 0 0 9.6 0M8 12.3V14.2M5.8 14.2h4.4"/></svg>
             </button>
             <button id="btn-cmd-snip" type="button" class="icon-btn" aria-label="Snip OCR ke terminal" title="Quick Snip & OCR → Terminal (Ctrl+Shift+O)">
@@ -1176,7 +1176,7 @@
           <button id="btn-voice-lang" type="button" class="voice-pill" title="Bahasa transkripsi (ID / EN / AUTO)">ID</button>
           <button id="btn-voice-autosubmit" type="button" class="voice-pill" title="Otomatis tekan Enter setelah transkripsi">Auto ↵</button>
           <button id="btn-voice-install" type="button" class="voice-pill install" style="display:none;" title="Install faster-whisper agar mendukung Bahasa Indonesia 100% offline">Install Whisper</button>
-          <button id="btn-voice-action" type="button" class="voice-pill primary" title="Mulai / Kirim rekaman (Enter / Alt+M)">🎤 Rekam</button>
+          <button id="btn-voice-action" type="button" class="voice-pill primary" title="Mulai / Kirim rekaman (Enter / Ctrl+Alt+M)">🎤 Rekam</button>
           <button id="btn-voice-close" type="button" class="icon-btn close" aria-label="Tutup voice input" title="Batal & tutup (Esc)">
             <svg width="11.5" height="11.5" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 3l8 8M11 3l-8 8"/></svg>
           </button>
@@ -2209,7 +2209,7 @@
           return;
         }
       }
-      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'm' || e.key === 'M')) {
+      if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && (e.key === 'm' || e.key === 'M' || e.code === 'KeyM')) {
         e.preventDefault();
         handleVoiceButtonClick();
         return;

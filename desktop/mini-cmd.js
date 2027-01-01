@@ -1618,7 +1618,7 @@ public class MikuPasteBridge {
       if (!_closeTabReg) _closeTabReg = RegisterHotKey(IntPtr.Zero, HOTKEY_CLOSE_TAB_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_W);
       if (!_nextTabReg) _nextTabReg = RegisterHotKey(IntPtr.Zero, HOTKEY_NEXT_TAB_ID, MOD_CONTROL | MOD_NOREPEAT, VK_TAB);
       if (!_prevTabReg) _prevTabReg = RegisterHotKey(IntPtr.Zero, HOTKEY_PREV_TAB_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_TAB);
-      if (!_voiceReg) _voiceReg = RegisterHotKey(IntPtr.Zero, HOTKEY_VOICE_ID, MOD_ALT | MOD_NOREPEAT, VK_M);
+      if (!_voiceReg) _voiceReg = RegisterHotKey(IntPtr.Zero, HOTKEY_VOICE_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_M);
       if (!_zoomInReg) _zoomInReg = RegisterHotKey(IntPtr.Zero, HOTKEY_ZOOM_IN_ID, MOD_CONTROL | MOD_NOREPEAT, VK_OEM_PLUS);
       if (!_zoomInNumReg) _zoomInNumReg = RegisterHotKey(IntPtr.Zero, HOTKEY_ZOOM_IN_NUM_ID, MOD_CONTROL | MOD_NOREPEAT, VK_ADD);
       if (!_zoomOutReg) _zoomOutReg = RegisterHotKey(IntPtr.Zero, HOTKEY_ZOOM_OUT_ID, MOD_CONTROL | MOD_NOREPEAT, VK_OEM_MINUS);

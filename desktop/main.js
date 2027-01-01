@@ -4518,7 +4518,7 @@ function showToolsMenu(parentWin = null) {
       click: () => startQuickSnip('image-cmd'),
     },
     {
-      label: 'Voice Input (Alt+M)',
+      label: 'Voice Input (Ctrl+Alt+M)',
       enabled: Boolean(miniCmd && miniCmd.hasSession),
       click: () => toggleMiniCmdVoice(),
     },
